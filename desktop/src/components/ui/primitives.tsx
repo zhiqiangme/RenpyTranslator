@@ -352,6 +352,12 @@ export function SelectDropdown({
     );
   }, [options, query]);
 
+  React.useEffect(() => {
+    if (disabled && open) {
+      setOpen(false);
+    }
+  }, [disabled, open]);
+
   return (
     <PopoverPrimitive.Root
       open={open}
@@ -379,13 +385,19 @@ export function SelectDropdown({
           >
             {selected ? selected.label : placeholder}
           </span>
-          <ChevronDown className="h-3.5 w-3.5 shrink-0 text-[var(--text-muted)]" />
+          <ChevronDown
+            className={cn(
+              'h-3.5 w-3.5 shrink-0 text-[var(--text-muted)] transition-transform duration-150',
+              open && 'rotate-180'
+            )}
+          />
         </button>
       </PopoverPrimitive.Trigger>
       <PopoverPrimitive.Portal>
         <PopoverPrimitive.Content
           align="start"
           sideOffset={6}
+          collisionPadding={8}
           style={{
             width: 'var(--radix-popover-trigger-width)',
             boxShadow: 'var(--shadow-popover)',
@@ -472,13 +484,20 @@ export function EditableCombobox({
 }) {
   const [open, setOpen] = React.useState(false);
   const [filterText, setFilterText] = React.useState('');
+  const anchorRef = React.useRef<HTMLDivElement>(null);
 
   React.useEffect(() => {
-    if (forceOpenToken && forceOpenToken > 0) {
+    if (forceOpenToken && forceOpenToken > 0 && !disabled) {
       setOpen(true);
       setFilterText('');
     }
-  }, [forceOpenToken]);
+  }, [forceOpenToken, disabled]);
+
+  React.useEffect(() => {
+    if (disabled && open) {
+      setOpen(false);
+    }
+  }, [disabled, open]);
 
   const filtered = React.useMemo(() => {
     const q = filterText.trim().toLowerCase();
@@ -499,39 +518,67 @@ export function EditableCombobox({
         if (!next) setFilterText('');
       }}
     >
-      <div className={cn('relative flex items-center w-full', className)}>
-        <PopoverPrimitive.Anchor asChild>
-          <input
-            value={value}
-            disabled={disabled}
-            placeholder={placeholder}
-            onChange={(e) => onChange(e.target.value)}
+      {/*
+        不能在同一个 Popover.Root 下同时使用 Popover.Anchor 和 Popover.Trigger：
+        @radix-ui/react-popover 1.3 + @radix-ui/react-popper 1.4 首次渲染时 hasCustomAnchor 为 false，
+        Trigger 会挂载临时 PopperAnchor 覆盖掉 Anchor 的引用并在下一帧卸载，导致浮层锚点永久指向已卸载节点、弹出到左上角 (0, 0)。
+        这里仅使用单个 Popover.Anchor 包裹整个组合框，展开按钮用普通受控按钮实现，并在 onInteractOutside 中忽略锚点内部点击。
+      */}
+      <PopoverPrimitive.Anchor
+        ref={anchorRef}
+        className={cn('relative flex items-center w-full', className)}
+      >
+        <input
+          value={value}
+          disabled={disabled}
+          placeholder={placeholder}
+          onChange={(e) => onChange(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'ArrowDown' && !open && !disabled) {
+              e.preventDefault();
+              setOpen(true);
+            }
+          }}
+          className={cn(
+            'h-[34px] w-full rounded-lg bg-[var(--surface-sunken)] border border-[var(--border-strong)] pl-3 pr-9 text-[13px] text-[var(--text-primary)]',
+            'placeholder:text-[var(--text-muted)] transition-colors duration-150',
+            'hover:border-[var(--border-hover)] focus:outline-none focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--accent)]/20',
+            'disabled:opacity-50 disabled:cursor-not-allowed'
+          )}
+        />
+        <button
+          type="button"
+          disabled={disabled}
+          aria-label="展开候选列表"
+          aria-haspopup="listbox"
+          aria-expanded={open}
+          onClick={() => setOpen((prev) => !prev)}
+          className="absolute right-1 top-1/2 -translate-y-1/2 h-[26px] w-[26px] inline-flex items-center justify-center rounded-md text-[var(--text-muted)] hover:bg-[var(--hover)] hover:text-[var(--text-primary)] transition-colors cursor-pointer disabled:pointer-events-none"
+        >
+          <ChevronDown
             className={cn(
-              'h-[34px] w-full rounded-lg bg-[var(--surface-sunken)] border border-[var(--border-strong)] pl-3 pr-9 text-[13px] text-[var(--text-primary)]',
-              'placeholder:text-[var(--text-muted)] transition-colors duration-150',
-              'hover:border-[var(--border-hover)] focus:outline-none focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--accent)]/20',
-              'disabled:opacity-50 disabled:cursor-not-allowed'
+              'h-3.5 w-3.5 transition-transform duration-150',
+              open && 'rotate-180'
             )}
           />
-        </PopoverPrimitive.Anchor>
-        <PopoverPrimitive.Trigger asChild disabled={disabled}>
-          <button
-            type="button"
-            aria-label="展开候选列表"
-            className="absolute right-1 top-1/2 -translate-y-1/2 h-[26px] w-[26px] inline-flex items-center justify-center rounded-md text-[var(--text-muted)] hover:bg-[var(--hover)] hover:text-[var(--text-primary)] transition-colors cursor-pointer disabled:pointer-events-none"
-          >
-            <ChevronDown className="h-3.5 w-3.5" />
-          </button>
-        </PopoverPrimitive.Trigger>
-      </div>
+        </button>
+      </PopoverPrimitive.Anchor>
       <PopoverPrimitive.Portal>
         <PopoverPrimitive.Content
           align="start"
           sideOffset={6}
+          collisionPadding={8}
           onOpenAutoFocus={(e) => e.preventDefault()}
+          onCloseAutoFocus={(e) => e.preventDefault()}
+          onInteractOutside={(e) => {
+            // 点击输入框或展开按钮本身时阻止外层 DismissableLayer 抢先关闭，避免按钮切换出现“关后立刻重开”。
+            if (e.target instanceof Node && anchorRef.current?.contains(e.target)) {
+              e.preventDefault();
+            }
+          }}
           style={{
             width: 'var(--radix-popover-trigger-width)',
-            minWidth: '320px',
+            minWidth: '240px',
             boxShadow: 'var(--shadow-popover)',
           }}
           className="z-50 rounded-xl bg-[var(--surface)] border border-[var(--border-strong)] p-1.5 text-[var(--text-primary)]"

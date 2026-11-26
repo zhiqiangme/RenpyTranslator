@@ -125,6 +125,7 @@ export function TitleBar({
             <DropdownMenu.Content
               align="end"
               sideOffset={6}
+              collisionPadding={8}
               style={{ boxShadow: 'var(--shadow-popover)' }}
               className="z-50 min-w-[144px] rounded-xl bg-[var(--surface)] border border-[var(--border-strong)] p-1 text-[var(--text-primary)]"
             >
