@@ -14,8 +14,8 @@ use crate::config::{
     read_string, validate_game_root,
 };
 use crate::fs_guard::{
-    atomic_write, atomic_write_bytes, is_inside, no_links, normalize_absolute, parse_json_object,
-    read_json_object, transaction, trim_trailing_sep, write_json_object,
+    BACKUP_ABSENT_FILE, atomic_write, atomic_write_bytes, is_inside, no_links, normalize_absolute,
+    parse_json_object, read_json_object, transaction, trim_trailing_sep, write_json_object,
 };
 use crate::updates::parse_version;
 use crate::{CoreError, CoreResult};
@@ -56,6 +56,7 @@ pub struct BackupEntry {
     pub id: String,
     pub created_at: String,
     pub files: Vec<String>,
+    pub absent_files: Vec<String>,
     pub total_bytes: u64,
 }
 
@@ -508,6 +509,17 @@ pub fn inspect_installation(root: &Path) -> CoreResult<InstallationState> {
             changed += 1;
         }
     }
+    if !bundled {
+        // 旧版恢复可能只写回安装记录，留下仍会被 Ren'Py 加载的专属屏幕。
+        for name in [
+            "zz_live_translator_camp_buddy.rpy",
+            "zz_live_translator_camp_buddy.rpyc",
+        ] {
+            if game_dir.join(name).is_file() && !hashes.contains_key(name) {
+                changed += 1;
+            }
+        }
+    }
 
     let status = if changed == 0 {
         format!("已安装 · 资源 {version} · 文件完整")
@@ -600,7 +612,9 @@ fn collect_backup_files(
                 continue;
             };
             let rel_str = rel.to_string_lossy().replace('\\', "/");
-            if rel_str.eq_ignore_ascii_case("target.txt") {
+            if rel_str.eq_ignore_ascii_case("target.txt")
+                || rel_str.eq_ignore_ascii_case(BACKUP_ABSENT_FILE)
+            {
                 continue;
             }
             *total_bytes = total_bytes.saturating_add(entry.metadata()?.len());
@@ -608,6 +622,63 @@ fn collect_backup_files(
         }
     }
     Ok(())
+}
+
+fn legacy_absent_files(backup_dir: &Path, files: &HashSet<String>) -> Vec<String> {
+    const MANIFEST: &str = "live_translator/installation.json";
+    const CONFIG: &str = "live_translator/config.json";
+    const PRETRANSLATED: &str = "live_translator/pretranslated.jsonl";
+    if !files.contains("zz_live_translator.rpy") || !files.contains(MANIFEST) {
+        return Vec::new();
+    }
+    let Ok(manifest) = read_json_object(&backup_dir.join(MANIFEST)) else {
+        return Vec::new();
+    };
+    let pack = manifest.get("pack").and_then(Value::as_str);
+    if !matches!(pack, Some("custom" | "folder")) {
+        return Vec::new();
+    }
+    let mut candidates = vec![
+        "zz_live_translator_camp_buddy.rpy",
+        "zz_live_translator_camp_buddy.rpyc",
+    ];
+    // 普通卸载的旧备份也包含安装记录，但不会备份配置和预译文。
+    if pack == Some("custom") && files.contains(CONFIG) {
+        candidates.push(PRETRANSLATED);
+    }
+    candidates
+        .into_iter()
+        .filter(|path| !files.contains(*path))
+        .map(str::to_string)
+        .collect()
+}
+
+fn backup_contents(backup_dir: &Path) -> CoreResult<(Vec<String>, Vec<String>, u64)> {
+    let mut files = Vec::new();
+    let mut total_bytes = 0;
+    collect_backup_files(backup_dir, backup_dir, &mut files, &mut total_bytes)?;
+    let mut seen: HashSet<String> = files.iter().map(|path| path.to_lowercase()).collect();
+    let absent_path = backup_dir.join(BACKUP_ABSENT_FILE);
+    let mut absent_files = if absent_path.try_exists()? {
+        let raw = fs::read_to_string(&absent_path)?;
+        serde_json::from_str::<Vec<String>>(&raw)
+            .map_err(|_| CoreError::user("备份中的文件状态记录损坏。"))?
+    } else {
+        legacy_absent_files(backup_dir, &seen)
+    };
+    for path in &absent_files {
+        if path.contains(['\\', ':', '\0'])
+            || path
+                .split('/')
+                .any(|part| part.is_empty() || part.ends_with(['.', ' ']))
+            || !seen.insert(path.to_lowercase())
+        {
+            return Err(CoreError::user("备份中的文件状态记录无效。"));
+        }
+    }
+    files.sort();
+    absent_files.sort();
+    Ok((files, absent_files, total_bytes))
 }
 
 fn backup_matches_game(backup_dir: &Path, game_root: &Path) -> bool {
@@ -626,7 +697,7 @@ fn backup_matches_game(backup_dir: &Path, game_root: &Path) -> bool {
         .eq_ignore_ascii_case(&game_root.to_string_lossy())
 }
 
-/// 列出属于指定游戏目录且包含实际备份文件的快照列表（按时间倒序）。
+/// 列出指定游戏有文件可还原或可移除的快照（按时间倒序）。
 pub fn list_backups(backups_root: &Path, root: &Path) -> CoreResult<Vec<BackupEntry>> {
     let game_root = validate_game_root(&root.to_string_lossy())?;
     if !backups_root.is_dir() {
@@ -647,14 +718,12 @@ pub fn list_backups(backups_root: &Path, root: &Path) -> CoreResult<Vec<BackupEn
             continue;
         }
 
-        let mut files = Vec::new();
-        let mut total_bytes = 0u64;
-        if collect_backup_files(&dir, &dir, &mut files, &mut total_bytes).is_err()
-            || files.is_empty()
-        {
+        let Ok((files, absent_files, total_bytes)) = backup_contents(&dir) else {
+            continue;
+        };
+        if files.is_empty() && absent_files.is_empty() {
             continue;
         }
-        files.sort();
 
         let id = entry.file_name().to_string_lossy().to_string();
         let created = entry
@@ -672,6 +741,7 @@ pub fn list_backups(backups_root: &Path, root: &Path) -> CoreResult<Vec<BackupEn
                 id,
                 created_at,
                 files,
+                absent_files,
                 total_bytes,
             },
         ));
@@ -705,55 +775,53 @@ pub fn restore_backup(backups_root: &Path, root: &Path, backup_id: &str) -> Core
         return Err(CoreError::user("所选备份不属于当前游戏目录。"));
     }
 
-    let mut rel_files = Vec::new();
-    let mut total_bytes = 0u64;
-    collect_backup_files(&backup_dir, &backup_dir, &mut rel_files, &mut total_bytes)?;
-    if rel_files.is_empty() {
+    let (rel_files, mut absent_files, _) = backup_contents(&backup_dir)?;
+    if rel_files.is_empty() && absent_files.is_empty() {
         return Err(CoreError::user("所选备份不包含可恢复的文件。"));
     }
-    rel_files.sort();
 
     let game_dir = game_root.join("game");
-    let mut payloads: Vec<(String, Vec<u8>)> = Vec::with_capacity(rel_files.len());
-    let mut tx_targets: Vec<String> = Vec::new();
-    let mut seen_targets: HashSet<String> = HashSet::new();
+    let mut seen_targets: HashSet<String> = rel_files
+        .iter()
+        .chain(&absent_files)
+        .map(|path| path.to_lowercase())
+        .collect();
 
+    // 旧快照可能没有字节码。恢复源码时清理当前缓存，已备份的字节码随快照还原。
     for rel in &rel_files {
-        let src = backup_dir.join(rel);
-        no_links(&src)?;
+        if rel.to_ascii_lowercase().ends_with(".rpy") {
+            let compiled = format!("{rel}c");
+            if seen_targets.insert(compiled.to_lowercase()) {
+                absent_files.push(compiled);
+            }
+        }
+    }
+    let tx_targets: Vec<String> = rel_files.iter().chain(&absent_files).cloned().collect();
+    for rel in &tx_targets {
         let dst = normalize_absolute(&game_dir.join(rel))?;
         if !is_inside(&game_dir, &dst) || dst == game_dir {
             return Err(CoreError::user("备份中包含非法目标路径。"));
         }
         no_links(&dst)?;
-        let bytes = fs::read(&src)?;
-        if seen_targets.insert(rel.clone()) {
-            tx_targets.push(rel.clone());
+        if dst.is_dir() {
+            return Err(CoreError::user("备份中的文件路径已被文件夹占用。"));
         }
-        // 若恢复了 .rpy 脚本，同步清理对应的 .rpyc 字节码缓存以便 Ren'Py 重新编译。
-        if rel.ends_with(".rpy") {
-            let rpyc = format!("{rel}c");
-            if seen_targets.insert(rpyc.clone()) {
-                tx_targets.push(rpyc);
-            }
-        }
-        payloads.push((rel.clone(), bytes));
     }
 
-    let restored_count = payloads.len();
     transaction(backups_root, &game_root, &tx_targets, || {
-        for (rel, bytes) in &payloads {
-            let dst = game_dir.join(rel);
-            atomic_write_bytes(&dst, bytes)?;
-            if rel.ends_with(".rpy") {
-                let rpyc = game_dir.join(format!("{rel}c"));
-                if rpyc.is_file() {
-                    fs::remove_file(&rpyc)?;
-                }
+        let mut changed_count = rel_files.len();
+        for rel in &rel_files {
+            let src = backup_dir.join(rel);
+            no_links(&src)?;
+            atomic_write_bytes(&game_dir.join(rel), &fs::read(&src)?)?;
+        }
+        for rel in &absent_files {
+            let target = game_dir.join(rel);
+            if target.is_file() {
+                fs::remove_file(&target)?;
+                changed_count += 1;
             }
         }
-        Ok(())
-    })?;
-
-    Ok(restored_count)
+        Ok(changed_count)
+    })
 }

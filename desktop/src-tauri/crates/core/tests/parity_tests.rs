@@ -1177,3 +1177,66 @@ fn dropped_paths_history_custom_fonts_cache_stats_and_backup_restore() {
     let after_restore = inspect_cache_stats(&paths.backups, &game_root).unwrap();
     assert_eq!(after_restore.runtime_entries, 2);
 }
+
+#[test]
+fn restore_install_snapshot_removes_files_added_after_backup() {
+    use renpy_translator_core::install::{list_backups, restore_backup};
+
+    for legacy in [false, true] {
+        let tmp = TempDirGuard::new("restore-mode");
+        let paths = test_paths(tmp.path());
+        let root = tmp.path().join("game-fixture");
+        let game = root.join("game");
+        let data = game.join("live_translator");
+        fs::create_dir_all(&data).unwrap();
+        fs::create_dir_all(root.join("renpy")).unwrap();
+        let user_file = data.join("user.txt");
+        fs::write(&user_file, "keep this").unwrap();
+        let cfg = default_config(&paths).unwrap();
+        let font = default_font();
+        let main = game.join("zz_live_translator.rpy");
+        let exclusive = game.join("zz_live_translator_camp_buddy.rpy");
+        let compiled_exclusive = game.join("zz_live_translator_camp_buddy.rpyc");
+        let translations = data.join("pretranslated.jsonl");
+
+        install(&paths, &paths.backups, &root, cfg.clone(), false, &font, None).unwrap();
+        let initial = list_backups(&paths.backups, &root).unwrap().remove(0);
+        assert!(initial.files.is_empty());
+        assert!(initial
+            .absent_files
+            .iter()
+            .any(|name| name == "zz_live_translator.rpy"));
+        install(&paths, &paths.backups, &root, cfg, true, &font, None).unwrap();
+        fs::write(&compiled_exclusive, "exclusive bytecode fixture").unwrap();
+        let old_id = list_backups(&paths.backups, &root)
+            .unwrap()
+            .into_iter()
+            .find(|entry| entry.files.iter().any(|name| name == "live_translator/installation.json"))
+            .unwrap()
+            .id;
+        if legacy {
+            fs::remove_file(paths.backups.join(&old_id).join("absent-files.json")).unwrap();
+        }
+
+        restore_backup(&paths.backups, &root, &old_id).unwrap();
+        let mode = inspect_installation(&root).unwrap();
+        assert!(!mode.bundled && mode.status.contains("文件完整"));
+        assert!(!exclusive.exists() && !compiled_exclusive.exists() && !translations.exists());
+        assert_eq!(fs::read_to_string(&user_file).unwrap(), "keep this");
+
+        // 恢复前也备份了专属脚本和译文，可以再次恢复到专属模式。
+        let undo = list_backups(&paths.backups, &root)
+            .unwrap()
+            .into_iter()
+            .find(|entry| entry.files.iter().any(|name| name == "zz_live_translator_camp_buddy.rpy"))
+            .unwrap();
+        restore_backup(&paths.backups, &root, &undo.id).unwrap();
+        assert!(inspect_installation(&root).unwrap().bundled);
+        assert!(exclusive.is_file() && compiled_exclusive.is_file() && translations.is_file());
+
+        restore_backup(&paths.backups, &root, &initial.id).unwrap();
+        assert!(!main.exists() && !exclusive.exists() && !translations.exists());
+        assert!(!data.join("installation.json").exists());
+        assert_eq!(fs::read_to_string(user_file).unwrap(), "keep this");
+    }
+}

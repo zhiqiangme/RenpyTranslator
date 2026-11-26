@@ -116,6 +116,7 @@ export interface BackupEntry {
   id: string;
   created_at: string;
   files: string[];
+  absent_files: string[];
   total_bytes: number;
 }
 

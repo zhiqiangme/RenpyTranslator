@@ -135,13 +135,14 @@ export function BackupRestoreDialog({
                         </span>
                       </div>
                       <div className="flex flex-wrap gap-1.5">
-                        {entry.files.map((rel) => (
+                        {[...entry.files, ...entry.absent_files].map((rel, index) => (
                           <span
                             key={rel}
                             title={`game/${rel}`}
                             className="inline-flex items-center gap-1 rounded-md bg-[var(--surface)] border border-[var(--border)] px-2 py-0.5 text-[11.5px] text-[var(--text-secondary)]"
                           >
                             <FileText className="h-3 w-3 text-[var(--text-muted)]" />
+                            {index >= entry.files.length && '移除 '}
                             {describeBackupFile(rel)}
                           </span>
                         ))}

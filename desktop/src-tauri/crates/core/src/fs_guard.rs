@@ -13,6 +13,7 @@ use crate::{CoreError, CoreResult};
 /// 备份保留份数：单次事务会把待覆盖文件整份备份，译文可达 20MB 量级；
 /// 按每个游戏只保留最近 10 份，另始终保留最早一份（最接近安装前原始状态）。
 pub const BACKUP_RETENTION: usize = 10;
+pub(crate) const BACKUP_ABSENT_FILE: &str = "absent-files.json";
 
 /// 纯词法绝对路径规范化（不跟随符号链接或目录联接，等价于 .NET Path.GetFullPath）。
 pub fn normalize_absolute(path: &Path) -> CoreResult<PathBuf> {
@@ -304,6 +305,7 @@ where
     fs::create_dir_all(&backup_dir)?;
 
     let mut originals: Vec<(PathBuf, Option<Vec<u8>>)> = Vec::with_capacity(relative_files.len());
+    let mut absent_files = Vec::new();
     for item in relative_files {
         let target_path = normalize_absolute(&game_dir.join(item))?;
         if !is_inside(&game_dir, &target_path) || target_path == game_dir {
@@ -319,9 +321,18 @@ where
             fs::write(&dest, &bytes)?;
             Some(bytes)
         } else {
+            if !target_path.try_exists()? {
+                absent_files.push(item.replace('\\', "/"));
+            }
             None
         };
         originals.push((target_path, orig));
+    }
+    // target.txt 标记备份已写完，先记录原本不存在的文件，恢复时才能撤销新建的文件。
+    if !relative_files.is_empty() {
+        let absent_json = serde_json::to_string_pretty(&absent_files)
+            .map_err(|err| CoreError::Other(err.to_string()))?;
+        atomic_write(&backup_dir.join(BACKUP_ABSENT_FILE), &absent_json)?;
     }
     atomic_write(&backup_dir.join("target.txt"), &game_root.to_string_lossy())?;
 

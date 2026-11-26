@@ -917,7 +917,7 @@ export function App() {
         const res = await api.restoreBackup(loadedRoot, entry.id);
         applyLoadedGame(res.loaded);
         setRestoreDialogOpen(false);
-        const msg = `已从快照（${entry.created_at}）恢复 ${res.restored_files} 个文件。`;
+        const msg = `已从快照（${entry.created_at}）恢复 ${res.restored_files} 个文件的状态。`;
         appendLog(msg, 'success');
         pushToast(msg, 'success');
       } finally {
