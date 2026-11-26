@@ -1,5 +1,6 @@
 import * as React from 'react';
 import {
+  ArchiveRestore,
   CheckCircle,
   Copy,
   Download,
@@ -21,8 +22,8 @@ import {
   SwitchRow,
   type SelectOption,
 } from '@/components/ui/primitives';
-import type { BusyTask, LogEntry, ThemeMode, ThemeState } from '@/lib/types';
-import { cn } from '@/lib/utils';
+import type { BusyTask, CacheStats, LogEntry, ThemeMode, ThemeState } from '@/lib/types';
+import { cn, formatBytes } from '@/lib/utils';
 
 export interface DataLogPageProps {
   busy: boolean;
@@ -30,6 +31,7 @@ export interface DataLogPageProps {
   loadedRoot: string;
   pendingRoot: string;
   gameStatus: string;
+  cacheStats: CacheStats | null;
   theme: ThemeState;
   noticeInstallSuccess: boolean;
   logs: LogEntry[];
@@ -38,6 +40,7 @@ export interface DataLogPageProps {
   onValidateTranslations: () => void;
   onExportCache: () => void;
   onClearCache: () => void;
+  onOpenRestoreBackup: () => void;
   onOpenBackups: () => void;
   onExportLog: () => void;
   onClearLogs: () => void;
@@ -58,6 +61,7 @@ export function DataLogPage({
   loadedRoot,
   pendingRoot,
   gameStatus,
+  cacheStats,
   theme,
   noticeInstallSuccess,
   logs,
@@ -66,6 +70,7 @@ export function DataLogPage({
   onValidateTranslations,
   onExportCache,
   onClearCache,
+  onOpenRestoreBackup,
   onOpenBackups,
   onExportLog,
   onClearLogs,
@@ -127,18 +132,69 @@ export function DataLogPage({
 
       <Card>
         <SectionTitle>缓存与备份维护</SectionTitle>
-        <div className="space-y-3.5">
+        <div className="space-y-4">
+          {hasGame && cacheStats && (
+            <div className="grid grid-cols-3 gap-3">
+              <div className="rounded-lg bg-[var(--surface-sunken)] border border-[var(--border)] px-3.5 py-2.5">
+                <div className="text-[11.5px] text-[var(--text-muted)]">运行时缓存（cache.jsonl）</div>
+                <div className="mt-1 font-mono text-[13.5px] font-medium text-[var(--text-primary)]">
+                  {cacheStats.runtime_entries.toLocaleString()} 条
+                  <span className="ml-2 text-[12px] font-normal text-[var(--text-secondary)]">
+                    · {cacheStats.runtime_exists ? formatBytes(cacheStats.runtime_bytes) : '尚未生成'}
+                  </span>
+                </div>
+              </div>
+              <div className="rounded-lg bg-[var(--surface-sunken)] border border-[var(--border)] px-3.5 py-2.5">
+                <div className="text-[11.5px] text-[var(--text-muted)]">预翻译词库（pretranslated）</div>
+                <div className="mt-1 font-mono text-[13.5px] font-medium text-[var(--text-primary)]">
+                  {cacheStats.pretranslated_entries.toLocaleString()} 条
+                  <span className="ml-2 text-[12px] font-normal text-[var(--text-secondary)]">
+                    · {cacheStats.pretranslated_exists ? formatBytes(cacheStats.pretranslated_bytes) : '未导入'}
+                  </span>
+                </div>
+              </div>
+              <div className="rounded-lg bg-[var(--surface-sunken)] border border-[var(--border)] px-3.5 py-2.5">
+                <div className="text-[11.5px] text-[var(--text-muted)]">当前游戏备份快照</div>
+                <div className="mt-1 font-mono text-[13.5px] font-medium text-[var(--text-primary)]">
+                  {cacheStats.backup_count} 份
+                  <span className="ml-2 text-[12px] font-normal text-[var(--text-secondary)]">
+                    · {cacheStats.backup_count > 0 ? '可一键恢复' : '修改时自动创建'}
+                  </span>
+                </div>
+              </div>
+            </div>
+          )}
+
           <div>
             <FieldLabel>当前游戏数据</FieldLabel>
             <div className="flex flex-wrap items-center gap-2">
               <Button
-                disabled={busy || !hasGame}
+                disabled={
+                  busy ||
+                  !hasGame ||
+                  (cacheStats !== null && !cacheStats.runtime_exists)
+                }
                 loading={busyTask === 'export-cache'}
-                title={!hasGame ? '请先在「游戏管理」读取目标游戏目录' : undefined}
+                title={
+                  !hasGame
+                    ? '请先在「游戏管理」读取目标游戏目录'
+                    : cacheStats && !cacheStats.runtime_exists
+                      ? '当前游戏尚未生成运行时缓存'
+                      : undefined
+                }
                 onClick={onExportCache}
               >
                 <Download className="h-3.5 w-3.5" />
                 导出运行时缓存
+              </Button>
+              <Button
+                disabled={busy || !hasGame}
+                loading={busyTask === 'list-backups' || busyTask === 'restore-backup'}
+                title={!hasGame ? '请先在「游戏管理」读取目标游戏目录' : undefined}
+                onClick={onOpenRestoreBackup}
+              >
+                <ArchiveRestore className="h-3.5 w-3.5" />
+                从备份恢复…
               </Button>
               <Button
                 disabled={busy || !hasGame}
@@ -150,9 +206,19 @@ export function DataLogPage({
               </Button>
               <Button
                 variant="danger"
-                disabled={busy || !hasGame}
+                disabled={
+                  busy ||
+                  !hasGame ||
+                  (cacheStats !== null && cacheStats.runtime_bytes === 0)
+                }
                 loading={busyTask === 'clear-cache'}
-                title={!hasGame ? '请先在「游戏管理」读取目标游戏目录' : undefined}
+                title={
+                  !hasGame
+                    ? '请先在「游戏管理」读取目标游戏目录'
+                    : cacheStats && cacheStats.runtime_bytes === 0
+                      ? '当前运行时缓存为空，无需清理'
+                      : undefined
+                }
                 onClick={onClearCache}
               >
                 <Eraser className="h-3.5 w-3.5" />

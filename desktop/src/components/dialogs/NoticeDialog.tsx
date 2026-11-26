@@ -13,7 +13,10 @@ export interface NoticeModalSpec {
   confirmText?: string;
   cancelText?: string;
   showNeverAgain?: boolean;
-  onResolve: (confirmed: boolean, neverAgain: boolean) => void;
+  checkboxLabel?: string;
+  checkboxDefaultChecked?: boolean;
+  checkboxWarning?: string;
+  onResolve: (confirmed: boolean, extraChecked: boolean) => void;
 }
 
 export function NoticeDialog({
@@ -21,17 +24,20 @@ export function NoticeDialog({
 }: {
   spec: NoticeModalSpec | null;
 }) {
-  const [neverAgain, setNeverAgain] = React.useState(false);
+  const [extraChecked, setExtraChecked] = React.useState(false);
   const [copied, setCopied] = React.useState(false);
 
   React.useEffect(() => {
     if (spec) {
-      setNeverAgain(false);
+      setExtraChecked(Boolean(spec.checkboxDefaultChecked));
       setCopied(false);
     }
   }, [spec]);
 
   if (!spec) return null;
+
+  const effectiveCheckboxLabel =
+    spec.checkboxLabel ?? (spec.showNeverAgain ? '以后不再显示此成功提示' : undefined);
 
   const iconMap = {
     success: (
@@ -70,7 +76,7 @@ export function NoticeDialog({
     <DialogPrimitive.Root
       open
       onOpenChange={(open) => {
-        if (!open) spec.onResolve(false, neverAgain);
+        if (!open) spec.onResolve(false, extraChecked);
       }}
     >
       <DialogPrimitive.Portal>
@@ -100,13 +106,18 @@ export function NoticeDialog({
             </div>
           )}
 
-          {spec.showNeverAgain && (
-            <div className="mt-4">
+          {effectiveCheckboxLabel && (
+            <div className="mt-4 space-y-2">
               <Checkbox
-                checked={neverAgain}
-                onCheckedChange={setNeverAgain}
-                label="以后不再显示此成功提示"
+                checked={extraChecked}
+                onCheckedChange={setExtraChecked}
+                label={effectiveCheckboxLabel}
               />
+              {extraChecked && spec.checkboxWarning && (
+                <div className="rounded-lg bg-[var(--danger-subtle)] border border-[var(--danger-border)] px-3 py-2 text-[12px] text-[var(--danger)] leading-relaxed">
+                  {spec.checkboxWarning}
+                </div>
+              )}
             </div>
           )}
 
@@ -127,7 +138,7 @@ export function NoticeDialog({
               )}
               <Button
                 variant={spec.tone === 'danger' ? 'danger' : 'primary'}
-                onClick={() => spec.onResolve(true, neverAgain)}
+                onClick={() => spec.onResolve(true, extraChecked)}
                 autoFocus
               >
                 {spec.confirmText ?? '确定'}

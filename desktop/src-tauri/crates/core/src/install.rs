@@ -1,8 +1,10 @@
 use std::collections::HashSet;
 use std::fs;
 use std::io::{BufRead, BufReader};
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
+use std::time::SystemTime;
 
+use chrono::{DateTime, Local};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
@@ -12,8 +14,8 @@ use crate::config::{
     read_string, validate_game_root,
 };
 use crate::fs_guard::{
-    atomic_write, no_links, normalize_absolute, parse_json_object, read_json_object, transaction,
-    trim_trailing_sep, write_json_object,
+    atomic_write, atomic_write_bytes, is_inside, no_links, normalize_absolute, parse_json_object,
+    read_json_object, transaction, trim_trailing_sep, write_json_object,
 };
 use crate::updates::parse_version;
 use crate::{CoreError, CoreResult};
@@ -36,6 +38,25 @@ pub struct InstallationState {
     pub bundled: bool,
     pub custom_pack: bool,
     pub custom_directory: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct CacheStats {
+    pub runtime_exists: bool,
+    pub runtime_entries: usize,
+    pub runtime_bytes: u64,
+    pub pretranslated_exists: bool,
+    pub pretranslated_entries: usize,
+    pub pretranslated_bytes: u64,
+    pub backup_count: usize,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct BackupEntry {
+    pub id: String,
+    pub created_at: String,
+    pub files: Vec<String>,
+    pub total_bytes: u64,
 }
 
 /// 校验并返回规范化的自定义汉化包目录。
@@ -510,4 +531,229 @@ pub fn sha256_hex_bytes(bytes: &[u8]) -> String {
     let mut hasher = Sha256::new();
     hasher.update(bytes);
     hex::encode_upper(hasher.finalize())
+}
+
+fn count_jsonl_file(path: &Path) -> CoreResult<(bool, usize, u64)> {
+    if !path.exists() {
+        return Ok((false, 0, 0));
+    }
+    no_links(path)?;
+    if !path.is_file() {
+        return Ok((false, 0, 0));
+    }
+    let bytes = fs::metadata(path)?.len();
+    let file = fs::File::open(path)?;
+    let mut reader = BufReader::new(file);
+    let mut buf = Vec::with_capacity(512);
+    let mut count = 0usize;
+    loop {
+        buf.clear();
+        let read = reader.read_until(b'\n', &mut buf)?;
+        if read == 0 {
+            break;
+        }
+        let slice = buf.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(&buf);
+        if slice.iter().any(|b| !b.is_ascii_whitespace()) {
+            count += 1;
+        }
+    }
+    Ok((true, count, bytes))
+}
+
+/// 统计当前游戏的运行时缓存、预翻译包条数与体积，以及可用备份快照数量。
+pub fn inspect_cache_stats(backups_root: &Path, root: &Path) -> CoreResult<CacheStats> {
+    let data_dir = game_data_dir(root)?;
+    let (runtime_exists, runtime_entries, runtime_bytes) =
+        count_jsonl_file(&data_dir.join("cache.jsonl"))?;
+    let (pretranslated_exists, pretranslated_entries, pretranslated_bytes) =
+        count_jsonl_file(&data_dir.join("pretranslated.jsonl"))?;
+    let backup_count = list_backups(backups_root, root)
+        .map(|items| items.len())
+        .unwrap_or(0);
+
+    Ok(CacheStats {
+        runtime_exists,
+        runtime_entries,
+        runtime_bytes,
+        pretranslated_exists,
+        pretranslated_entries,
+        pretranslated_bytes,
+        backup_count,
+    })
+}
+
+fn collect_backup_files(
+    backup_dir: &Path,
+    cur: &Path,
+    files: &mut Vec<String>,
+    total_bytes: &mut u64,
+) -> CoreResult<()> {
+    no_links(cur)?;
+    for entry in fs::read_dir(cur)? {
+        let entry = entry?;
+        let path = entry.path();
+        if path.is_dir() {
+            collect_backup_files(backup_dir, &path, files, total_bytes)?;
+        } else {
+            no_links(&path)?;
+            let Ok(rel) = path.strip_prefix(backup_dir) else {
+                continue;
+            };
+            let rel_str = rel.to_string_lossy().replace('\\', "/");
+            if rel_str.eq_ignore_ascii_case("target.txt") {
+                continue;
+            }
+            *total_bytes = total_bytes.saturating_add(entry.metadata()?.len());
+            files.push(rel_str);
+        }
+    }
+    Ok(())
+}
+
+fn backup_matches_game(backup_dir: &Path, game_root: &Path) -> bool {
+    let Ok(raw) = fs::read_to_string(backup_dir.join("target.txt")) else {
+        return false;
+    };
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    let norm_backup = normalize_absolute(Path::new(trimmed))
+        .map(|p| trim_trailing_sep(&p))
+        .unwrap_or_else(|_| PathBuf::from(trimmed));
+    norm_backup
+        .to_string_lossy()
+        .eq_ignore_ascii_case(&game_root.to_string_lossy())
+}
+
+/// 列出属于指定游戏目录且包含实际备份文件的快照列表（按时间倒序）。
+pub fn list_backups(backups_root: &Path, root: &Path) -> CoreResult<Vec<BackupEntry>> {
+    let game_root = validate_game_root(&root.to_string_lossy())?;
+    if !backups_root.is_dir() {
+        return Ok(Vec::new());
+    }
+    no_links(backups_root)?;
+
+    let mut items: Vec<(SystemTime, BackupEntry)> = Vec::new();
+    for entry in fs::read_dir(backups_root)? {
+        let Ok(entry) = entry else {
+            continue;
+        };
+        let dir = entry.path();
+        if !dir.is_dir() || no_links(&dir).is_err() {
+            continue;
+        }
+        if !backup_matches_game(&dir, &game_root) {
+            continue;
+        }
+
+        let mut files = Vec::new();
+        let mut total_bytes = 0u64;
+        if collect_backup_files(&dir, &dir, &mut files, &mut total_bytes).is_err()
+            || files.is_empty()
+        {
+            continue;
+        }
+        files.sort();
+
+        let id = entry.file_name().to_string_lossy().to_string();
+        let created = entry
+            .metadata()
+            .ok()
+            .and_then(|m| m.created().or_else(|_| m.modified()).ok())
+            .unwrap_or(SystemTime::UNIX_EPOCH);
+        let created_at = DateTime::<Local>::from(created)
+            .format("%Y-%m-%d %H:%M:%S")
+            .to_string();
+
+        items.push((
+            created,
+            BackupEntry {
+                id,
+                created_at,
+                files,
+                total_bytes,
+            },
+        ));
+    }
+
+    items.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| b.1.id.cmp(&a.1.id)));
+    Ok(items.into_iter().map(|(_, item)| item).collect())
+}
+
+/// 从指定历史快照事务化恢复当前游戏的文件（恢复前同样检查运行中进程并自动备份当前文件）。
+pub fn restore_backup(backups_root: &Path, root: &Path, backup_id: &str) -> CoreResult<usize> {
+    let game_root = validate_game_root(&root.to_string_lossy())?;
+    let trimmed_id = backup_id.trim();
+    let mut comps = Path::new(trimmed_id).components();
+    let valid_single_seg = matches!(comps.next(), Some(Component::Normal(_))) && comps.next().is_none();
+    if trimmed_id.is_empty()
+        || !valid_single_seg
+        || trimmed_id.contains(['/', '\\', ':'])
+    {
+        return Err(CoreError::user("无效的备份标识。"));
+    }
+
+    no_links(backups_root)?;
+    let backup_dir = backups_root.join(trimmed_id);
+    if !backup_dir.is_dir() {
+        return Err(CoreError::user("所选备份快照已不存在，请刷新列表后重试。"));
+    }
+    no_links(&backup_dir)?;
+
+    if !backup_matches_game(&backup_dir, &game_root) {
+        return Err(CoreError::user("所选备份不属于当前游戏目录。"));
+    }
+
+    let mut rel_files = Vec::new();
+    let mut total_bytes = 0u64;
+    collect_backup_files(&backup_dir, &backup_dir, &mut rel_files, &mut total_bytes)?;
+    if rel_files.is_empty() {
+        return Err(CoreError::user("所选备份不包含可恢复的文件。"));
+    }
+    rel_files.sort();
+
+    let game_dir = game_root.join("game");
+    let mut payloads: Vec<(String, Vec<u8>)> = Vec::with_capacity(rel_files.len());
+    let mut tx_targets: Vec<String> = Vec::new();
+    let mut seen_targets: HashSet<String> = HashSet::new();
+
+    for rel in &rel_files {
+        let src = backup_dir.join(rel);
+        no_links(&src)?;
+        let dst = normalize_absolute(&game_dir.join(rel))?;
+        if !is_inside(&game_dir, &dst) || dst == game_dir {
+            return Err(CoreError::user("备份中包含非法目标路径。"));
+        }
+        no_links(&dst)?;
+        let bytes = fs::read(&src)?;
+        if seen_targets.insert(rel.clone()) {
+            tx_targets.push(rel.clone());
+        }
+        // 若恢复了 .rpy 脚本，同步清理对应的 .rpyc 字节码缓存以便 Ren'Py 重新编译。
+        if rel.ends_with(".rpy") {
+            let rpyc = format!("{rel}c");
+            if seen_targets.insert(rpyc.clone()) {
+                tx_targets.push(rpyc);
+            }
+        }
+        payloads.push((rel.clone(), bytes));
+    }
+
+    let restored_count = payloads.len();
+    transaction(backups_root, &game_root, &tx_targets, || {
+        for (rel, bytes) in &payloads {
+            let dst = game_dir.join(rel);
+            atomic_write_bytes(&dst, bytes)?;
+            if rel.ends_with(".rpy") {
+                let rpyc = game_dir.join(format!("{rel}c"));
+                if rpyc.is_file() {
+                    fs::remove_file(&rpyc)?;
+                }
+            }
+        }
+        Ok(())
+    })?;
+
+    Ok(restored_count)
 }

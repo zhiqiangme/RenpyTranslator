@@ -1,9 +1,8 @@
-import { FolderOpen, RefreshCw, ShieldCheck, Trash2, Wrench } from 'lucide-react';
+import { FolderOpen, RefreshCw, ShieldCheck, Trash2, Type, Wrench } from 'lucide-react';
 import {
   Badge,
   Button,
   Card,
-  Checkbox,
   EditableCombobox,
   FieldLabel,
   Hint,
@@ -31,16 +30,16 @@ export interface GamesPageProps {
   customPackDir: string;
   fontPreset: number;
   customFontPath: string;
-  removeData: boolean;
   onGameRootChange: (value: string) => void;
   onSelectHistoryGame: (value: string) => void;
+  onRemoveHistoryGame: (value: string) => void;
   onBrowseGame: () => void;
   onReloadGame: () => void;
   onOpenGameDir: () => void;
   onPackIndexChange: (index: number) => void;
   onBrowseCustomPack: () => void;
   onFontPresetChange: (preset: number) => void;
-  onRemoveDataChange: (checked: boolean) => void;
+  onBrowseCustomFont: () => void;
   onInstall: () => void;
   onUninstall: () => void;
 }
@@ -71,16 +70,16 @@ export function GamesPage({
   customPackDir,
   fontPreset,
   customFontPath,
-  removeData,
   onGameRootChange,
   onSelectHistoryGame,
+  onRemoveHistoryGame,
   onBrowseGame,
   onReloadGame,
   onOpenGameDir,
   onPackIndexChange,
   onBrowseCustomPack,
   onFontPresetChange,
-  onRemoveDataChange,
+  onBrowseCustomFont,
   onInstall,
   onUninstall,
 }: GamesPageProps) {
@@ -89,16 +88,18 @@ export function GamesPage({
     label: p,
   }));
 
-  const fontOptions: SelectOption[] = SYSTEM_FONT_LABELS.map((label, idx) => ({
-    value: String(idx),
-    label,
-  }));
-  if (fontPreset === CUSTOM_FONT_PRESET && customFontPath) {
-    fontOptions.push({
+  const fontOptions: SelectOption[] = [
+    ...SYSTEM_FONT_LABELS.map((label, idx) => ({
+      value: String(idx),
+      label,
+    })),
+    {
       value: String(CUSTOM_FONT_PRESET),
-      label: `保留自定义字体：${customFontPath}`,
-    });
-  }
+      label: customFontPath
+        ? `自定义本地字体：${customFontPath}`
+        : '自定义本地字体（选择 .ttf / .otf / .ttc 文件）',
+    },
+  ];
 
   const isRootLoaded = Boolean(loadedRoot) && samePathIgnoreCase(gameRoot, loadedRoot);
   const hasUnloadedInput = Boolean(gameRoot.trim()) && !isRootLoaded;
@@ -131,13 +132,15 @@ export function GamesPage({
               value={gameRoot}
               onChange={onGameRootChange}
               onSelectOption={onSelectHistoryGame}
+              onRemoveOption={onRemoveHistoryGame}
+              removeOptionTitle="从历史目录中移除"
               onEnterSubmit={() => {
                 if (gameRoot.trim()) onReloadGame();
               }}
               options={historyOptions}
               disabled={busy}
-              placeholder="选择历史目录，或粘贴包含 game 和 renpy 文件夹的游戏根目录后按回车"
-              emptyHint="暂无历史游戏目录，请点击右侧「浏览…」选择"
+              placeholder="选择历史目录，或粘贴 / 拖入包含 game 和 renpy 文件夹的游戏目录"
+              emptyHint="暂无历史游戏目录，可点击「浏览…」或直接将游戏文件夹 / .exe 拖入窗口"
             />
           </div>
           <Button
@@ -166,6 +169,9 @@ export function GamesPage({
           >
             打开游戏目录
           </Button>
+          <span className="text-[12px] text-[var(--text-muted)] ml-auto hidden sm:inline">
+            支持将游戏目录 / .exe / 字体 / 汉化包直接拖入窗口
+          </span>
         </div>
 
         <div className="mt-3.5 flex items-center gap-2.5 rounded-lg bg-[var(--surface-sunken)] border border-[var(--border)] px-3.5 py-2.5">
@@ -238,6 +244,35 @@ export function GamesPage({
           disabled={busy}
           onChange={(v) => onFontPresetChange(Number(v))}
         />
+
+        {fontPreset === CUSTOM_FONT_PRESET && (
+          <div className="mt-4 pt-3.5 border-t border-[var(--border)]">
+            <FieldLabel htmlFor="custom-font-input">本地字体文件</FieldLabel>
+            <div className="flex items-center gap-2">
+              <Input
+                id="custom-font-input"
+                value={customFontPath}
+                readOnly
+                disabled={busy}
+                title={customFontPath}
+                placeholder="请选择或拖入 .ttf / .otf / .ttc 中文字体文件"
+                className="flex-1"
+              />
+              <Button
+                disabled={busy}
+                loading={busyTask === 'browse-font'}
+                onClick={onBrowseCustomFont}
+              >
+                <Type className="h-3.5 w-3.5" />
+                选择字体…
+              </Button>
+            </div>
+            <Hint className="mt-2">
+              若所选字体位于当前游戏的 game 目录内，会自动保存为便携相对路径；外部字体保存为绝对路径。
+            </Hint>
+          </div>
+        )}
+
         <Hint className="mt-3">
           系统字体直接引用本机字体文件，不再随汉化复制；默认优先使用微软雅黑，本机缺失时按列表顺序回退。
         </Hint>
@@ -263,21 +298,12 @@ export function GamesPage({
             onClick={onUninstall}
           >
             <Trash2 className="h-3.5 w-3.5" />
-            卸载汉化
+            卸载汉化…
           </Button>
         </div>
 
-        {canUninstall && (
-          <Checkbox
-            checked={removeData}
-            disabled={busy}
-            onCheckedChange={onRemoveDataChange}
-            label="卸载时删除 game/live_translator 内全部文件（含自行存放的文件）"
-          />
-        )}
-
         <Hint>
-          安装完成后可关闭管理器。游戏内 F9 开关翻译，F10 查看状态；修改配置后请重新启动游戏。
+          安装完成后可关闭管理器。游戏内按 F9 开关翻译，按 F10 打开/收起实时状态面板；修改配置后请重新启动游戏。
         </Hint>
       </div>
     </div>

@@ -7,6 +7,7 @@ import {
   ListFilter,
   RefreshCw,
   Save,
+  X,
 } from 'lucide-react';
 import { GameContextBar, UnsavedChangesHint } from '@/components/ui/editors';
 import {
@@ -60,6 +61,7 @@ export interface ApiPageProps {
   onSave: () => void;
   onDiscard: () => void;
   onTestApi: () => void;
+  onCancelNetwork: () => void;
 }
 
 export function ApiPage({
@@ -92,6 +94,7 @@ export function ApiPage({
   onSave,
   onDiscard,
   onTestApi,
+  onCancelNetwork,
 }: ApiPageProps) {
   const [showKey, setShowKey] = React.useState(false);
 
@@ -156,6 +159,12 @@ export function ApiPage({
             <RefreshCw className="h-3.5 w-3.5" />
             刷新模型清单
           </Button>
+          {busyTask === 'refresh-catalog' && (
+            <Button variant="ghost" size="sm" onClick={onCancelNetwork}>
+              <X className="h-3.5 w-3.5" />
+              取消
+            </Button>
+          )}
         </div>
         <Hint className="mt-2.5">
           预设仅作填写参考，实际可用地址与模型以服务商账户支持情况为准。
@@ -200,6 +209,12 @@ export function ApiPage({
                 <ListFilter className="h-3.5 w-3.5" />
                 获取可用模型
               </Button>
+              {busyTask === 'fetch-models' && (
+                <Button variant="ghost" size="sm" onClick={onCancelNetwork}>
+                  <X className="h-3.5 w-3.5" />
+                  取消
+                </Button>
+              )}
             </div>
             {modelFetchStatus && (
               <Hint className="mt-2 text-[var(--accent)]">{modelFetchStatus}</Hint>
@@ -288,6 +303,12 @@ export function ApiPage({
               <FlaskConical className="h-3.5 w-3.5" />
               测试连接 / 翻译
             </Button>
+            {busyTask === 'test-api' && (
+              <Button variant="ghost" size="sm" onClick={onCancelNetwork}>
+                <X className="h-3.5 w-3.5" />
+                取消测试
+              </Button>
+            )}
           </div>
           <UnsavedChangesHint dirty={dirty} disabled={busy} onDiscard={onDiscard} />
         </div>

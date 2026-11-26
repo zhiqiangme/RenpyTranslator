@@ -6,6 +6,8 @@ export type BusyTask =
   | 'browse-game'
   | 'load-game'
   | 'browse-pack'
+  | 'browse-font'
+  | 'inspect-drop'
   | 'install'
   | 'uninstall'
   | 'save-config'
@@ -18,6 +20,8 @@ export type BusyTask =
   | 'validate-pack'
   | 'export-cache'
   | 'clear-cache'
+  | 'list-backups'
+  | 'restore-backup'
   | 'export-log'
   | 'open-dir';
 
@@ -98,11 +102,39 @@ export interface BootstrapPayload {
   config: ConfigView;
 }
 
+export interface CacheStats {
+  runtime_exists: boolean;
+  runtime_entries: number;
+  runtime_bytes: number;
+  pretranslated_exists: boolean;
+  pretranslated_entries: number;
+  pretranslated_bytes: number;
+  backup_count: number;
+}
+
+export interface BackupEntry {
+  id: string;
+  created_at: string;
+  files: string[];
+  total_bytes: number;
+}
+
+export interface RestoreBackupResult {
+  restored_files: number;
+  loaded: LoadedGamePayload;
+}
+
+export type DroppedItem =
+  | { kind: 'game_root'; root: string }
+  | { kind: 'font_file'; path: string }
+  | { kind: 'translation_pack'; directory: string };
+
 export interface LoadedGamePayload {
   root: string;
   config: ConfigView;
   installation: InstallationState;
   games_history: string[];
+  cache_stats: CacheStats;
 }
 
 export interface ConfigFormInput {
@@ -131,7 +163,10 @@ export interface InstallInput {
   pack_index: number;
   custom_pack_directory: string;
   font_preset: number;
+  custom_font_path: string;
 }
+
+export const CANCELLED_ERR_MSG = '已取消当前网络请求。';
 
 export interface InstallResult {
   imported_count: number;

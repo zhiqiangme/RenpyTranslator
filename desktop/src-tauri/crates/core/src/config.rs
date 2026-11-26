@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
 use crate::fs_guard::{
-    atomic_write, no_links, normalize_absolute, read_json_object, trim_trailing_sep,
+    atomic_write, is_inside, no_links, normalize_absolute, read_json_object, trim_trailing_sep,
     write_json_object,
 };
 use crate::secret;
@@ -328,6 +328,30 @@ pub fn write_games_history(path: &Path, games: &[String]) -> CoreResult<()> {
     atomic_write(path, &json)
 }
 
+/// 从历史游戏目录记录中移除指定路径（大小写与尾随斜杠不敏感），并返回更新后的列表。
+pub fn remove_game_from_history(path: &Path, target: &str) -> CoreResult<Vec<String>> {
+    let trimmed = target.trim().trim_matches('"');
+    if trimmed.is_empty() {
+        return read_games_history(path);
+    }
+    let normalized_target = normalize_absolute(Path::new(trimmed))
+        .map(|p| trim_trailing_sep(&p).to_string_lossy().to_string())
+        .unwrap_or_else(|_| trimmed.trim_end_matches(['\\', '/']).to_string());
+
+    let current = read_games_history(path).unwrap_or_default();
+    let filtered: Vec<String> = current
+        .into_iter()
+        .filter(|item| {
+            let norm_item = normalize_absolute(Path::new(item))
+                .map(|p| trim_trailing_sep(&p).to_string_lossy().to_string())
+                .unwrap_or_else(|_| item.trim_end_matches(['\\', '/']).to_string());
+            !norm_item.eq_ignore_ascii_case(&normalized_target)
+        })
+        .collect();
+    write_games_history(path, &filtered)?;
+    Ok(filtered)
+}
+
 pub fn fonts_dir() -> PathBuf {
     if let Ok(windir) = std::env::var("WINDIR")
         && !windir.trim().is_empty()
@@ -378,6 +402,148 @@ pub fn font_preset(font: &str) -> usize {
         }
     }
     CUSTOM_FONT_PRESET
+}
+
+/// 判断文件扩展名是否为受支持的字体文件（.ttf / .otf / .ttc）。
+pub fn is_supported_font_extension(path: &Path) -> bool {
+    path.extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|ext| {
+            ext.eq_ignore_ascii_case("ttf")
+                || ext.eq_ignore_ascii_case("otf")
+                || ext.eq_ignore_ascii_case("ttc")
+        })
+}
+
+/// 校验本地自定义字体文件并返回写入配置的规范化路径：
+/// 若字体位于当前游戏的 `<game_root>/game/` 内，转为相对 `game/` 的便携路径；否则使用正斜杠绝对路径。
+pub fn validate_custom_font(raw_font: &str, game_root: Option<&Path>) -> CoreResult<String> {
+    let text = raw_font.trim().trim_matches('"');
+    if text.is_empty() {
+        return Err(CoreError::user("请选择本地字体文件（.ttf / .otf / .ttc）。"));
+    }
+
+    let candidate = if Path::new(text).is_absolute() {
+        normalize_absolute(Path::new(text))?
+    } else if let Some(root) = game_root {
+        let valid_root = validate_game_root(&root.to_string_lossy())?;
+        normalize_absolute(&valid_root.join("game").join(text))?
+    } else {
+        normalize_absolute(Path::new(text))?
+    };
+
+    no_links(&candidate)?;
+    if !candidate.is_file() {
+        return Err(CoreError::user("所选字体不存在。"));
+    }
+    if !is_supported_font_extension(&candidate) {
+        return Err(CoreError::user(
+            "不支持的字体格式，请选择 .ttf、.otf 或 .ttc 字体文件。",
+        ));
+    }
+
+    if let Some(root) = game_root
+        && let Ok(valid_root) = validate_game_root(&root.to_string_lossy())
+    {
+        let game_dir = valid_root.join("game");
+        if is_inside(&game_dir, &candidate)
+            && candidate != game_dir
+            && let Ok(rel) = candidate.strip_prefix(&game_dir)
+        {
+            return Ok(rel.to_string_lossy().replace('\\', "/"));
+        }
+    }
+
+    Ok(candidate.to_string_lossy().replace('\\', "/"))
+}
+
+/// 窗口拖放路径识别结果：支持拖入游戏根目录（或其中的 .exe / game 子目录）、本地字体文件或 JSONL 汉化包目录。
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum DroppedItem {
+    GameRoot { root: String },
+    FontFile { path: String },
+    TranslationPack { directory: String },
+}
+
+/// 识别用户拖入窗口的文件或目录类型，全链路执行符号链接与目录联接拦截。
+pub fn inspect_dropped_path(raw: &str, current_game_root: Option<&Path>) -> CoreResult<DroppedItem> {
+    let text = raw.trim().trim_matches('"');
+    if text.is_empty() {
+        return Err(CoreError::user("未检测到有效的拖入路径。"));
+    }
+    let full = normalize_absolute(Path::new(text))
+        .map_err(|_| CoreError::user("拖入的路径无效，请重新选择。"))?;
+    no_links(&full)?;
+
+    if !full.exists() {
+        return Err(CoreError::user("拖入的文件或文件夹不存在。"));
+    }
+
+    // 1. 字体文件优先识别
+    if full.is_file() && is_supported_font_extension(&full) {
+        let font_path = validate_custom_font(&full.to_string_lossy(), current_game_root)?;
+        return Ok(DroppedItem::FontFile { path: font_path });
+    }
+
+    // 2. 检查本身或其上最多两级父目录是否为包含 game + renpy 的游戏根目录
+    //    兼容拖入 GameRoot、GameRoot/Game.exe、GameRoot/game、GameRoot/game/live_translator 等常见拖放习惯。
+    let start_dir = if full.is_file() {
+        full.parent().map(Path::to_path_buf)
+    } else {
+        Some(trim_trailing_sep(&full))
+    };
+
+    if let Some(dir) = start_dir {
+        let mut cursor: Option<&Path> = Some(dir.as_path());
+        for _ in 0..3 {
+            let Some(candidate) = cursor else {
+                break;
+            };
+            if candidate.join("game").is_dir()
+                && candidate.join("renpy").is_dir()
+                && let Ok(valid_root) = validate_game_root(&candidate.to_string_lossy())
+            {
+                return Ok(DroppedItem::GameRoot {
+                    root: valid_root.to_string_lossy().to_string(),
+                });
+            }
+            cursor = candidate.parent();
+        }
+    }
+
+    // 3. 若为目录且递归包含 .jsonl 译文文件，识别为自定义汉化包目录
+    if full.is_dir() && dir_contains_jsonl(&full)? {
+        let clean = trim_trailing_sep(&full);
+        return Ok(DroppedItem::TranslationPack {
+            directory: clean.to_string_lossy().to_string(),
+        });
+    }
+
+    Err(CoreError::user(
+        "未能识别拖入的内容：请拖入 Ren'Py 游戏目录（或游戏 .exe）、本地字体文件（.ttf / .otf / .ttc）或含 JSONL 的汉化包文件夹。",
+    ))
+}
+
+fn dir_contains_jsonl(dir: &Path) -> CoreResult<bool> {
+    no_links(dir)?;
+    for entry in std::fs::read_dir(dir)? {
+        let entry = entry?;
+        let path = entry.path();
+        if path.is_dir() {
+            if dir_contains_jsonl(&path)? {
+                return Ok(true);
+            }
+        } else if path
+            .extension()
+            .and_then(|e| e.to_str())
+            .is_some_and(|e| e.eq_ignore_ascii_case("jsonl"))
+        {
+            no_links(&path)?;
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 /// 校验并返回规范化后的 Ren'Py 游戏根目录。

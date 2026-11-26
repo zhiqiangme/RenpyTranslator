@@ -2,7 +2,7 @@ import * as React from 'react';
 import * as CheckboxPrimitive from '@radix-ui/react-checkbox';
 import * as PopoverPrimitive from '@radix-ui/react-popover';
 import * as SwitchPrimitive from '@radix-ui/react-switch';
-import { Check, ChevronDown, Loader2, Search } from 'lucide-react';
+import { Check, ChevronDown, Loader2, Search, X } from 'lucide-react';
 import { cn } from '@/lib/utils';
 
 export interface ButtonProps extends React.ButtonHTMLAttributes<HTMLButtonElement> {
@@ -548,6 +548,8 @@ export function EditableCombobox({
   value,
   onChange,
   onSelectOption,
+  onRemoveOption,
+  removeOptionTitle = '移除此记录',
   onEnterSubmit,
   options,
   placeholder,
@@ -560,6 +562,8 @@ export function EditableCombobox({
   value: string;
   onChange: (value: string) => void;
   onSelectOption?: (value: string) => void;
+  onRemoveOption?: (value: string) => void;
+  removeOptionTitle?: string;
   onEnterSubmit?: () => void;
   options: SelectOption[];
   placeholder?: string;
@@ -741,14 +745,12 @@ export function EditableCombobox({
                 const active = opt.value === value;
                 const highlighted = idx === highlightIdx;
                 return (
-                  <button
+                  <div
                     key={opt.value}
-                    type="button"
                     data-combo-index={idx}
                     onMouseEnter={() => setHighlightIdx(idx)}
-                    onClick={() => commitOption(opt.value)}
                     className={cn(
-                      'w-full flex items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-left text-[13px] transition-colors cursor-pointer',
+                      'group w-full flex items-center justify-between gap-1 rounded-lg px-2 py-1 text-[13px] transition-colors',
                       active
                         ? 'bg-[var(--accent-subtle)] text-[var(--accent)] font-medium'
                         : highlighted
@@ -756,14 +758,34 @@ export function EditableCombobox({
                           : 'text-[var(--text-primary)] hover:bg-[var(--hover)]'
                     )}
                   >
-                    <div className="min-w-0 flex items-center gap-2 flex-1">
-                      <span className="truncate" title={opt.value}>
-                        {opt.label}
-                      </span>
-                      {opt.badge && <Badge tone="accent">{opt.badge}</Badge>}
-                    </div>
-                    {active && <Check className="h-3.5 w-3.5 shrink-0" />}
-                  </button>
+                    <button
+                      type="button"
+                      onClick={() => commitOption(opt.value)}
+                      className="min-w-0 flex-1 flex items-center justify-between gap-2 px-0.5 py-1 text-left cursor-pointer"
+                    >
+                      <div className="min-w-0 flex items-center gap-2 flex-1">
+                        <span className="truncate" title={opt.value}>
+                          {opt.label}
+                        </span>
+                        {opt.badge && <Badge tone="accent">{opt.badge}</Badge>}
+                      </div>
+                      {active && <Check className="h-3.5 w-3.5 shrink-0" />}
+                    </button>
+                    {onRemoveOption && (
+                      <button
+                        type="button"
+                        title={removeOptionTitle}
+                        aria-label={`${removeOptionTitle}：${opt.label}`}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onRemoveOption(opt.value);
+                        }}
+                        className="h-6 w-6 shrink-0 inline-flex items-center justify-center rounded-md text-[var(--text-muted)] opacity-70 hover:opacity-100 hover:bg-[var(--danger-subtle)] hover:text-[var(--danger)] transition-colors cursor-pointer"
+                      >
+                        <X className="h-3.5 w-3.5" />
+                      </button>
+                    )}
+                  </div>
                 );
               })
             )}

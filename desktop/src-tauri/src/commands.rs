@@ -1,23 +1,28 @@
 use std::collections::HashMap;
 use std::fs;
+use std::future::Future;
 use std::path::Path;
 use std::process::Command;
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use renpy_translator_core::api::{
     self, fetch_models as core_fetch_models, resolve_api_key_for_url, validate_api_base_url,
 };
 use renpy_translator_core::config::{
-    AppPaths, AppThemeMode, CUSTOM_FONT_PRESET, INSTALL_SUCCESS_HINT, THEME_SETTING_KEY,
-    default_config, font_preset, game_data_dir, hint_hidden, load_game_config, manager_version,
-    normalize_key, read_bool, read_games_history, read_string, set_hint_hidden, system_font,
-    system_prefers_dark, validate_game_root, write_games_history, write_setting,
+    AppPaths, AppThemeMode, CUSTOM_FONT_PRESET, DroppedItem, INSTALL_SUCCESS_HINT,
+    THEME_SETTING_KEY, default_config, font_preset, game_data_dir, hint_hidden,
+    inspect_dropped_path as core_inspect_dropped_path, load_game_config, manager_version,
+    normalize_key, read_bool, read_games_history, read_string, remove_game_from_history,
+    set_hint_hidden, system_font, system_prefers_dark, validate_custom_font, validate_game_root,
+    write_games_history, write_setting,
 };
 use renpy_translator_core::fs_guard::{atomic_write, read_json_object};
 use renpy_translator_core::install::{
-    self, InstallationState, clear_cache as core_clear_cache, export_cache as core_export_cache,
-    inspect_installation, merge_translations, validate_translation_directory,
+    self, BackupEntry, CacheStats, InstallationState, clear_cache as core_clear_cache,
+    export_cache as core_export_cache, inspect_cache_stats, inspect_installation,
+    list_backups as core_list_backups, merge_translations, restore_backup as core_restore_backup,
+    validate_translation_directory,
 };
 use renpy_translator_core::providers::{
     self, CatalogRefreshResult, ModelOption, ProviderCatalog, REMOTE_URLS,
@@ -31,6 +36,10 @@ use tauri::{AppHandle, Emitter, State, WebviewWindow};
 
 use crate::window_chrome;
 
+pub const CANCELLED_ERR_MSG: &str = "已取消当前网络请求。";
+
+static NEXT_CANCEL_ID: AtomicU64 = AtomicU64::new(1);
+
 pub struct BackendState {
     pub theme_mode: AppThemeMode,
     pub loaded_root: String,
@@ -43,6 +52,7 @@ pub struct AppState {
     pub paths: AppPaths,
     pub theme_override: Option<AppThemeMode>,
     pub busy: AtomicBool,
+    pub net_cancel: Mutex<Option<(u64, tokio::sync::watch::Sender<bool>)>>,
     pub inner: Mutex<BackendState>,
 }
 
@@ -98,6 +108,7 @@ pub struct LoadedGamePayload {
     pub config: ConfigView,
     pub installation: InstallationState,
     pub games_history: Vec<String>,
+    pub cache_stats: CacheStats,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -129,11 +140,19 @@ pub struct InstallInput {
     pub pack_index: usize,
     pub custom_pack_directory: String,
     pub font_preset: usize,
+    #[serde(default)]
+    pub custom_font_path: String,
 }
 
 #[derive(Debug, Clone, Serialize)]
 pub struct InstallResult {
     pub imported_count: usize,
+    pub loaded: LoadedGamePayload,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct RestoreBackupResult {
+    pub restored_files: usize,
     pub loaded: LoadedGamePayload,
 }
 
@@ -153,6 +172,36 @@ pub struct ApiTestResult {
 
 fn to_err(err: CoreError) -> String {
     err.explain()
+}
+
+/// 为只读网络任务包裹可取消令牌，取消时立即释放等待并返回统一提示文本。
+async fn run_cancellable<F, T>(state: &AppState, fut: F) -> Result<T, String>
+where
+    F: Future<Output = Result<T, String>>,
+{
+    let token = NEXT_CANCEL_ID.fetch_add(1, Ordering::Relaxed);
+    let (tx, mut rx) = tokio::sync::watch::channel(false);
+    if let Ok(mut guard) = state.net_cancel.lock() {
+        *guard = Some((token, tx));
+    }
+
+    let res = tokio::select! {
+        out = fut => out,
+        _ = async {
+            while !*rx.borrow_and_update() {
+                if rx.changed().await.is_err() {
+                    std::future::pending::<()>().await;
+                }
+            }
+        } => Err(CANCELLED_ERR_MSG.to_string()),
+    };
+
+    if let Ok(mut guard) = state.net_cancel.lock()
+        && guard.as_ref().is_some_and(|(id, _)| *id == token)
+    {
+        *guard = None;
+    }
+    res
 }
 
 fn make_theme_state(mode: AppThemeMode) -> ThemeState {
@@ -370,20 +419,33 @@ pub fn set_busy(state: State<'_, AppState>, busy: bool) {
 }
 
 #[tauri::command]
+pub fn cancel_network_task(state: State<'_, AppState>) -> bool {
+    if let Ok(guard) = state.net_cancel.lock()
+        && let Some((_, ref tx)) = *guard
+    {
+        let _ = tx.send(true);
+        return true;
+    }
+    false
+}
+
+#[tauri::command]
 pub async fn load_game(
     state: State<'_, AppState>,
     root: String,
 ) -> Result<LoadedGamePayload, String> {
     let paths = state.paths.clone();
-    let (canonical_root, cfg, installation) = tauri::async_runtime::spawn_blocking(move || {
-        let valid_root = validate_game_root(&root)?;
-        let cfg = load_game_config(&paths, &valid_root)?;
-        let inst = inspect_installation(&valid_root)?;
-        Ok::<_, CoreError>((valid_root.to_string_lossy().to_string(), cfg, inst))
-    })
-    .await
-    .map_err(|e| e.to_string())?
-    .map_err(to_err)?;
+    let (canonical_root, cfg, installation, cache_stats) =
+        tauri::async_runtime::spawn_blocking(move || {
+            let valid_root = validate_game_root(&root)?;
+            let cfg = load_game_config(&paths, &valid_root)?;
+            let inst = inspect_installation(&valid_root)?;
+            let stats = inspect_cache_stats(&paths.backups, &valid_root)?;
+            Ok::<_, CoreError>((valid_root.to_string_lossy().to_string(), cfg, inst, stats))
+        })
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(to_err)?;
 
     let mut history = read_games_history(&state.paths.games_path()).unwrap_or_default();
     if !history
@@ -406,7 +468,55 @@ pub async fn load_game(
         config: view,
         installation,
         games_history: history,
+        cache_stats,
     })
+}
+
+#[tauri::command]
+pub fn remove_game_history(
+    state: State<'_, AppState>,
+    root: String,
+) -> Result<Vec<String>, String> {
+    remove_game_from_history(&state.paths.games_path(), &root).map_err(to_err)
+}
+
+#[tauri::command]
+pub fn validate_font_file(
+    state: State<'_, AppState>,
+    path: String,
+    root: Option<String>,
+) -> Result<String, String> {
+    let active_root = root
+        .map(|r| r.trim().to_string())
+        .filter(|r| !r.is_empty())
+        .or_else(|| {
+            state
+                .inner
+                .lock()
+                .ok()
+                .map(|g| g.loaded_root.clone())
+                .filter(|r| !r.is_empty())
+        });
+    validate_custom_font(&path, active_root.as_deref().map(Path::new)).map_err(to_err)
+}
+
+#[tauri::command]
+pub async fn inspect_dropped_path(
+    state: State<'_, AppState>,
+    path: String,
+) -> Result<DroppedItem, String> {
+    let active_root = state
+        .inner
+        .lock()
+        .ok()
+        .map(|g| g.loaded_root.clone())
+        .filter(|r| !r.is_empty());
+    tauri::async_runtime::spawn_blocking(move || {
+        core_inspect_dropped_path(&path, active_root.as_deref().map(Path::new))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+    .map_err(to_err)
 }
 
 #[tauri::command]
@@ -485,7 +595,12 @@ pub async fn install_mod(
     };
 
     let font = if input.font_preset == CUSTOM_FONT_PRESET {
-        read_string(&next, "font").map_err(to_err)?
+        let candidate = if !input.custom_font_path.trim().is_empty() {
+            input.custom_font_path.clone()
+        } else {
+            read_string(&next, "font").map_err(to_err)?
+        };
+        validate_custom_font(&candidate, Some(Path::new(&root_str))).map_err(to_err)?
     } else {
         system_font(input.font_preset)
     };
@@ -543,15 +658,14 @@ pub async fn refresh_catalog(
     state: State<'_, AppState>,
     force: bool,
 ) -> Result<CatalogRefreshResult, String> {
-    let result = providers::refresh_catalog(
-        &state.paths.home,
-        &state.paths.bundled_providers_path(),
-        &REMOTE_URLS,
-        force,
-        false,
-    )
-    .await
-    .map_err(to_err)?;
+    let home = state.paths.home.clone();
+    let bundled = state.paths.bundled_providers_path();
+    let result = run_cancellable(&state, async move {
+        providers::refresh_catalog(&home, &bundled, &REMOTE_URLS, force, false)
+            .await
+            .map_err(to_err)
+    })
+    .await?;
 
     if let Some(ref cat) = result.catalog {
         let mut inner = state.inner.lock().map_err(|_| "内部状态锁定失败。")?;
@@ -578,10 +692,14 @@ pub async fn fetch_models(
     )
     .map_err(to_err)?;
     let timeout: u64 = input.timeout_seconds.trim().parse().unwrap_or(20);
+    let url_for_req = normalized_url.clone();
 
-    let fetched = core_fetch_models(&normalized_url, &api_key, timeout)
-        .await
-        .map_err(to_err)?;
+    let fetched = run_cancellable(&state, async move {
+        core_fetch_models(&url_for_req, &api_key, timeout)
+            .await
+            .map_err(to_err)
+    })
+    .await?;
 
     // 命中的推荐模型优先排在列表前列，便于快速定位常用翻译模型。
     let recommended: HashMap<String, String> = catalog
@@ -626,7 +744,10 @@ pub async fn test_api(
     };
     let (_, next) = build_validated_config(&loaded_root, &base_cfg, &input).map_err(to_err)?;
     let started = std::time::Instant::now();
-    let translation = api::test_connection(&next).await.map_err(to_err)?;
+    let translation = run_cancellable(&state, async move {
+        api::test_connection(&next).await.map_err(to_err)
+    })
+    .await?;
     let elapsed_ms = started.elapsed().as_millis() as u64;
     Ok(ApiTestResult {
         translation,
@@ -664,12 +785,67 @@ pub async fn export_cache(root: String, destination: String) -> Result<(), Strin
 }
 
 #[tauri::command]
-pub async fn clear_cache(state: State<'_, AppState>, root: String) -> Result<(), String> {
+pub async fn clear_cache(state: State<'_, AppState>, root: String) -> Result<CacheStats, String> {
     let backups = state.paths.backups.clone();
-    tauri::async_runtime::spawn_blocking(move || core_clear_cache(&backups, Path::new(&root)))
+    tauri::async_runtime::spawn_blocking(move || {
+        let root_path = Path::new(&root);
+        core_clear_cache(&backups, root_path)?;
+        inspect_cache_stats(&backups, root_path)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+    .map_err(to_err)
+}
+
+#[tauri::command]
+pub async fn get_cache_stats(
+    state: State<'_, AppState>,
+    root: String,
+) -> Result<CacheStats, String> {
+    let backups = state.paths.backups.clone();
+    tauri::async_runtime::spawn_blocking(move || inspect_cache_stats(&backups, Path::new(&root)))
         .await
         .map_err(|e| e.to_string())?
         .map_err(to_err)
+}
+
+#[tauri::command]
+pub async fn list_backups(
+    state: State<'_, AppState>,
+    root: String,
+) -> Result<Vec<BackupEntry>, String> {
+    let backups = state.paths.backups.clone();
+    tauri::async_runtime::spawn_blocking(move || core_list_backups(&backups, Path::new(&root)))
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(to_err)
+}
+
+#[tauri::command]
+pub async fn restore_backup(
+    state: State<'_, AppState>,
+    root: String,
+    backup_id: String,
+) -> Result<RestoreBackupResult, String> {
+    let valid_root = validate_game_root(&root)
+        .map_err(to_err)?
+        .to_string_lossy()
+        .to_string();
+    let backups = state.paths.backups.clone();
+    let root_for_task = valid_root.clone();
+
+    let restored_files = tauri::async_runtime::spawn_blocking(move || {
+        core_restore_backup(&backups, Path::new(&root_for_task), &backup_id)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+    .map_err(to_err)?;
+
+    let loaded = load_game(state, valid_root).await?;
+    Ok(RestoreBackupResult {
+        restored_files,
+        loaded,
+    })
 }
 
 #[tauri::command]
@@ -710,9 +886,12 @@ pub async fn check_update(state: State<'_, AppState>) -> Result<ReleaseInfo, Str
         let mut inner = state.inner.lock().map_err(|_| "内部状态锁定失败。")?;
         inner.latest_release = None;
     }
-    let release = updates::check_update(manager_version())
-        .await
-        .map_err(to_err)?;
+    let release = run_cancellable(&state, async {
+        updates::check_update(manager_version())
+            .await
+            .map_err(to_err)
+    })
+    .await?;
     {
         let mut inner = state.inner.lock().map_err(|_| "内部状态锁定失败。")?;
         inner.latest_release = Some(release.clone());

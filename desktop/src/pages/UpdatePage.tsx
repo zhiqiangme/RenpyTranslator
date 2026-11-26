@@ -1,7 +1,7 @@
 import Markdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { openUrl } from '@tauri-apps/plugin-opener';
-import { Download, RefreshCw } from 'lucide-react';
+import { Download, RefreshCw, X } from 'lucide-react';
 import {
   Badge,
   Button,
@@ -23,6 +23,7 @@ export interface UpdatePageProps {
   updateProgress: UpdateProgress | null;
   onCheckUpdate: () => void;
   onApplyUpdate: () => void;
+  onCancelNetwork: () => void;
 }
 
 export function UpdatePage({
@@ -35,6 +36,7 @@ export function UpdatePage({
   updateProgress,
   onCheckUpdate,
   onApplyUpdate,
+  onCancelNetwork,
 }: UpdatePageProps) {
   const showNotes = Boolean(release?.available && release.notes);
   const percent =
@@ -82,6 +84,12 @@ export function UpdatePage({
             <RefreshCw className="h-3.5 w-3.5" />
             检查 GitHub 更新
           </Button>
+          {busyTask === 'check-update' && (
+            <Button variant="ghost" size="sm" onClick={onCancelNetwork}>
+              <X className="h-3.5 w-3.5" />
+              取消
+            </Button>
+          )}
           <Button
             variant="primary"
             disabled={busy || !release?.available}

@@ -969,3 +969,148 @@ fn api_protocol_models_and_mock_server() {
         }
     }
 }
+
+#[test]
+fn dropped_paths_history_custom_fonts_cache_stats_and_backup_restore() {
+    use renpy_translator_core::config::{
+        DroppedItem, inspect_dropped_path, read_games_history, remove_game_from_history,
+        validate_custom_font, write_games_history,
+    };
+    use renpy_translator_core::install::{inspect_cache_stats, list_backups, restore_backup};
+
+    let tmp = TempDirGuard::new("batch2");
+    let paths = test_paths(tmp.path());
+
+    // 1. 历史目录移除（忽略大小写与尾部斜杠）
+    let games_file = paths.games_path();
+    write_games_history(
+        &games_file,
+        &[
+            r"D:\Games\Alpha".to_string(),
+            r"D:\Games\Beta\".to_string(),
+        ],
+    )
+    .unwrap();
+    let remaining = remove_game_from_history(&games_file, "d:/games/beta").unwrap();
+    assert_eq!(remaining, vec![r"D:\Games\Alpha".to_string()]);
+    assert_eq!(read_games_history(&games_file).unwrap(), remaining);
+
+    // 2. 拖放路径智能识别（游戏目录、.exe、game 子目录、字体文件、JSONL 汉化包）
+    let game_root = tmp.path().join("MyRenpyGame");
+    fs::create_dir_all(game_root.join("game").join("fonts")).unwrap();
+    fs::create_dir_all(game_root.join("renpy")).unwrap();
+    let exe_file = game_root.join("MyRenpyGame.exe");
+    fs::write(&exe_file, b"MZ").unwrap();
+
+    let expected_root = DroppedItem::GameRoot {
+        root: game_root.to_string_lossy().to_string(),
+    };
+    assert_eq!(
+        inspect_dropped_path(&game_root.to_string_lossy(), None).unwrap(),
+        expected_root
+    );
+    assert_eq!(
+        inspect_dropped_path(&exe_file.to_string_lossy(), None).unwrap(),
+        expected_root
+    );
+    assert_eq!(
+        inspect_dropped_path(&game_root.join("game").to_string_lossy(), None).unwrap(),
+        expected_root
+    );
+
+    // 游戏内字体转为便携相对路径；外部字体保留正斜杠绝对路径
+    let internal_font = game_root.join("game").join("fonts").join("CustomSans.ttf");
+    fs::write(&internal_font, b"font-bytes").unwrap();
+    assert_eq!(
+        validate_custom_font(&internal_font.to_string_lossy(), Some(&game_root)).unwrap(),
+        "fonts/CustomSans.ttf"
+    );
+    assert_eq!(
+        inspect_dropped_path(&internal_font.to_string_lossy(), Some(&game_root)).unwrap(),
+        DroppedItem::FontFile {
+            path: "fonts/CustomSans.ttf".to_string()
+        }
+    );
+
+    let external_font = tmp.path().join("ExternalFont.otf");
+    fs::write(&external_font, b"otf-bytes").unwrap();
+    assert_eq!(
+        validate_custom_font(&external_font.to_string_lossy(), Some(&game_root)).unwrap(),
+        external_font.to_string_lossy().replace('\\', "/")
+    );
+    let bad_ext = tmp.path().join("not-a-font.txt");
+    fs::write(&bad_ext, b"plain").unwrap();
+    assert_user_err(
+        validate_custom_font(&bad_ext.to_string_lossy(), Some(&game_root)),
+        "字体格式",
+    );
+
+    // JSONL 汉化包文件夹识别
+    let pack_dir = tmp.path().join("pack-folder");
+    fs::create_dir_all(pack_dir.join("sub")).unwrap();
+    fs::write(
+        pack_dir.join("sub").join("part1.jsonl"),
+        r#"{"source":"Hi","translation":"嗨"}"#,
+    )
+    .unwrap();
+    assert_eq!(
+        inspect_dropped_path(&pack_dir.to_string_lossy(), None).unwrap(),
+        DroppedItem::TranslationPack {
+            directory: pack_dir.to_string_lossy().to_string()
+        }
+    );
+    assert_user_err(
+        inspect_dropped_path(&bad_ext.to_string_lossy(), None),
+        "未能识别",
+    );
+
+    // 3. 缓存统计与备份快照恢复闭环
+    let mut cfg = default_config(&paths).unwrap();
+    cfg.insert("model".into(), Value::String("model-v1".into()));
+    install(
+        &paths,
+        &paths.backups,
+        &game_root,
+        cfg,
+        false,
+        "fonts/CustomSans.ttf",
+        Some(&pack_dir.to_string_lossy()),
+    )
+    .unwrap();
+
+    let data_dir = game_data_dir(&game_root).unwrap();
+    atomic_write(
+        &data_dir.join("cache.jsonl"),
+        "{\"source\":\"A\",\"translation\":\"甲\"}\n{\"source\":\"B\",\"translation\":\"乙\"}\n",
+    )
+    .unwrap();
+
+    // 清空缓存会生成包含原 cache.jsonl 的备份快照
+    renpy_translator_core::install::clear_cache(&paths.backups, &game_root).unwrap();
+    let after_clear = inspect_cache_stats(&paths.backups, &game_root).unwrap();
+    assert!(after_clear.runtime_exists);
+    assert_eq!(after_clear.runtime_entries, 0);
+    assert!(after_clear.pretranslated_exists);
+    assert_eq!(after_clear.pretranslated_entries, 1);
+    assert!(after_clear.backup_count >= 1);
+
+    let backups = list_backups(&paths.backups, &game_root).unwrap();
+    assert!(!backups.is_empty());
+    let cache_backup = backups
+        .iter()
+        .find(|b| b.files.iter().any(|f| f == "live_translator/cache.jsonl"))
+        .expect("should find cache backup");
+
+    // 非法备份 ID 必须拒绝
+    assert_user_err(
+        restore_backup(&paths.backups, &game_root, "../escape"),
+        "无效的备份标识",
+    );
+
+    // 恢复快照后运行时缓存回归 2 条
+    let restored_files =
+        restore_backup(&paths.backups, &game_root, &cache_backup.id).unwrap();
+    assert_eq!(restored_files, 1);
+    let after_restore = inspect_cache_stats(&paths.backups, &game_root).unwrap();
+    assert_eq!(after_restore.runtime_entries, 2);
+}

@@ -1,10 +1,13 @@
 import { invoke } from '@tauri-apps/api/core';
 import type {
   ApiTestResult,
+  BackupEntry,
   BootstrapPayload,
+  CacheStats,
   CatalogRefreshResult,
   ConfigFormInput,
   ConfigView,
+  DroppedItem,
   FetchModelsInput,
   InstallInput,
   InstallResult,
@@ -12,6 +15,7 @@ import type {
   ModelOption,
   ParamsView,
   ReleaseInfo,
+  RestoreBackupResult,
   ThemeMode,
   ThemeState,
 } from './types';
@@ -24,8 +28,15 @@ export const api = {
   setInstallSuccessNotice: (enabled: boolean) =>
     invoke<void>('set_install_success_notice', { enabled }),
   setBusy: (busy: boolean) => invoke<void>('set_busy', { busy }),
+  cancelNetworkTask: () => invoke<boolean>('cancel_network_task'),
 
   loadGame: (root: string) => invoke<LoadedGamePayload>('load_game', { root }),
+  removeGameHistory: (root: string) =>
+    invoke<string[]>('remove_game_history', { root }),
+  validateFontFile: (path: string, root?: string) =>
+    invoke<string>('validate_font_file', { path, root: root ?? null }),
+  inspectDroppedPath: (path: string) =>
+    invoke<DroppedItem>('inspect_dropped_path', { path }),
   validateTranslationDir: (directory: string) =>
     invoke<string>('validate_translation_dir', { directory }),
   restoreDefaultParams: (bundled: boolean) =>
@@ -45,7 +56,11 @@ export const api = {
     invoke<number>('validate_translations', { customPack, customDirectory }),
   exportCache: (root: string, destination: string) =>
     invoke<void>('export_cache', { root, destination }),
-  clearCache: (root: string) => invoke<void>('clear_cache', { root }),
+  clearCache: (root: string) => invoke<CacheStats>('clear_cache', { root }),
+  getCacheStats: (root: string) => invoke<CacheStats>('get_cache_stats', { root }),
+  listBackups: (root: string) => invoke<BackupEntry[]>('list_backups', { root }),
+  restoreBackup: (root: string, backupId: string) =>
+    invoke<RestoreBackupResult>('restore_backup', { root, backupId }),
   exportLog: (destination: string, content: string) =>
     invoke<void>('export_log', { destination, content }),
   openDirectory: (kind: 'game' | 'data' | 'backups', root?: string) =>

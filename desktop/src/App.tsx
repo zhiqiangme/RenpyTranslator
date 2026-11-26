@@ -2,10 +2,15 @@ import * as React from 'react';
 import { listen } from '@tauri-apps/api/event';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { open as openDialog, save as saveDialog } from '@tauri-apps/plugin-dialog';
+import { FolderInput } from 'lucide-react';
 import { api, errorMessage } from '@/lib/api';
 import {
+  CANCELLED_ERR_MSG,
+  CUSTOM_FONT_PRESET,
   type ApiTestResult,
+  type BackupEntry,
   type BusyTask,
+  type CacheStats,
   type ConfigFormInput,
   type ConfigView,
   type LogEntry,
@@ -26,6 +31,7 @@ import {
   formatTimeStamp,
   samePathIgnoreCase,
 } from '@/lib/utils';
+import { BackupRestoreDialog } from '@/components/dialogs/BackupRestoreDialog';
 import { NoticeDialog, type NoticeModalSpec } from '@/components/dialogs/NoticeDialog';
 import { Sidebar } from '@/components/layout/Sidebar';
 import { StatusBar } from '@/components/layout/StatusBar';
@@ -114,7 +120,13 @@ export function App() {
   const [customPackDir, setCustomPackDir] = React.useState('');
   const [fontPreset, setFontPreset] = React.useState(0);
   const [customFontPath, setCustomFontPath] = React.useState('');
-  const [removeData, setRemoveData] = React.useState(false);
+  const [cacheStats, setCacheStats] = React.useState<CacheStats | null>(null);
+  const [isDraggingFile, setIsDraggingFile] = React.useState(false);
+
+  // 备份恢复向导状态
+  const [restoreDialogOpen, setRestoreDialogOpen] = React.useState(false);
+  const [backupList, setBackupList] = React.useState<BackupEntry[]>([]);
+  const [restoringBackupId, setRestoringBackupId] = React.useState<string | null>(null);
 
   // 模型 API 与高级参数状态 + 已保存基准快照（用于计算未保存更改）
   const [savedConfig, setSavedConfig] = React.useState<ConfigView | null>(null);
@@ -196,7 +208,7 @@ export function App() {
       setHasEncryptedKey(cfg.has_encrypted_key);
       setLastTestResult(null);
       setFontPreset(cfg.font_preset);
-      setCustomFontPath(cfg.font);
+      setCustomFontPath(cfg.font_preset === CUSTOM_FONT_PRESET ? cfg.font : '');
       setParams(cfg.params);
     },
     []
@@ -379,6 +391,11 @@ export function App() {
         await work();
       } catch (err) {
         const message = errorMessage(err);
+        if (message === CANCELLED_ERR_MSG) {
+          appendLog(message, 'info');
+          pushToast('已取消请求', 'info');
+          return;
+        }
         appendLog(message, 'error');
         await showNotice({
           mode: 'alert',
@@ -392,8 +409,12 @@ export function App() {
         void api.setBusy(false);
       }
     },
-    [appendLog, busyTask, showNotice]
+    [appendLog, busyTask, pushToast, showNotice]
   );
+
+  const handleCancelNetwork = React.useCallback(() => {
+    void api.cancelNetworkTask();
+  }, []);
 
   const buildFormInput = React.useCallback((): ConfigFormInput => ({
     root: gameRoot,
@@ -409,6 +430,7 @@ export function App() {
       setGameRoot(loaded.root);
       setLoadedRoot(loaded.root);
       setGamesHistory(loaded.games_history);
+      setCacheStats(loaded.cache_stats);
       setGameStatus(loaded.installation.status);
       setCustomPackDir(loaded.installation.custom_directory);
       setPackIndex(
@@ -483,6 +505,105 @@ export function App() {
     });
   };
 
+  const handleBrowseCustomFont = () => {
+    void runTask('browse-font', async () => {
+      const picked = await openDialog({
+        directory: false,
+        multiple: false,
+        title: '选择本地中文字体文件（.ttf / .otf / .ttc）',
+        filters: [{ name: '字体文件', extensions: ['ttf', 'otf', 'ttc'] }],
+      });
+      if (typeof picked === 'string' && picked) {
+        const valid = await api.validateFontFile(picked, loadedRoot || gameRoot);
+        setFontPreset(CUSTOM_FONT_PRESET);
+        setCustomFontPath(valid);
+        appendLog(`已选择本地字体：${valid}`, 'success');
+        pushToast('本地字体已就绪，点击安装即可写入游戏配置', 'success');
+      }
+    });
+  };
+
+  const handleRemoveHistoryGame = (targetPath: string) => {
+    void api
+      .removeGameHistory(targetPath)
+      .then((next) => {
+        setGamesHistory(next);
+        pushToast('已从历史目录中移除', 'info');
+      })
+      .catch((err) => appendLog(errorMessage(err), 'error'));
+  };
+
+  const handleDroppedPaths = React.useCallback(
+    (paths: string[]) => {
+      if (paths.length === 0 || busyTask !== null) return;
+      const firstPath = paths[0];
+      void runTask('inspect-drop', async () => {
+        const item = await api.inspectDroppedPath(firstPath);
+        if (item.kind === 'game_root') {
+          if (
+            !samePathIgnoreCase(item.root, loadedRoot) &&
+            !(await confirmDiscardIfDirty())
+          ) {
+            return;
+          }
+          setActivePage('games');
+          await handleLoadGame(item.root);
+          pushToast('已加载拖入的游戏目录', 'success');
+        } else if (item.kind === 'font_file') {
+          setFontPreset(CUSTOM_FONT_PRESET);
+          setCustomFontPath(item.path);
+          setActivePage('games');
+          appendLog(`已拖入自定义字体：${item.path}`, 'success');
+          pushToast(`已选择自定义字体：${item.path}`, 'success');
+        } else if (item.kind === 'translation_pack') {
+          const valid = await api.validateTranslationDir(item.directory);
+          setPackIndex(2);
+          setCustomPackDir(valid);
+          setActivePage('games');
+          appendLog(`已拖入自定义汉化包目录：${valid}`, 'success');
+          pushToast('已载入自定义汉化包文件夹，点击安装即可导入', 'success');
+        }
+      });
+    },
+    [
+      appendLog,
+      busyTask,
+      confirmDiscardIfDirty,
+      handleLoadGame,
+      loadedRoot,
+      pushToast,
+      runTask,
+    ]
+  );
+
+  const dropHandlerRef = React.useRef(handleDroppedPaths);
+  dropHandlerRef.current = handleDroppedPaths;
+
+  React.useEffect(() => {
+    const win = getCurrentWindow();
+    let unlisten: (() => void) | undefined;
+    win
+      .onDragDropEvent((event) => {
+        const payload = event.payload;
+        if (payload.type === 'enter') {
+          setIsDraggingFile(true);
+        } else if (payload.type === 'leave') {
+          setIsDraggingFile(false);
+        } else if (payload.type === 'drop') {
+          setIsDraggingFile(false);
+          dropHandlerRef.current(payload.paths);
+        }
+      })
+      .then((fn) => {
+        unlisten = fn;
+      })
+      .catch(() => {});
+
+    return () => {
+      unlisten?.();
+    };
+  }, []);
+
   const handleInstall = () => {
     void runTask('install', async () => {
       const bundled = packIndex === 1;
@@ -513,6 +634,10 @@ export function App() {
         if (!confirmed) return;
       }
 
+      if (fontPreset === CUSTOM_FONT_PRESET && !customFontPath.trim()) {
+        throw new Error('请先选择本地字体文件（.ttf / .otf / .ttc），或切换回系统预设字体。');
+      }
+
       appendLog('正在校验资源并安装…');
       let result;
       try {
@@ -521,6 +646,7 @@ export function App() {
           pack_index: packIndex,
           custom_pack_directory: validatedCustomDir,
           font_preset: fontPreset,
+          custom_font_path: fontPreset === CUSTOM_FONT_PRESET ? customFontPath : '',
         });
       } catch (err) {
         const reason = errorMessage(err);
@@ -562,18 +688,20 @@ export function App() {
 
   const handleUninstall = () => {
     void runTask('uninstall', async () => {
-      const { confirmed } = await showNotice({
+      const { confirmed, neverAgain: purgeAll } = await showNotice({
         mode: 'confirm',
         tone: 'danger',
         title: '卸载汉化',
-        body: removeData
-          ? '卸载汉化并删除 game/live_translator 内的全部文件？包括配置、缓存、译文、字体及自行存放的文件。操作前会备份。'
-          : '卸载汉化？配置和缓存将保留。',
+        body: '确认从当前游戏卸载汉化模组？原始游戏文件与游戏存档不会修改，操作前会自动备份。',
+        checkboxLabel:
+          '同时删除 game/live_translator 内全部文件（含配置、缓存、译文及自行存放的文件）',
+        checkboxWarning:
+          '勾选后将一并清理已保存的 API 密钥配置、运行时缓存、预译文及您放入 live_translator 的所有文件（清理前仍会生成备份快照）。',
         confirmText: '确认卸载',
       });
       if (!confirmed) return;
 
-      const loaded = await api.uninstallMod(gameRoot, removeData);
+      const loaded = await api.uninstallMod(gameRoot, purgeAll);
       applyLoadedGame(loaded);
       appendLog('汉化已卸载，原始游戏文件和存档未修改。', 'success');
       pushToast('汉化已卸载', 'success');
@@ -584,6 +712,12 @@ export function App() {
     void runTask('save-config', async () => {
       const updated = await api.saveConfig(buildFormInput());
       applyConfigToForm(updated, catalog);
+      if (loadedRoot) {
+        void api
+          .getCacheStats(loadedRoot)
+          .then(setCacheStats)
+          .catch(() => {});
+      }
       appendLog('配置已保存，请重新启动游戏生效。', 'success');
       pushToast('配置已保存，重启游戏后生效', 'success');
     });
@@ -688,7 +822,11 @@ export function App() {
         appendLog(display, info.available ? 'success' : 'info');
         pushToast(display, info.available ? 'success' : 'info');
       } catch (err) {
-        setUpdateStatus('检查更新失败，请重试。');
+        if (errorMessage(err) === CANCELLED_ERR_MSG) {
+          setUpdateStatus('已取消检查更新。');
+        } else {
+          setUpdateStatus('检查更新失败，请重试。');
+        }
         throw err;
       }
     });
@@ -737,9 +875,44 @@ export function App() {
       });
       if (!confirmed) return;
 
-      await api.clearCache(gameRoot);
+      const nextStats = await api.clearCache(gameRoot);
+      setCacheStats(nextStats);
       appendLog('缓存已备份并清空。', 'success');
       pushToast('运行时缓存已备份并清空', 'success');
+    });
+  };
+
+  const handleOpenRestoreBackup = () => {
+    if (!loadedRoot) return;
+    void runTask('list-backups', async () => {
+      const list = await api.listBackups(loadedRoot);
+      setBackupList(list);
+      setRestoreDialogOpen(true);
+    });
+  };
+
+  const handleRefreshBackups = () => {
+    if (!loadedRoot) return;
+    void runTask('list-backups', async () => {
+      const list = await api.listBackups(loadedRoot);
+      setBackupList(list);
+    });
+  };
+
+  const handleRestoreBackup = (entry: BackupEntry) => {
+    if (!loadedRoot) return;
+    void runTask('restore-backup', async () => {
+      setRestoringBackupId(entry.id);
+      try {
+        const res = await api.restoreBackup(loadedRoot, entry.id);
+        applyLoadedGame(res.loaded);
+        setRestoreDialogOpen(false);
+        const msg = `已从快照（${entry.created_at}）恢复 ${res.restored_files} 个文件。`;
+        appendLog(msg, 'success');
+        pushToast(msg, 'success');
+      } finally {
+        setRestoringBackupId(null);
+      }
     });
   };
 
@@ -822,7 +995,6 @@ export function App() {
                 customPackDir={customPackDir}
                 fontPreset={fontPreset}
                 customFontPath={customFontPath}
-                removeData={removeData}
                 onGameRootChange={(v) => {
                   setGameRoot(v);
                   if (v.trim() && !samePathIgnoreCase(v, loadedRoot)) {
@@ -835,6 +1007,7 @@ export function App() {
                     handleReloadOrSelectGame(picked);
                   }
                 }}
+                onRemoveHistoryGame={handleRemoveHistoryGame}
                 onBrowseGame={handleBrowseGame}
                 onReloadGame={() => handleReloadOrSelectGame()}
                 onOpenGameDir={() =>
@@ -843,7 +1016,7 @@ export function App() {
                 onPackIndexChange={setPackIndex}
                 onBrowseCustomPack={handleBrowseCustomPack}
                 onFontPresetChange={setFontPreset}
-                onRemoveDataChange={setRemoveData}
+                onBrowseCustomFont={handleBrowseCustomFont}
                 onInstall={handleInstall}
                 onUninstall={handleUninstall}
               />
@@ -897,6 +1070,7 @@ export function App() {
                 onSave={handleSaveConfig}
                 onDiscard={handleDiscardApiChanges}
                 onTestApi={handleTestApi}
+                onCancelNetwork={handleCancelNetwork}
               />
             )}
 
@@ -930,6 +1104,7 @@ export function App() {
                 updateProgress={updateProgress}
                 onCheckUpdate={handleCheckUpdate}
                 onApplyUpdate={handleApplyUpdate}
+                onCancelNetwork={handleCancelNetwork}
               />
             )}
 
@@ -940,6 +1115,7 @@ export function App() {
                 loadedRoot={loadedRoot}
                 pendingRoot={gameRoot}
                 gameStatus={gameStatus}
+                cacheStats={cacheStats}
                 theme={theme}
                 noticeInstallSuccess={noticeInstallSuccess}
                 logs={logs}
@@ -948,6 +1124,7 @@ export function App() {
                 onValidateTranslations={handleValidateTranslations}
                 onExportCache={handleExportCache}
                 onClearCache={handleClearCache}
+                onOpenRestoreBackup={handleOpenRestoreBackup}
                 onOpenBackups={() =>
                   void runTask('open-dir', () => api.openDirectory('backups'))
                 }
@@ -972,6 +1149,35 @@ export function App() {
         onOpenLogs={() => setActivePage('data')}
       />
 
+      {isDraggingFile && !busy && (
+        <div className="pointer-events-none fixed inset-2.5 z-40 flex items-center justify-center rounded-2xl border-2 border-dashed border-[var(--accent)] bg-[var(--canvas)]/88 backdrop-blur-[2px]">
+          <div className="flex flex-col items-center gap-2.5 rounded-2xl bg-[var(--surface)] border border-[var(--border-strong)] px-8 py-6 text-center shadow-lg">
+            <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-[var(--accent-subtle)] text-[var(--accent)]">
+              <FolderInput className="h-6 w-6" />
+            </div>
+            <div className="text-[15px] font-semibold text-[var(--text-primary)]">
+              松开鼠标即可识别并导入
+            </div>
+            <div className="text-[12.5px] text-[var(--text-secondary)] max-w-[340px]">
+              支持 Ren&apos;Py 游戏目录（或游戏 .exe）、本地中文字体（.ttf / .otf / .ttc）及含 JSONL 的汉化包文件夹
+            </div>
+          </div>
+        </div>
+      )}
+
+      <BackupRestoreDialog
+        open={restoreDialogOpen}
+        onOpenChange={setRestoreDialogOpen}
+        gameRoot={loadedRoot}
+        backups={backupList}
+        loading={busyTask === 'list-backups'}
+        restoringId={restoringBackupId}
+        onRefresh={handleRefreshBackups}
+        onOpenBackupsDir={() =>
+          void runTask('open-dir', () => api.openDirectory('backups'))
+        }
+        onRestore={handleRestoreBackup}
+      />
       <ToastViewport toasts={toasts} onDismiss={dismissToast} />
       <NoticeDialog spec={modal} />
     </div>
