@@ -59,6 +59,8 @@ const EMPTY_PARAMS: ParamsView = {
   skip_patterns: '[]',
 };
 
+const CLOSE_BLOCKED_MESSAGE = '正在执行任务，请等待当前操作完成后再关闭窗口';
+
 const DEFAULT_CATALOG: ProviderCatalog = {
   schema_version: 1,
   updated_at: '内置',
@@ -253,11 +255,10 @@ export function App() {
     pushToast('已还原未保存的高级设置改动', 'info');
   }, [pushToast, savedConfig]);
 
-  // 启动初始化 + 后台静默刷新模型清单 + 监听更新进度、关闭拦截与系统深浅色变化
+  // 启动初始化 + 后台静默刷新模型清单 + 监听更新进度和系统深浅色变化
   React.useEffect(() => {
     let mounted = true;
     let unlistenProgress: (() => void) | undefined;
-    let unlistenCloseBlocked: (() => void) | undefined;
 
     const init = async () => {
       try {
@@ -316,16 +317,6 @@ export function App() {
       })
       .catch(() => {});
 
-    listen('close-blocked', () => {
-      if (mounted) {
-        pushToast('正在执行任务，请等待当前操作完成后再关闭窗口', 'warning');
-      }
-    })
-      .then((fn) => {
-        unlistenCloseBlocked = fn;
-      })
-      .catch(() => {});
-
     const media = window.matchMedia('(prefers-color-scheme: dark)');
     const onSystemThemeChange = () => {
       void api
@@ -340,25 +331,23 @@ export function App() {
     return () => {
       mounted = false;
       unlistenProgress?.();
-      unlistenCloseBlocked?.();
       media.removeEventListener('change', onSystemThemeChange);
     };
-  }, [appendLog, applyConfigToForm, applyThemeClass, pushToast]);
+  }, [appendLog, applyConfigToForm, applyThemeClass]);
 
-  // 未保存更改退出保护：关闭窗口前确认是否放弃未保存的配置修改
-  const dirtyGuardRef = React.useRef(false);
-  dirtyGuardRef.current = anyConfigDirty && !busy;
-  const closingConfirmedRef = React.useRef(false);
+  const closePendingRef = React.useRef(false);
+  const handleCloseRequest = React.useEffectEvent(async () => {
+    if (closePendingRef.current) return;
+    if (busy) {
+      pushToast(CLOSE_BLOCKED_MESSAGE, 'warning');
+      return;
+    }
+    // 系统快捷键也能请求关闭，避免用退出提示覆盖正在等待回应的弹窗。
+    if (modal) return;
 
-  React.useEffect(() => {
-    const win = getCurrentWindow();
-    let unlisten: (() => void) | undefined;
-    win
-      .onCloseRequested(async (event) => {
-        if (closingConfirmedRef.current || !dirtyGuardRef.current) {
-          return;
-        }
-        event.preventDefault();
+    closePendingRef.current = true;
+    try {
+      if (anyConfigDirty) {
         const { confirmed } = await showNotice({
           mode: 'confirm',
           tone: 'info',
@@ -367,27 +356,46 @@ export function App() {
           confirmText: '放弃并退出',
           cancelText: '继续编辑',
         });
-        if (confirmed) {
-          closingConfirmedRef.current = true;
-          void win.close();
-        }
+        if (!confirmed) return;
+      }
+      if (!(await api.finishWindowClose())) {
+        pushToast(CLOSE_BLOCKED_MESSAGE, 'warning');
+      }
+    } catch (err) {
+      pushToast(`关闭窗口失败：${errorMessage(err)}`, 'error');
+    } finally {
+      closePendingRef.current = false;
+    }
+  });
+
+  React.useEffect(() => {
+    const win = getCurrentWindow();
+    let disposed = false;
+    let unlisten: (() => void) | undefined;
+    win
+      .onCloseRequested((event) => {
+        // 阻止 Tauri 前端自动销毁窗口，最终关闭由 Rust 再检查一次任务状态。
+        event.preventDefault();
+        if (!disposed) void handleCloseRequest();
       })
       .then((fn) => {
-        unlisten = fn;
+        if (disposed) fn();
+        else unlisten = fn;
       })
       .catch(() => {});
 
     return () => {
+      disposed = true;
       unlisten?.();
     };
-  }, [showNotice]);
+  }, []);
 
   const runTask = React.useCallback(
     async (task: BusyTask, work: () => Promise<void>) => {
-      if (busyTask !== null) return;
+      if (busyTask !== null || closePendingRef.current) return;
       setBusyTask(task);
-      void api.setBusy(true);
       try {
+        await api.setBusy(true);
         await work();
       } catch (err) {
         const message = errorMessage(err);

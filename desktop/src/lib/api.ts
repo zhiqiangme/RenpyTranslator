@@ -23,6 +23,7 @@ import type {
 export const api = {
   bootstrap: () => invoke<BootstrapPayload>('bootstrap'),
   windowReady: () => invoke<void>('window_ready'),
+  finishWindowClose: () => invoke<boolean>('finish_window_close'),
   setThemeMode: (mode: ThemeMode) => invoke<ThemeState>('set_theme_mode', { mode }),
   refreshSystemTheme: () => invoke<ThemeState>('refresh_system_theme'),
   setInstallSuccessNotice: (enabled: boolean) =>

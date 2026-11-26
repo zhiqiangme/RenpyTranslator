@@ -375,6 +375,19 @@ pub fn window_ready(window: WebviewWindow) -> Result<(), String> {
 }
 
 #[tauri::command]
+pub fn finish_window_close(
+    window: WebviewWindow,
+    state: State<'_, AppState>,
+) -> Result<bool, String> {
+    if state.busy.load(Ordering::SeqCst) {
+        return Ok(false);
+    }
+    // 前端已确认退出，直接销毁窗口，避免再次触发 CloseRequested。
+    window.destroy().map_err(|e| e.to_string())?;
+    Ok(true)
+}
+
+#[tauri::command]
 pub fn set_theme_mode(
     window: WebviewWindow,
     state: State<'_, AppState>,
