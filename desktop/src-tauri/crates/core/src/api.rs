@@ -1,0 +1,556 @@
+use std::collections::HashSet;
+use std::net::IpAddr;
+use std::time::Duration;
+
+use reqwest::header::{AUTHORIZATION, CONTENT_TYPE};
+use reqwest::redirect::Policy;
+use serde_json::{Map, Value, json};
+use url::Url;
+
+use crate::config::{manager_version, read_bool, read_string};
+use crate::providers::read_bounded_utf8;
+use crate::secret;
+use crate::{CoreError, CoreResult};
+
+const MAX_MODELS_RESPONSE_BYTES: usize = 4 * 1024 * 1024;
+const THINKING_HOSTS: [&str; 2] = ["api.deepseek.com", "open.bigmodel.cn"];
+const THINKING_HOST_SUFFIX: &str = ".volces.com";
+const ANTHROPIC_HOST: &str = "api.anthropic.com";
+const ANTHROPIC_VERSION: &str = "2023-06-01";
+
+const CONTENT_MODERATION_MARKERS: [&str; 11] = [
+    "content exists risk",
+    "content_policy_violation",
+    "content policy",
+    "content_filter",
+    "datainspectionfailed",
+    "inappropriate content",
+    "sensitive content",
+    "敏感内容",
+    "内容安全",
+    "违规内容",
+    "审核未通过",
+];
+
+pub fn is_loopback_url(uri: &Url) -> bool {
+    match uri.host_str() {
+        Some(host) => {
+            if host.eq_ignore_ascii_case("localhost") {
+                return true;
+            }
+            let stripped = host.trim_start_matches('[').trim_end_matches(']');
+            stripped.parse::<IpAddr>().is_ok_and(|ip| ip.is_loopback())
+        }
+        None => false,
+    }
+}
+
+pub fn validate_api_base_url(raw_base_url: &str) -> CoreResult<String> {
+    let text = raw_base_url.trim();
+    let uri = Url::parse(text).map_err(|_| {
+        CoreError::user(
+            "API 地址需使用 HTTPS；本机服务可使用 HTTP。地址不能包含账号、查询参数或片段。",
+        )
+    })?;
+    let scheme_ok =
+        uri.scheme() == "https" || (uri.scheme() == "http" && is_loopback_url(&uri));
+    if !scheme_ok
+        || uri.host_str().is_none()
+        || !uri.username().is_empty()
+        || uri.password().is_some()
+        || uri.query().is_some()
+        || uri.fragment().is_some()
+    {
+        return Err(CoreError::user(
+            "API 地址需使用 HTTPS；本机服务可使用 HTTP。地址不能包含账号、查询参数或片段。",
+        ));
+    }
+    Ok(text.trim_end_matches('/').to_string())
+}
+
+pub fn is_anthropic(host: &str) -> bool {
+    host.eq_ignore_ascii_case(ANTHROPIC_HOST)
+}
+
+pub fn endpoint(base_url: &str) -> CoreResult<String> {
+    let url = base_url.trim().trim_end_matches('/');
+    let parsed = Url::parse(url).map_err(|_| CoreError::user("API 地址无效。"))?;
+    let host = parsed.host_str().unwrap_or("");
+    let suffix = if is_anthropic(host) {
+        "/messages"
+    } else {
+        "/chat/completions"
+    };
+    if url.ends_with(suffix) {
+        Ok(url.to_string())
+    } else {
+        Ok(format!("{url}{suffix}"))
+    }
+}
+
+pub fn models_endpoint(base_url: &str) -> CoreResult<String> {
+    let mut url = validate_api_base_url(base_url)?;
+    for suffix in ["/chat/completions", "/messages"] {
+        if url.to_ascii_lowercase().ends_with(suffix) {
+            let new_len = url.len() - suffix.len();
+            url.truncate(new_len);
+            break;
+        }
+    }
+    if url.to_ascii_lowercase().ends_with("/models") {
+        Ok(url)
+    } else {
+        Ok(format!("{url}/models"))
+    }
+}
+
+/// 按服务商调整请求字段，规则与游戏模组 _live_translator_apply_provider_options 保持一致。
+pub fn apply_provider_options(payload: &mut Map<String, Value>, host: &str, thinking_enabled: bool) {
+    let lower = host.to_ascii_lowercase();
+    if lower == "api.openai.com" {
+        if let Some(max_tokens) = payload.remove("max_tokens") {
+            payload.insert("max_completion_tokens".into(), max_tokens);
+        }
+        payload.remove("temperature");
+        return;
+    }
+    if THINKING_HOSTS.contains(&lower.as_str())
+        || lower.ends_with(THINKING_HOST_SUFFIX)
+        || thinking_enabled
+    {
+        payload.insert(
+            "thinking".into(),
+            json!({ "type": if thinking_enabled { "enabled" } else { "disabled" } }),
+        );
+    }
+}
+
+/// 从服务商错误响应 JSON 中提取精简诊断并识别内容审查拦截；同步脱敏已发送的密钥。
+pub fn extract_error_detail(raw_body: &str, api_key: &str) -> (String, bool) {
+    if raw_body.trim().is_empty() {
+        return (String::new(), false);
+    }
+    let Ok(Value::Object(obj)) = serde_json::from_str::<Value>(raw_body) else {
+        return (String::new(), false);
+    };
+
+    let mut parts = Vec::<String>::new();
+    let mut message = String::new();
+
+    match obj.get("error") {
+        Some(Value::Object(err_obj)) => {
+            for key in ["code", "type", "message"] {
+                if let Some(text) = err_obj.get(key).and_then(Value::as_str) {
+                    let trimmed = text.trim();
+                    if !trimmed.is_empty() {
+                        parts.push(trimmed.to_string());
+                        if key == "message" {
+                            message = trimmed.to_string();
+                        }
+                    }
+                }
+            }
+        }
+        Some(Value::String(err_text)) => {
+            let trimmed = err_text.trim();
+            if !trimmed.is_empty() {
+                message = trimmed.to_string();
+                parts.push(trimmed.to_string());
+            }
+        }
+        _ => {}
+    }
+
+    if message.is_empty() {
+        for key in ["message", "detail"] {
+            if let Some(text) = obj.get(key).and_then(Value::as_str) {
+                let trimmed = text.trim();
+                if !trimmed.is_empty() {
+                    message = trimmed.to_string();
+                    parts.push(trimmed.to_string());
+                    break;
+                }
+            }
+        }
+    }
+
+    let combined = parts.join(" ");
+    let chosen = if message.is_empty() {
+        combined.as_str()
+    } else {
+        message.as_str()
+    };
+    let mut detail = chosen.split_whitespace().collect::<Vec<_>>().join(" ");
+
+    let trimmed_key = api_key.trim();
+    if !trimmed_key.is_empty() && detail.contains(trimmed_key) {
+        detail = detail.replace(trimmed_key, "***");
+    }
+
+    if detail.chars().count() > 200 {
+        let truncated: String = detail.chars().take(200).collect();
+        detail = format!("{}…", truncated.trim_end());
+    }
+
+    let lowered = combined.to_lowercase();
+    let blocked = CONTENT_MODERATION_MARKERS
+        .iter()
+        .any(|marker| lowered.contains(marker));
+
+    (detail, blocked)
+}
+
+pub fn parse_models_response(json_text: &str) -> CoreResult<Vec<String>> {
+    let root: Value = serde_json::from_str(json_text)
+        .map_err(|_| CoreError::user("服务商返回的模型列表不是有效的 JSON。"))?;
+    let entries = match &root {
+        Value::Object(obj) => obj
+            .get("data")
+            .and_then(Value::as_array)
+            .or_else(|| obj.get("models").and_then(Value::as_array)),
+        Value::Array(arr) => Some(arr),
+        _ => None,
+    }
+    .ok_or_else(|| CoreError::user("服务商返回的模型列表格式无法识别。"))?;
+
+    let mut seen = HashSet::<String>::new();
+    let mut ids = Vec::<String>::new();
+    for item in entries {
+        let id = match item {
+            Value::String(s) => s.trim().to_string(),
+            Value::Object(obj) => obj
+                .get("id")
+                .and_then(Value::as_str)
+                .or_else(|| obj.get("name").and_then(Value::as_str))
+                .map(|s| s.trim().to_string())
+                .unwrap_or_default(),
+            _ => String::new(),
+        };
+        if !id.is_empty() && seen.insert(id.clone()) {
+            ids.push(id);
+        }
+    }
+    if ids.is_empty() {
+        return Err(CoreError::user("服务商返回成功，但未找到可用模型。"));
+    }
+    ids.sort_by_key(|s| s.to_ascii_lowercase());
+    Ok(ids)
+}
+
+/// 仅当新地址与已保存配置一致时才复用加密密钥，防止把旧服务商密钥误发给新填写的地址。
+pub fn resolve_api_key_for_url(
+    saved_config: &Map<String, Value>,
+    normalized_base_url: &str,
+    entered_key: &str,
+    clear_key: bool,
+) -> CoreResult<String> {
+    let entered = entered_key.trim();
+    if !entered.is_empty() {
+        return Ok(entered.to_string());
+    }
+    if clear_key {
+        return Ok(String::new());
+    }
+    let encrypted = read_string(saved_config, "api_key_encrypted")?;
+    if encrypted.is_empty() || encrypted.contains("请勿") {
+        return Ok(String::new());
+    }
+    let saved_url = read_string(saved_config, "base_url")?
+        .trim()
+        .trim_end_matches('/')
+        .to_string();
+    if saved_url.eq_ignore_ascii_case(normalized_base_url) {
+        return secret::unprotect(&encrypted);
+    }
+    if Url::parse(normalized_base_url)
+        .ok()
+        .is_some_and(|u| is_loopback_url(&u))
+    {
+        return Ok(String::new());
+    }
+    Err(CoreError::user(
+        "API 地址已变更，请先填写该服务商的 API Key（避免向新地址发送已保存的旧密钥）。",
+    ))
+}
+
+pub async fn fetch_models(
+    base_url: &str,
+    api_key: &str,
+    timeout_seconds: u64,
+) -> CoreResult<Vec<String>> {
+    let url = models_endpoint(base_url)?;
+    let parsed = Url::parse(&url).map_err(|_| CoreError::user("API 地址无效。"))?;
+    let host = parsed.host_str().unwrap_or("");
+    let anthropic = is_anthropic(host);
+    if api_key.trim().is_empty() && !is_loopback_url(&parsed) {
+        return Err(CoreError::user("请先填写或保存 API Key，再获取可用模型。"));
+    }
+
+    let client = reqwest::Client::builder()
+        .redirect(Policy::none())
+        .timeout(Duration::from_secs(timeout_seconds.clamp(5, 60)))
+        .user_agent(format!("RenpyTranslator/{}", manager_version()))
+        .build()?;
+
+    let mut req = client.get(&url);
+    if anthropic {
+        req = req
+            .header("x-api-key", api_key.trim())
+            .header("anthropic-version", ANTHROPIC_VERSION);
+    } else if !api_key.trim().is_empty() {
+        req = req.header(AUTHORIZATION, format!("Bearer {}", api_key.trim()));
+    }
+
+    let resp = req.send().await?;
+    let status = resp.status();
+    let code = status.as_u16();
+    if !status.is_success() {
+        return Err(match code {
+            401 | 403 => CoreError::user(format!(
+                "获取模型列表失败（HTTP {code}）：鉴权失败或无权查看模型列表，请检查 API Key。"
+            )),
+            404 => CoreError::user(
+                "该服务商未提供 /models 接口（HTTP 404），请直接手动填写模型名称。",
+            ),
+            429 => CoreError::user("请求过于频繁或配额受限（HTTP 429），请稍后再试。"),
+            300..=399 => CoreError::user(format!(
+                "接口返回重定向（HTTP {code}），为保护密钥已中止，请核对 API 地址。"
+            )),
+            _ => CoreError::user(format!("获取模型列表失败，服务商返回 HTTP {code}。")),
+        });
+    }
+
+    let text = read_bounded_utf8(
+        resp,
+        MAX_MODELS_RESPONSE_BYTES,
+        "服务商返回的模型列表体积过大，无法解析。",
+    )
+    .await?;
+    parse_models_response(&text)
+}
+
+/// Claude 请求体，规则与游戏模组 _live_translator_anthropic_payload 保持一致。
+pub fn anthropic_payload(config: &Map<String, Value>, user_content: &str) -> CoreResult<Map<String, Value>> {
+    let mut payload = Map::new();
+    payload.insert("model".into(), Value::String(read_string(config, "model")?));
+    if let Some(max_tokens) = config.get("max_output_tokens") {
+        payload.insert("max_tokens".into(), max_tokens.clone());
+    }
+    payload.insert(
+        "system".into(),
+        Value::String(read_string(config, "system_prompt")?),
+    );
+    payload.insert(
+        "messages".into(),
+        json!([{ "role": "user", "content": user_content }]),
+    );
+
+    let mut output_config = Map::new();
+    if !read_bool(config, "thinking_enabled")? {
+        output_config.insert("effort".into(), Value::String("low".into()));
+    }
+    if read_bool(config, "json_response_format")? {
+        output_config.insert(
+            "format".into(),
+            json!({
+                "type": "json_schema",
+                "schema": {
+                    "type": "object",
+                    "properties": {
+                        "translations": {
+                            "type": "array",
+                            "items": { "type": "string" }
+                        }
+                    },
+                    "required": ["translations"],
+                    "additionalProperties": false
+                }
+            }),
+        );
+    }
+    if !output_config.is_empty() {
+        payload.insert("output_config".into(), Value::Object(output_config));
+    }
+    Ok(payload)
+}
+
+/// 取出 Claude 回复正文：忽略 thinking 块只拼接 text 块；被拒绝时给出明确中文提示。
+pub fn anthropic_text(response: &Value) -> CoreResult<String> {
+    if response.get("stop_reason").and_then(Value::as_str) == Some("refusal") {
+        return Err(CoreError::user("连接成功，但 Claude 拒绝了这次测试翻译。"));
+    }
+    let mut out = String::new();
+    if let Some(blocks) = response.get("content").and_then(Value::as_array) {
+        for block in blocks {
+            if block.get("type").and_then(Value::as_str) == Some("text")
+                && let Some(text) = block.get("text").and_then(Value::as_str)
+            {
+                out.push_str(text);
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// 取出 OpenAI 兼容接口回复正文，优先识别内容审查与模型拒答。
+pub fn openai_text(response: &Value) -> CoreResult<String> {
+    let choice = response
+        .get("choices")
+        .and_then(Value::as_array)
+        .and_then(|arr| arr.first())
+        .and_then(Value::as_object)
+        .ok_or_else(|| CoreError::Other("missing choices".into()))?;
+
+    if choice.get("finish_reason").and_then(Value::as_str) == Some("content_filter") {
+        return Err(CoreError::user(
+            "连接成功，但服务商因内容审查拦截了这次测试翻译。",
+        ));
+    }
+    let message = choice
+        .get("message")
+        .and_then(Value::as_object)
+        .ok_or_else(|| CoreError::Other("missing message".into()))?;
+
+    if let Some(refusal) = message.get("refusal").and_then(Value::as_str)
+        && !refusal.trim().is_empty()
+    {
+        return Err(CoreError::user("连接成功，但模型拒绝了这次测试翻译。"));
+    }
+
+    let content = message
+        .get("content")
+        .ok_or_else(|| CoreError::Other("missing content".into()))?;
+
+    let text = match content {
+        Value::String(s) => s.clone(),
+        Value::Array(blocks) => blocks
+            .iter()
+            .filter_map(|b| b.get("text").and_then(Value::as_str))
+            .collect::<String>(),
+        _ => return Err(CoreError::Other("invalid content".into())),
+    };
+
+    if text.trim().is_empty() {
+        return Err(CoreError::Other("empty content".into()));
+    }
+    Ok(text)
+}
+
+/// 发送一条 Hello 翻译测试请求，验证服务商连接、鉴权与模组要求的 JSON 响应格式。
+pub async fn test_connection(config: &Map<String, Value>) -> CoreResult<()> {
+    let secret_b64 = read_string(config, "api_key_encrypted")?;
+    if secret_b64.is_empty() {
+        return Err(CoreError::user("请填写 API Key。"));
+    }
+    let api_key = secret::unprotect(&secret_b64)?;
+
+    let timeout = config
+        .get("request_timeout_seconds")
+        .and_then(Value::as_u64)
+        .unwrap_or(60)
+        .clamp(1, 300);
+
+    let url = endpoint(&read_string(config, "base_url")?)?;
+    let parsed = Url::parse(&url).map_err(|_| CoreError::user("API 地址无效。"))?;
+    let host = parsed.host_str().unwrap_or("");
+    let anthropic = is_anthropic(host);
+
+    let client = reqwest::Client::builder()
+        .redirect(Policy::none())
+        .timeout(Duration::from_secs(timeout))
+        .user_agent(format!("RenpyTranslator/{}", manager_version()))
+        .build()?;
+
+    const USER_CONTENT: &str = r#"{"texts":["Hello"]}"#;
+    let mut req = client
+        .post(&url)
+        .header(CONTENT_TYPE, "application/json");
+
+    let payload = if anthropic {
+        req = req
+            .header("x-api-key", &api_key)
+            .header("anthropic-version", ANTHROPIC_VERSION);
+        anthropic_payload(config, USER_CONTENT)?
+    } else {
+        req = req.header(AUTHORIZATION, format!("Bearer {api_key}"));
+        let mut p = Map::new();
+        p.insert("model".into(), Value::String(read_string(config, "model")?));
+        p.insert(
+            "messages".into(),
+            json!([
+                { "role": "system", "content": read_string(config, "system_prompt")? },
+                { "role": "user", "content": USER_CONTENT }
+            ]),
+        );
+        if let Some(temp) = config.get("temperature") {
+            p.insert("temperature".into(), temp.clone());
+        }
+        if let Some(max_t) = config.get("max_output_tokens") {
+            p.insert("max_tokens".into(), max_t.clone());
+        }
+        if read_bool(config, "json_response_format")? {
+            p.insert("response_format".into(), json!({ "type": "json_object" }));
+        }
+        apply_provider_options(&mut p, host, read_bool(config, "thinking_enabled")?);
+        p
+    };
+
+    let resp = req.json(&Value::Object(payload)).send().await?;
+    let status = resp.status();
+    let raw_body = resp.text().await?;
+    if !status.is_success() {
+        let code = status.as_u16();
+        let (detail, blocked) = extract_error_detail(&raw_body, &api_key);
+        let detail_suffix = if detail.is_empty() {
+            String::new()
+        } else {
+            format!("（服务商返回：{detail}）")
+        };
+        if matches!(code, 400 | 422) && blocked {
+            return Err(CoreError::user(format!(
+                "API 返回 HTTP {code}，触发服务商内容审查{detail_suffix}。"
+            )));
+        }
+        return Err(CoreError::user(format!(
+            "API 返回 HTTP {code}{detail_suffix}。400：参数或内容被拒；401/403：鉴权或权限；404：地址或模型；429：配额或限流。请核对服务商控制台。"
+        )));
+    }
+
+    let body: Value = serde_json::from_str(&raw_body)
+        .map_err(|_| CoreError::user("连接成功，但响应不是模组要求的 translations JSON 数组。"))?;
+
+    let content = match if anthropic {
+        anthropic_text(&body)
+    } else {
+        openai_text(&body)
+    } {
+        Ok(text) => text,
+        Err(err @ CoreError::User(_)) => return Err(err),
+        Err(_) => {
+            return Err(CoreError::user(
+                "连接成功，但响应不是模组要求的 translations JSON 数组。",
+            ));
+        }
+    };
+
+    let format_err = || CoreError::user("连接成功，但响应不是模组要求的 translations JSON 数组。");
+    let start = content.find('{').ok_or_else(format_err)?;
+    let end = content.rfind('}').ok_or_else(format_err)?;
+    if end < start {
+        return Err(format_err());
+    }
+    let parsed_inner: Value = serde_json::from_str(&content[start..=end]).map_err(|_| format_err())?;
+    let translations = parsed_inner
+        .get("translations")
+        .and_then(Value::as_array)
+        .ok_or_else(format_err)?;
+    if translations.len() != 1
+        || translations[0]
+            .as_str()
+            .is_none_or(|s| s.trim().is_empty())
+    {
+        return Err(format_err());
+    }
+
+    Ok(())
+}

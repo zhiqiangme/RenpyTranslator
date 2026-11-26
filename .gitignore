@@ -11,6 +11,10 @@ __pycache__/
 *.bak
 **/bin/
 **/obj/
+desktop/node_modules/
+desktop/dist/
+desktop/src-tauri/target/
+desktop/src-tauri/gen/
 /dist/
 /temp/
 /translations/camp-buddy-scoutmaster-bak/

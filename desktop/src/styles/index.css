@@ -1,0 +1,237 @@
+@import "tailwindcss";
+
+@layer base {
+  :root {
+    color-scheme: light;
+    --chrome: #eceef2;
+    --canvas: #f6f7f9;
+    --surface: #ffffff;
+    --surface-alt: #fafbfc;
+    --surface-sunken: #eff1f5;
+    --hover: #e4e7ee;
+    --active: #d9dde6;
+    --border: #e2e5ec;
+    --border-strong: #cdd3dd;
+    --border-hover: #b4bcc8;
+    --text-primary: #1b1f26;
+    --text-secondary: #586270;
+    --text-muted: #828c9a;
+    --text-disabled: #b2bac5;
+    --text-on-accent: #ffffff;
+    --accent: #2f7de1;
+    --accent-hover: #276dc7;
+    --accent-pressed: #205cb0;
+    --accent-subtle: rgba(47, 125, 225, 0.11);
+    --accent-border: rgba(47, 125, 225, 0.34);
+    --success: #1f9254;
+    --success-subtle: rgba(31, 146, 84, 0.11);
+    --warning: #b7791f;
+    --warning-subtle: rgba(183, 121, 31, 0.12);
+    --danger: #d13438;
+    --danger-hover: #bc2b2f;
+    --danger-subtle: rgba(209, 52, 56, 0.1);
+    --danger-border: rgba(209, 52, 56, 0.36);
+    --titlebar-hover: #dfe3eb;
+    --titlebar-pressed: #d2d7e2;
+    --scroll-thumb: #c6ccd4;
+    --scroll-thumb-hover: #a5aeb9;
+    --code-bg: #eef1f5;
+    --shadow-popover: 0 10px 30px -6px rgba(15, 23, 42, 0.14), 0 4px 10px -4px rgba(15, 23, 42, 0.08);
+    --shadow-dialog: 0 24px 60px -12px rgba(15, 23, 42, 0.24), 0 8px 20px -8px rgba(15, 23, 42, 0.12);
+  }
+
+  .dark {
+    color-scheme: dark;
+    --chrome: #111215;
+    --canvas: #18191d;
+    --surface: #202228;
+    --surface-alt: #1b1c21;
+    --surface-sunken: #141519;
+    --hover: #282a32;
+    --active: #323540;
+    --border: #292c35;
+    --border-strong: #393d4a;
+    --border-hover: #4f5465;
+    --text-primary: #eceef2;
+    --text-secondary: #9ea4b3;
+    --text-muted: #707788;
+    --text-disabled: #505564;
+    --text-on-accent: #ffffff;
+    --accent: #4d8df6;
+    --accent-hover: #5e99f8;
+    --accent-pressed: #3b7be5;
+    --accent-subtle: rgba(77, 141, 246, 0.15);
+    --accent-border: rgba(77, 141, 246, 0.36);
+    --success: #34c77b;
+    --success-subtle: rgba(52, 199, 123, 0.13);
+    --warning: #e5a93b;
+    --warning-subtle: rgba(229, 169, 59, 0.13);
+    --danger: #f06064;
+    --danger-hover: #f37477;
+    --danger-subtle: rgba(240, 96, 100, 0.14);
+    --danger-border: rgba(240, 96, 100, 0.38);
+    --titlebar-hover: #24262e;
+    --titlebar-pressed: #2e313b;
+    --scroll-thumb: #3c3f4c;
+    --scroll-thumb-hover: #525768;
+    --code-bg: #141519;
+    --shadow-popover: 0 12px 32px -6px rgba(0, 0, 0, 0.52), 0 4px 12px -4px rgba(0, 0, 0, 0.36);
+    --shadow-dialog: 0 24px 64px -12px rgba(0, 0, 0, 0.72), 0 8px 24px -8px rgba(0, 0, 0, 0.5);
+  }
+
+  * {
+    border-color: var(--border);
+  }
+
+  html,
+  body,
+  #root {
+    height: 100%;
+    width: 100%;
+    margin: 0;
+    padding: 0;
+    background-color: var(--chrome);
+    color: var(--text-primary);
+    font-family: "Microsoft YaHei UI", "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, sans-serif;
+    font-size: 13.5px;
+    line-height: 1.5;
+  }
+
+  /* 允许输入框、文本域、日志和发布说明自由选中复制，其余桌面壳体保持原生不误选。 */
+  input,
+  textarea,
+  pre,
+  code,
+  .selectable {
+    user-select: text;
+  }
+
+  /* 精致细滚动条 */
+  ::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+  }
+
+  ::-webkit-scrollbar-track {
+    background: transparent;
+  }
+
+  ::-webkit-scrollbar-thumb {
+    background: var(--scroll-thumb);
+    border-radius: 999px;
+    border: 2px solid transparent;
+    background-clip: content-box;
+  }
+
+  ::-webkit-scrollbar-thumb:hover {
+    background: var(--scroll-thumb-hover);
+    border: 2px solid transparent;
+    background-clip: content-box;
+  }
+}
+
+/* 独立进度条滑块动画 */
+@keyframes indeterminate-slide {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(300%);
+  }
+}
+
+.animate-indeterminate {
+  animation: indeterminate-slide 1.25s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
+/* 更新日志 Markdown 排版 */
+.release-markdown {
+  color: var(--text-primary);
+  font-size: 13px;
+  line-height: 1.65;
+}
+.release-markdown h1 {
+  font-size: 17px;
+  font-weight: 700;
+  margin: 0 0 10px 0;
+  color: var(--text-primary);
+}
+.release-markdown h2 {
+  font-size: 14.5px;
+  font-weight: 600;
+  margin: 14px 0 6px 0;
+  color: var(--text-primary);
+}
+.release-markdown h3 {
+  font-size: 13.5px;
+  font-weight: 600;
+  margin: 12px 0 4px 0;
+  color: var(--text-primary);
+}
+.release-markdown p {
+  margin: 6px 0;
+  color: var(--text-secondary);
+}
+.release-markdown ul,
+.release-markdown ol {
+  margin: 6px 0;
+  padding-left: 20px;
+  color: var(--text-secondary);
+}
+.release-markdown ul {
+  list-style-type: disc;
+}
+.release-markdown ol {
+  list-style-type: decimal;
+}
+.release-markdown li {
+  margin: 3px 0;
+}
+.release-markdown strong {
+  color: var(--text-primary);
+  font-weight: 600;
+}
+.release-markdown code {
+  font-family: "Cascadia Code", "JetBrains Mono", Consolas, monospace;
+  font-size: 12px;
+  background: var(--code-bg);
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  padding: 1px 5px;
+  color: var(--text-primary);
+}
+.release-markdown pre {
+  background: var(--code-bg);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 10px 12px;
+  overflow-x: auto;
+  margin: 8px 0;
+}
+.release-markdown pre code {
+  background: transparent;
+  border: none;
+  padding: 0;
+}
+.release-markdown a {
+  color: var(--accent);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.release-markdown table {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 8px 0;
+  font-size: 12.5px;
+}
+.release-markdown th,
+.release-markdown td {
+  border: 1px solid var(--border);
+  padding: 6px 10px;
+  text-align: left;
+}
+.release-markdown th {
+  background: var(--surface-sunken);
+  color: var(--text-primary);
+  font-weight: 600;
+}

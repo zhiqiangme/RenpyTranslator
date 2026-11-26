@@ -1,0 +1,969 @@
+use std::fs;
+use std::io::{Read, Write};
+use std::net::TcpListener;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::thread;
+
+use renpy_translator_core::api::{
+    anthropic_payload, anthropic_text, apply_provider_options, endpoint, extract_error_detail,
+    fetch_models, models_endpoint, openai_text, parse_models_response, test_connection,
+    validate_api_base_url,
+};
+use renpy_translator_core::config::{
+    AppPaths, AppThemeMode, CUSTOM_FONT_PRESET, INSTALL_SUCCESS_HINT, LEGACY_BUNDLED_FONT,
+    SYSTEM_FONTS, THEME_SETTING_KEY, default_config, default_font, font_preset, fonts_dir,
+    game_data_dir, hint_hidden, load_game_config, manager_version, normalize_key, read_bool,
+    read_setting, read_string, set_hint_hidden, system_font, validate_game_root, write_setting,
+};
+use renpy_translator_core::fs_guard::{
+    atomic_write, is_inside, is_link, prune_backups, read_json_object, transaction,
+    write_json_object,
+};
+use renpy_translator_core::install::{
+    inspect_installation, install, merge_translations, uninstall,
+};
+use renpy_translator_core::providers::{
+    is_trusted_catalog_url, load_catalog, parse_catalog, refresh_catalog,
+};
+use renpy_translator_core::regex_check::parse_string_array;
+use renpy_translator_core::secret;
+use renpy_translator_core::updates::{extract_zip_safe, prune_updates, select_release};
+use renpy_translator_core::CoreError;
+use serde_json::{Map, Value, json};
+use uuid::Uuid;
+
+struct TempDirGuard(PathBuf);
+
+impl TempDirGuard {
+    fn new(prefix: &str) -> Self {
+        let dir = std::env::temp_dir().join(format!(
+            "renpy-core-test-{prefix}-{}",
+            Uuid::new_v4().simple()
+        ));
+        fs::create_dir_all(&dir).unwrap();
+        Self(dir)
+    }
+
+    fn path(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl Drop for TempDirGuard {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+fn test_paths(root: &Path) -> AppPaths {
+    let mut detected = AppPaths::detect();
+    detected.home = root.join("home");
+    detected.backups = root.join("backups");
+    fs::create_dir_all(&detected.home).unwrap();
+    fs::create_dir_all(&detected.backups).unwrap();
+    detected
+}
+
+fn release_fixture(version: &str, prerelease: bool, complete: bool) -> Value {
+    let assets = if complete {
+        json!([
+            { "name": "RenpyTranslator-win-x64.zip", "browser_download_url": "https://example.com/release.zip" },
+            { "name": "RenpyTranslator-win-x64.zip.sha256", "browser_download_url": "https://example.com/release.sha256" }
+        ])
+    } else {
+        json!([])
+    };
+    json!({
+        "tag_name": version,
+        "body": "## 修复\n\n- **说明**",
+        "prerelease": prerelease,
+        "draft": false,
+        "assets": assets
+    })
+}
+
+fn assert_user_err<T: std::fmt::Debug>(res: Result<T, CoreError>, expected_substring: &str) {
+    let err = res.expect_err("expected user error");
+    let msg = err.explain();
+    assert!(
+        msg.contains(expected_substring),
+        "expected error containing `{expected_substring}`, got `{msg}`"
+    );
+}
+
+#[test]
+fn release_selection_and_zip_traversal() {
+    let tmp = TempDirGuard::new("release");
+    for same in ["v26.9.11", "v26.9.11.0", "v26.9.10"] {
+        let res = select_release(&[release_fixture(same, false, true)], "26.9.11");
+        assert!(!res.available);
+        assert!(res.zip_url.is_empty());
+        assert!(res.status.contains("最新"));
+        assert!(!res.notes.contains("## 修复"));
+    }
+
+    let newer = select_release(
+        &[
+            release_fixture("v26.9.10", false, true),
+            release_fixture("v26.10.1", false, true),
+            release_fixture("v27.1.1", true, true),
+        ],
+        "26.9.11",
+    );
+    assert!(newer.available);
+    assert!(newer.notes.starts_with("# v26.10.1"));
+
+    let missing_assets = select_release(&[release_fixture("v26.10.1", false, false)], "26.9.11");
+    assert!(!missing_assets.available);
+
+    // 路径穿越 ZIP 必须被拒绝
+    let bad_zip = tmp.path().join("bad.zip");
+    {
+        let f = fs::File::create(&bad_zip).unwrap();
+        let mut writer = zip::ZipWriter::new(f);
+        writer
+            .start_file("../escape.txt", zip::write::SimpleFileOptions::default())
+            .unwrap();
+        writer.write_all(b"unsafe").unwrap();
+        writer.finish().unwrap();
+    }
+    let extract_dir = tmp.path().join("extract");
+    assert_user_err(extract_zip_safe(&bad_zip, &extract_dir), "非法路径");
+    assert!(!tmp.path().join("escape.txt").exists());
+}
+
+#[test]
+fn theme_and_settings_persistence() {
+    let tmp = TempDirGuard::new("theme");
+    assert_eq!(AppThemeMode::parse(None), AppThemeMode::System);
+    assert_eq!(AppThemeMode::parse(Some("system")), AppThemeMode::System);
+    assert_eq!(AppThemeMode::parse(Some("LIGHT")), AppThemeMode::Light);
+    assert_eq!(AppThemeMode::parse(Some("dark")), AppThemeMode::Dark);
+    assert_eq!(AppThemeMode::parse(Some("unknown")), AppThemeMode::System);
+
+    assert!(!AppThemeMode::System.resolve_dark(false));
+    assert!(AppThemeMode::System.resolve_dark(true));
+    assert!(!AppThemeMode::Light.resolve_dark(true));
+    assert!(AppThemeMode::Dark.resolve_dark(false));
+
+    let settings = tmp.path().join("settings.json");
+    assert!(!hint_hidden(&settings, INSTALL_SUCCESS_HINT));
+    fs::write(&settings, "{broken").unwrap();
+    assert!(!hint_hidden(&settings, INSTALL_SUCCESS_HINT));
+
+    set_hint_hidden(&settings, INSTALL_SUCCESS_HINT, true).unwrap();
+    assert!(hint_hidden(&settings, INSTALL_SUCCESS_HINT));
+    assert!(!hint_hidden(&settings, "other"));
+    assert_eq!(read_setting(&settings, THEME_SETTING_KEY, "system"), "system");
+
+    write_setting(&settings, THEME_SETTING_KEY, "dark").unwrap();
+    assert_eq!(read_setting(&settings, THEME_SETTING_KEY, "system"), "dark");
+    assert!(hint_hidden(&settings, INSTALL_SUCCESS_HINT));
+}
+
+#[test]
+fn path_containment_regex_and_fonts() {
+    let tmp = TempDirGuard::new("paths");
+    let root = tmp.path();
+    fs::create_dir_all(root.join("game")).unwrap();
+    fs::create_dir_all(root.join("renpy")).unwrap();
+
+    assert_eq!(
+        validate_game_root(&format!("{}\\", root.display())).unwrap(),
+        root
+    );
+    assert_eq!(
+        validate_game_root(&format!("{}/", root.display())).unwrap(),
+        root
+    );
+    assert!(is_inside(Path::new(r"D:\"), Path::new(r"D:\game\test.exe")));
+    assert!(!is_inside(
+        root,
+        Path::new(&format!("{}-other\\test.exe", root.display()))
+    ));
+    assert_user_err(validate_game_root(""), "请先选择");
+    assert_user_err(
+        validate_game_root(&root.join("missing-game").to_string_lossy()),
+        "请选择包含",
+    );
+
+    // 正则与字符串数组校验
+    for key in ["protected_names", "skip_patterns"] {
+        let expected = if key == "skip_patterns" {
+            "跳过规则"
+        } else {
+            "保护人名"
+        };
+        for invalid in ["[123]", "[null]", "{}", "["] {
+            assert_user_err(parse_string_array(invalid, key), expected);
+        }
+        assert_eq!(parse_string_array("[\"valid\"]", key).unwrap().len(), 1);
+    }
+    assert_user_err(parse_string_array("[\"[\"]", "skip_patterns"), "正则表达式");
+    for bad in [
+        "(?<name>Hello)",
+        "(?P<name>Hello)",
+        r"\p{L}",
+        r"(a)\1",
+        "a{,3}",
+    ] {
+        let text = serde_json::to_string(&vec![bad]).unwrap();
+        assert_user_err(parse_string_array(&text, "skip_patterns"), "跳过规则");
+    }
+    for good in [
+        "^https?://",
+        r"^[A-Za-z]:[\\/]",
+        "^[A-Z0-9_+.-]{1,4}$",
+        r"(?:Hello|World)\s+\d{2,}",
+    ] {
+        let text = serde_json::to_string(&vec![good]).unwrap();
+        assert_eq!(parse_string_array(&text, "skip_patterns").unwrap().len(), 1);
+    }
+
+    // 字体预设与回退
+    let font_dir = fonts_dir();
+    assert_eq!(
+        font_preset("live_translator/fonts/custom-msyh.ttf"),
+        CUSTOM_FONT_PRESET
+    );
+    assert_eq!(font_preset("C:/custom/SIMSUN.ttf"), CUSTOM_FONT_PRESET);
+    assert_eq!(font_preset(""), 0);
+    assert_eq!(font_preset(LEGACY_BUNDLED_FONT), 0);
+    assert_eq!(
+        font_preset(&font_dir.join("SIMHEI.TTF").to_string_lossy()),
+        0
+    );
+    assert_eq!(
+        font_preset(&font_dir.join("MSYH.TTC").to_string_lossy()),
+        0
+    );
+    assert_eq!(
+        font_preset(&font_dir.join("SIMSUN.TTC").to_string_lossy()),
+        1
+    );
+    assert_eq!(
+        font_preset(&font_dir.join("Deng.ttf").to_string_lossy()),
+        2
+    );
+    assert_eq!(
+        font_preset(&font_dir.join("SIMKAI.TTF").to_string_lossy()),
+        3
+    );
+    assert_eq!(
+        system_font(1),
+        font_dir
+            .join("simsun.ttc")
+            .to_string_lossy()
+            .replace('\\', "/")
+    );
+    assert_eq!(system_font(99), default_font());
+}
+
+#[test]
+fn full_install_repair_custom_pack_uninstall_and_dpapi() {
+    let tmp = TempDirGuard::new("install");
+    let root = tmp.path().join("game-root");
+    fs::create_dir_all(root.join("game")).unwrap();
+    fs::create_dir_all(root.join("renpy")).unwrap();
+    let paths = test_paths(tmp.path());
+
+    assert_eq!(manager_version(), paths.resource_version());
+
+    // 查找本机可用系统字体
+    let font_dir = fonts_dir();
+    let sys_font = SYSTEM_FONTS
+        .iter()
+        .chain(std::iter::once(&"segoeui.ttf"))
+        .map(|n| font_dir.join(n))
+        .find(|p| p.is_file())
+        .map(|p| p.to_string_lossy().replace('\\', "/"))
+        .unwrap_or_else(default_font);
+
+    // DPAPI 往返加密
+    let mut config = default_config(&paths).unwrap();
+    normalize_key(&mut config, "test-secret-本机", false).unwrap();
+    let enc = read_string(&config, "api_key_encrypted").unwrap();
+    assert_eq!(secret::unprotect(&enc).unwrap(), "test-secret-本机");
+
+    let data = game_data_dir(&root).unwrap();
+    fs::create_dir_all(&data).unwrap();
+    atomic_write(&root.join("game").join("story.rpy"), "original game").unwrap();
+    atomic_write(&data.join("cache.jsonl"), "private cache").unwrap();
+
+    // 通用安装
+    let imported = install(&paths, &paths.backups, &root, config.clone(), false, &sys_font, None).unwrap();
+    assert_eq!(imported, 0);
+    let state = inspect_installation(&root).unwrap();
+    assert!(state.status.contains("文件完整"));
+    assert!(!data.join("pretranslated.jsonl").exists());
+
+    let installed_script = root.join("game").join("zz_live_translator.rpy");
+    let confirm_script = root.join("game").join("zz_live_translator_camp_buddy.rpy");
+    assert!(!fs::read_to_string(&installed_script).unwrap().contains("screen confirm("));
+    assert!(!confirm_script.exists());
+
+    // 损坏 manifest 仍可加载与修复
+    let manifest = data.join("installation.json");
+    let valid_manifest = fs::read_to_string(&manifest).unwrap();
+    for invalid in [
+        "",
+        "[]",
+        "{",
+        "{}",
+        r#"{"files":{}}"#,
+        r#"{"files":[]}"#,
+        r#"{"files":{"zz_live_translator.rpy":123}}"#,
+    ] {
+        atomic_write(&manifest, invalid).unwrap();
+        let st = inspect_installation(&root).unwrap();
+        assert!(st.status.contains("可直接安装 / 修复"));
+        assert!(!st.status.contains("文件完整"));
+    }
+
+    // 修复损坏 manifest 同时保留有效密钥
+    let loaded = load_game_config(&paths, &root).unwrap();
+    install(&paths, &paths.backups, &root, loaded, false, &sys_font, None).unwrap();
+    assert!(inspect_installation(&root).unwrap().status.contains("文件完整"));
+    let reloaded = load_game_config(&paths, &root).unwrap();
+    assert_eq!(
+        secret::unprotect(&read_string(&reloaded, "api_key_encrypted").unwrap()).unwrap(),
+        "test-secret-本机"
+    );
+
+    // 缺少必要哈希项应报错需要修复
+    let mut incomplete: Map<String, Value> = serde_json::from_str(&valid_manifest).unwrap();
+    incomplete
+        .get_mut("files")
+        .unwrap()
+        .as_object_mut()
+        .unwrap()
+        .remove("zz_live_translator.rpy");
+    write_json_object(&manifest, &incomplete).unwrap();
+    assert!(!inspect_installation(&root).unwrap().status.contains("文件完整"));
+    atomic_write(&manifest, &valid_manifest).unwrap();
+
+    // 无效 JSON 产生中文诊断
+    let malformed = tmp.path().join("invalid.json");
+    for invalid in ["", "[]", "null", "{"] {
+        fs::write(&malformed, invalid).unwrap();
+        assert_user_err(read_json_object(&malformed), "配置");
+    }
+
+    // 事务回滚精确恢复字节
+    assert_eq!(fs::read_to_string(data.join("cache.jsonl")).unwrap(), "private cache");
+    let before = fs::read(data.join("config.json")).unwrap();
+    let _ = transaction(
+        &paths.backups,
+        &root,
+        &[
+            "live_translator/config.json".into(),
+            "failure.txt".into(),
+        ],
+        || {
+            fs::write(data.join("config.json"), "broken")?;
+            fs::write(root.join("game").join("failure.txt"), "new")?;
+            Err::<(), _>(CoreError::user("injected failure"))
+        },
+    );
+    assert_eq!(fs::read(data.join("config.json")).unwrap(), before);
+    assert!(!root.join("game").join("failure.txt").exists());
+
+    // 内置专属译文安装
+    let bundled_count = install(
+        &paths,
+        &paths.backups,
+        &root,
+        load_game_config(&paths, &root).unwrap(),
+        true,
+        &sys_font,
+        None,
+    )
+    .unwrap();
+    assert!(bundled_count > 0);
+    assert!(fs::read_to_string(&confirm_script).unwrap().contains("screen confirm("));
+    assert!(inspect_installation(&root).unwrap().status.contains("文件完整"));
+
+    // 自定义汉化包递归导入与错误隔离
+    let custom_pack = tmp.path().join("custom-pack");
+    fs::create_dir_all(custom_pack.join("chapters")).unwrap();
+    let first_part = custom_pack.join("a.jsonl");
+    let second_part = custom_pack.join("chapters").join("b.jsonl");
+    let first_line = r#"{"source":"Custom first","translation":"自定义一"}"#;
+    let second_line = r#"{"source":"Custom second","translation":"自定义二"}"#;
+    fs::write(&first_part, first_line).unwrap();
+    fs::write(&second_part, second_line).unwrap();
+    fs::write(custom_pack.join("README.txt"), "not a translation").unwrap();
+
+    let custom_count = install(
+        &paths,
+        &paths.backups,
+        &root,
+        load_game_config(&paths, &root).unwrap(),
+        false,
+        &sys_font,
+        Some(&custom_pack.to_string_lossy()),
+    )
+    .unwrap();
+    assert_eq!(custom_count, 2);
+    let custom_state = inspect_installation(&root).unwrap();
+    assert!(custom_state.custom_pack);
+    assert_eq!(custom_state.custom_directory, custom_pack.to_string_lossy());
+    assert!(custom_state.status.contains("文件完整"));
+    assert!(!confirm_script.exists());
+
+    // 重复原文与畸形 JSON 拒绝且不破坏已安装译文
+    let installed_before_invalid = fs::read(data.join("pretranslated.jsonl")).unwrap();
+    fs::write(&second_part, first_line).unwrap();
+    assert_user_err(
+        install(
+            &paths,
+            &paths.backups,
+            &root,
+            load_game_config(&paths, &root).unwrap(),
+            false,
+            &sys_font,
+            Some(&custom_pack.to_string_lossy()),
+        ),
+        "原文重复",
+    );
+    fs::write(&second_part, "{broken").unwrap();
+    assert_user_err(
+        install(
+            &paths,
+            &paths.backups,
+            &root,
+            load_game_config(&paths, &root).unwrap(),
+            false,
+            &sys_font,
+            Some(&custom_pack.to_string_lossy()),
+        ),
+        "b.jsonl:1",
+    );
+    assert_eq!(
+        fs::read(data.join("pretranslated.jsonl")).unwrap(),
+        installed_before_invalid
+    );
+
+    // 空目录/未选择/不存在拒绝
+    let empty_pack = tmp.path().join("empty-pack");
+    fs::create_dir_all(&empty_pack).unwrap();
+    assert_user_err(merge_translations(&empty_pack, true), "没有可安装");
+    assert_user_err(
+        install(
+            &paths,
+            &paths.backups,
+            &root,
+            load_game_config(&paths, &root).unwrap(),
+            false,
+            &sys_font,
+            Some(""),
+        ),
+        "请选择",
+    );
+
+    // 切回通用模式移除专属屏幕与编译缓存、清理旧版内置字体并保留预译文
+    fs::write(root.join("game").join("zz_live_translator_camp_buddy.rpyc"), "compiled").unwrap();
+    let legacy_font = root.join("game").join(LEGACY_BUNDLED_FONT);
+    fs::create_dir_all(legacy_font.parent().unwrap()).unwrap();
+    fs::write(&legacy_font, "legacy").unwrap();
+    install(
+        &paths,
+        &paths.backups,
+        &root,
+        load_game_config(&paths, &root).unwrap(),
+        false,
+        &sys_font,
+        None,
+    )
+    .unwrap();
+    assert!(!confirm_script.exists());
+    assert!(!root.join("game").join("zz_live_translator_camp_buddy.rpyc").exists());
+    assert!(!legacy_font.exists());
+    assert!(!legacy_font.parent().unwrap().exists());
+    assert!(data.join("pretranslated.jsonl").is_file());
+
+    // 自定义相对字体路径保留 + 常规卸载 vs 显式数据卸载
+    let custom_font = "live_translator/fonts/custom-msyh.ttf";
+    let custom_font_abs = root.join("game").join(custom_font);
+    fs::create_dir_all(custom_font_abs.parent().unwrap()).unwrap();
+    fs::write(&custom_font_abs, "font").unwrap();
+    install(
+        &paths,
+        &paths.backups,
+        &root,
+        load_game_config(&paths, &root).unwrap(),
+        false,
+        custom_font,
+        None,
+    )
+    .unwrap();
+    assert_eq!(
+        read_string(&load_game_config(&paths, &root).unwrap(), "font").unwrap(),
+        custom_font
+    );
+
+    let notes = data.join("my-own-notes.txt");
+    fs::write(&notes, "private notes").unwrap();
+
+    uninstall(&paths.backups, &root, false).unwrap();
+    assert!(!installed_script.exists());
+    assert!(notes.is_file());
+    assert!(data.join("config.json").is_file());
+    assert!(data.join("cache.jsonl").is_file());
+    assert_eq!(
+        fs::read_to_string(root.join("game").join("story.rpy")).unwrap(),
+        "original game"
+    );
+
+    uninstall(&paths.backups, &root, true).unwrap();
+    assert!(!data.join("config.json").exists());
+    assert!(!data.join("cache.jsonl").exists());
+    assert!(!notes.exists());
+}
+
+#[test]
+fn legacy_config_backfill_and_non_boolean_flag() {
+    let tmp = TempDirGuard::new("legacy");
+    let paths = test_paths(tmp.path());
+    let game = tmp.path().join("legacy-game");
+    fs::create_dir_all(game.join("game").join("live_translator")).unwrap();
+    fs::create_dir_all(game.join("renpy")).unwrap();
+    fs::write(
+        game.join("game").join("live_translator").join("config.json"),
+        r#"{"model":"legacy-model","enabled":false}"#,
+    )
+    .unwrap();
+
+    let cfg = load_game_config(&paths, &game).unwrap();
+    assert_eq!(read_string(&cfg, "model").unwrap(), "legacy-model");
+    assert!(!read_bool(&cfg, "enabled").unwrap());
+    assert!(read_bool(&cfg, "json_response_format").unwrap());
+    assert!(!cfg.get("protected_names").unwrap().as_array().unwrap().is_empty());
+    assert!(read_string(&cfg, "api_key_encrypted").unwrap().is_empty());
+
+    let mut bad_bool = Map::new();
+    bad_bool.insert("enabled".into(), Value::String("true".into()));
+    assert_user_err(read_bool(&bad_bool, "enabled"), "true 或 false");
+}
+
+#[cfg(windows)]
+#[test]
+fn running_process_and_junction_guards() {
+    let tmp = TempDirGuard::new("win-guard");
+    let root = tmp.path().join("game-guard");
+    fs::create_dir_all(root.join("game")).unwrap();
+    fs::create_dir_all(root.join("renpy")).unwrap();
+    let paths = test_paths(tmp.path());
+
+    // 运行中进程阻止写入
+    let sys32 = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into());
+    let guard_exe = root.join("game").join("guard.exe");
+    fs::copy(Path::new(&sys32).join("System32").join("cmd.exe"), &guard_exe).unwrap();
+    let mut child = Command::new(&guard_exe)
+        .args(["/d", "/q", "/k"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+
+    let tx_res = transaction(&paths.backups, &root, &[], || Ok(()));
+    let _ = child.kill();
+    let _ = child.wait();
+    assert_user_err(tx_res, "请先关闭");
+
+    // 目录联接检测与拒绝
+    let junction = tmp.path().join("junction-game");
+    let status = Command::new("cmd.exe")
+        .arg("/d")
+        .arg("/c")
+        .arg("mklink")
+        .arg("/J")
+        .arg(&junction)
+        .arg(&root)
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .unwrap();
+    assert!(status.success());
+    assert!(is_link(&junction));
+    assert!(!is_link(&root));
+    assert_user_err(validate_game_root(&junction.to_string_lossy()), "目录联接");
+    let _ = fs::remove_dir(&junction);
+}
+
+#[test]
+fn backup_and_update_retention() {
+    let tmp = TempDirGuard::new("retention");
+    let prune_root = tmp.path().join("prune-backups");
+    fs::create_dir_all(&prune_root).unwrap();
+
+    // 构造 13 份按顺序间隔创建的备份（使用有序睡眠太慢，直接校验保留数量 <= 11 且安静游戏保留）
+    let mut busy_dirs = Vec::new();
+    for _ in 0..13 {
+        let dir = prune_root.join(Uuid::new_v4().simple().to_string());
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("target.txt"), r"D:\Games\Busy").unwrap();
+        busy_dirs.push(dir);
+    }
+    let quiet = prune_root.join(Uuid::new_v4().simple().to_string());
+    fs::create_dir_all(&quiet).unwrap();
+    fs::write(quiet.join("target.txt"), r"D:\Games\Quiet").unwrap();
+
+    prune_backups(&prune_root);
+    let remaining_busy = busy_dirs.iter().filter(|d| d.is_dir()).count();
+    assert_eq!(remaining_busy, 11);
+    assert!(quiet.is_dir());
+
+    // 更新目录清理不会删除非 GUID 用户目录
+    let updates = tmp.path().join("updates");
+    let unrelated = updates.join("user-files");
+    fs::create_dir_all(&unrelated).unwrap();
+    prune_updates(&updates);
+    assert!(unrelated.is_dir());
+}
+
+#[test]
+fn providers_catalog_and_refresh_with_loopback() {
+    let tmp = TempDirGuard::new("providers");
+    let paths = test_paths(tmp.path());
+    let catalog_dir = tmp.path().join("catalog-cache");
+    fs::create_dir_all(&catalog_dir).unwrap();
+
+    let bundled = load_catalog(&catalog_dir, &paths.bundled_providers_path());
+    assert_eq!(bundled.items[0].id, "custom");
+    assert_eq!(bundled.items[1].id, "anthropic");
+    assert_eq!(bundled.items[2].id, "deepseek");
+    assert!(bundled.items.len() >= 12);
+    assert!(!bundled.from_cache);
+    assert!(bundled.items.iter().any(|p| p.url == "https://api.anthropic.com/v1" && p.model == "claude-haiku-5-5"));
+
+    assert!(is_trusted_catalog_url(
+        "https://cdn.jsdelivr.net/gh/zhiqiangme/RenpyTranslator@master/providers.json"
+    ));
+    assert!(is_trusted_catalog_url(
+        "https://raw.githubusercontent.com/zhiqiangme/RenpyTranslator/master/providers.json"
+    ));
+    assert!(is_trusted_catalog_url(
+        "https://zhiqiangme.github.io/RenpyTranslator/providers.json"
+    ));
+    assert!(!is_trusted_catalog_url("https://evil.example.com/providers.json"));
+    assert!(!is_trusted_catalog_url(
+        "http://cdn.jsdelivr.net/gh/zhiqiangme/RenpyTranslator@master/providers.json"
+    ));
+
+    // 缓存损坏、schema 不兼容、非 HTTPS、旧日期均回退内置清单
+    let cache_file = catalog_dir.join("providers.cache.json");
+    for bad in [
+        "{broken",
+        r#"{"schema_version":999,"updated_at":"2026-11-25","providers":[{"id":"a","name":"A","base_url":"https://api.example.com","default_model":"m1","models":[{"id":"m1"}]}]}"#,
+        r#"{"schema_version":1,"updated_at":"2026-11-25","providers":[{"id":"a","name":"A","base_url":"http://api.example.com","default_model":"m1","models":[{"id":"m1"}]}]}"#,
+        r#"{"schema_version":1,"updated_at":"2026-01-01","providers":[{"id":"old","name":"Old","base_url":"https://api.example.com","default_model":"m1","models":[{"id":"m1"}]}]}"#,
+    ] {
+        fs::write(&cache_file, bad).unwrap();
+        assert!(!load_catalog(&catalog_dir, &paths.bundled_providers_path()).from_cache);
+    }
+    let _ = fs::remove_file(&cache_file);
+
+    // 验证 parse_catalog 校验
+    assert_user_err(parse_catalog("[]", "test", false), "JSON 对象");
+
+    // 回环 HTTP 测试主备源回退、冷却跳过与 ETag 304
+    let remote_json = r#"{"schema_version":1,"updated_at":"2026-12-01","providers":[{"id":"remote-one","name":"Remote One","base_url":"https://api.remote.example/v1","default_model":"r-fast","models":[{"id":"r-fast","label":"推荐"},{"id":"r-pro","label":"高质量"}]}]}"#;
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+
+    let server = thread::spawn(move || {
+        let mut saw_if_none_match = false;
+        for _ in 0..3 {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut buf = [0u8; 4096];
+            let n = stream.read(&mut buf).unwrap();
+            let req = String::from_utf8_lossy(&buf[..n]);
+            let first_line = req.lines().next().unwrap_or("");
+            if first_line.contains("/fail.json") {
+                stream
+                    .write_all(b"HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                    .unwrap();
+            } else if req.to_ascii_lowercase().contains("if-none-match: \"v1-etag\"") {
+                saw_if_none_match = true;
+                stream
+                    .write_all(b"HTTP/1.1 304 Not Modified\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                    .unwrap();
+            } else {
+                let resp = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nETag: \"v1-etag\"\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                    remote_json.len(),
+                    remote_json
+                );
+                stream.write_all(resp.as_bytes()).unwrap();
+            }
+        }
+        saw_if_none_match
+    });
+
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let fail_url = format!("http://127.0.0.1:{port}/fail.json");
+    let ok_url = format!("http://127.0.0.1:{port}/providers.json");
+
+    let refreshed = rt
+        .block_on(refresh_catalog(
+            &catalog_dir,
+            &paths.bundled_providers_path(),
+            &[&fail_url, &ok_url],
+            true,
+            true,
+        ))
+        .unwrap();
+    assert!(refreshed.updated);
+    assert_eq!(refreshed.catalog.as_ref().unwrap().updated_at, "2026-12-01");
+
+    let loaded_cached = load_catalog(&catalog_dir, &paths.bundled_providers_path());
+    assert!(loaded_cached.from_cache);
+    assert_eq!(loaded_cached.updated_at, "2026-12-01");
+
+    let skipped = rt
+        .block_on(refresh_catalog(
+            &catalog_dir,
+            &paths.bundled_providers_path(),
+            &[&fail_url, &ok_url],
+            false,
+            true,
+        ))
+        .unwrap();
+    assert!(skipped.skipped && !skipped.updated);
+
+    let not_modified = rt
+        .block_on(refresh_catalog(
+            &catalog_dir,
+            &paths.bundled_providers_path(),
+            &[&ok_url],
+            true,
+            true,
+        ))
+        .unwrap();
+    assert!(!not_modified.updated);
+    assert!(server.join().unwrap());
+}
+
+#[test]
+fn api_protocol_models_and_mock_server() {
+    let tmp = TempDirGuard::new("api");
+    let paths = test_paths(tmp.path());
+
+    assert_eq!(
+        endpoint("https://api.anthropic.com/v1/").unwrap(),
+        "https://api.anthropic.com/v1/messages"
+    );
+    assert_eq!(
+        endpoint("https://api.deepseek.com").unwrap(),
+        "https://api.deepseek.com/chat/completions"
+    );
+    assert_eq!(
+        models_endpoint("https://api.openai.com/v1/").unwrap(),
+        "https://api.openai.com/v1/models"
+    );
+    assert_eq!(
+        models_endpoint("https://api.deepseek.com/chat/completions").unwrap(),
+        "https://api.deepseek.com/models"
+    );
+    assert_eq!(
+        models_endpoint("https://api.anthropic.com/v1/messages").unwrap(),
+        "https://api.anthropic.com/v1/models"
+    );
+    assert_eq!(
+        models_endpoint("http://127.0.0.1:11434/v1/models").unwrap(),
+        "http://127.0.0.1:11434/v1/models"
+    );
+    assert_user_err(validate_api_base_url("http://example.com"), "HTTPS");
+
+    // Claude payload & response
+    let mut claude_cfg = default_config(&paths).unwrap();
+    claude_cfg.insert("model".into(), Value::String("claude-haiku-5-5".into()));
+    let payload = anthropic_payload(&claude_cfg, r#"{"texts":["Hello"]}"#).unwrap();
+    assert_eq!(payload["model"], "claude-haiku-5-5");
+    assert!(!payload.contains_key("temperature"));
+    assert!(!payload.contains_key("thinking"));
+    assert_eq!(payload["output_config"]["effort"], "low");
+    assert_eq!(
+        payload["output_config"]["format"]["schema"]["additionalProperties"],
+        false
+    );
+    claude_cfg.insert("thinking_enabled".into(), Value::Bool(true));
+    claude_cfg.insert("json_response_format".into(), Value::Bool(false));
+    assert!(!anthropic_payload(&claude_cfg, "{}").unwrap().contains_key("output_config"));
+
+    let claude_resp = json!({
+        "content": [
+            {"type": "thinking", "thinking": "", "signature": "s"},
+            {"type": "text", "text": "{\"translations\":[\"你好\"]}"}
+        ],
+        "stop_reason": "end_turn"
+    });
+    assert_eq!(anthropic_text(&claude_resp).unwrap(), r#"{"translations":["你好"]}"#);
+    assert_user_err(
+        anthropic_text(&json!({"content": [], "stop_reason": "refusal"})),
+        "拒绝",
+    );
+
+    // OpenAI / DeepSeek / custom provider options
+    let make_opts = |host: &str, thinking: bool| {
+        let mut p = Map::new();
+        p.insert("max_tokens".into(), json!(100));
+        p.insert("temperature".into(), json!(0.1));
+        apply_provider_options(&mut p, host, thinking);
+        p
+    };
+    let oa = make_opts("api.openai.com", true);
+    assert!(!oa.contains_key("thinking") && !oa.contains_key("temperature") && !oa.contains_key("max_tokens"));
+    assert_eq!(oa["max_completion_tokens"], 100);
+    assert!(!make_opts("generativelanguage.googleapis.com", false).contains_key("thinking"));
+    assert_eq!(make_opts("API.DeepSeek.com", false)["thinking"]["type"], "disabled");
+    assert!(make_opts("ark.cn-beijing.volces.com", false).contains_key("thinking"));
+    assert_eq!(make_opts("127.0.0.1", true)["thinking"]["type"], "enabled");
+
+    // 错误详情提取、密钥脱敏与内容审查识别
+    let (d1, b1) = extract_error_detail(
+        r#"{"error":{"message":"Content Exists Risk","type":"invalid_request_error"}}"#,
+        "",
+    );
+    assert_eq!(d1, "Content Exists Risk");
+    assert!(b1);
+
+    let (d2, b2) = extract_error_detail(
+        r#"{"error":{"message":"Incorrect API key provided: sk-secret-123"}}"#,
+        "sk-secret-123",
+    );
+    assert!(d2.contains("***") && !d2.contains("sk-secret-123"));
+    assert!(!b2);
+
+    let (d3, b3) = extract_error_detail("<html>502 Bad Gateway</html>", "");
+    assert!(d3.is_empty() && !b3);
+
+    // OpenAI text & refusal/content_filter
+    assert_user_err(
+        openai_text(&json!({"choices":[{"finish_reason":"content_filter","message":{"content":""}}]})),
+        "内容审查",
+    );
+    assert_user_err(
+        openai_text(&json!({"choices":[{"finish_reason":"stop","message":{"content":null,"refusal":"Cannot comply"}}]})),
+        "拒绝",
+    );
+    assert_eq!(
+        openai_text(&json!({"choices":[{"finish_reason":"stop","message":{"content":[{"type":"text","text":"{\"translations\":[\"你好\"]}"}]}}]})).unwrap(),
+        r#"{"translations":["你好"]}"#
+    );
+
+    // /models 解析与回环测试
+    assert_eq!(
+        parse_models_response(r#"{"data":[{"id":"gpt-b"},{"id":"gpt-a"},{"id":"gpt-b"}]}"#).unwrap(),
+        vec!["gpt-a", "gpt-b"]
+    );
+    assert_eq!(
+        parse_models_response(r#"{"models":[{"name":"qwen3:8b"},{"name":"deepseek-r1"}]}"#).unwrap(),
+        vec!["deepseek-r1", "qwen3:8b"]
+    );
+    assert_user_err(parse_models_response(r#"{"data":[]}"#), "未找到可用模型");
+
+    let rt = tokio::runtime::Runtime::new().unwrap();
+
+    // 回环 /models 服务测试
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let srv = thread::spawn(move || {
+        for i in 0..2 {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut buf = [0u8; 4096];
+            let n = stream.read(&mut buf).unwrap();
+            let req = String::from_utf8_lossy(&buf[..n]);
+            assert!(req.contains("GET /v1/models"));
+            if i == 0 {
+                let body = r#"{"data":[{"id":"model-beta"},{"id":"model-alpha"}]}"#;
+                let resp = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                    body.len(),
+                    body
+                );
+                stream.write_all(resp.as_bytes()).unwrap();
+            } else {
+                stream
+                    .write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                    .unwrap();
+            }
+        }
+    });
+    let base = format!("http://127.0.0.1:{port}/v1");
+    assert_eq!(
+        rt.block_on(fetch_models(&base, "list-key", 10)).unwrap(),
+        vec!["model-alpha", "model-beta"]
+    );
+    assert_user_err(rt.block_on(fetch_models(&base, "list-key", 10)), "HTTP 404");
+    srv.join().unwrap();
+
+    // 回环翻译测试
+    let cases: &[(u16, &str, bool, &str)] = &[
+        (
+            200,
+            r#"{"choices":[{"message":{"content":"{\"translations\":[\"你好\"]}"}}]}"#,
+            true,
+            "",
+        ),
+        (401, r#"{"error":"invalid key"}"#, false, "invalid key"),
+        (
+            400,
+            r#"{"error":{"message":"Content Exists Risk"}}"#,
+            false,
+            "内容审查",
+        ),
+        (
+            400,
+            r#"{"error":{"message":"Unsupported value: temperature"}}"#,
+            false,
+            "Unsupported value: temperature",
+        ),
+        (
+            200,
+            r#"{"choices":[{"finish_reason":"content_filter","message":{"content":""}}]}"#,
+            false,
+            "内容审查",
+        ),
+        (
+            200,
+            r#"{"choices":[{"message":{"content":"{\"translations\":[]}"}}]}"#,
+            false,
+            "translations",
+        ),
+    ];
+
+    for &(status, body, should_pass, expected_err) in cases {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let body_owned = body.to_string();
+        let server = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut buf = [0u8; 8192];
+            let n = stream.read(&mut buf).unwrap();
+            let req = String::from_utf8_lossy(&buf[..n]);
+            assert!(req.contains("POST /chat/completions"));
+            let resp = format!(
+                "HTTP/1.1 {status} OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                body_owned.len(),
+                body_owned
+            );
+            stream.write_all(resp.as_bytes()).unwrap();
+        });
+
+        let mut sample = default_config(&paths).unwrap();
+        sample.insert("base_url".into(), Value::String(format!("http://127.0.0.1:{port}")));
+        normalize_key(&mut sample, "mock-key", false).unwrap();
+
+        let outcome = rt.block_on(test_connection(&sample));
+        server.join().unwrap();
+        if should_pass {
+            assert!(outcome.is_ok(), "expected pass for HTTP {status}: {:?}", outcome);
+        } else {
+            assert_user_err(outcome, expected_err);
+        }
+    }
+}

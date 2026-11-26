@@ -1,0 +1,452 @@
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
+
+use crate::fs_guard::{
+    atomic_write, no_links, normalize_absolute, read_json_object, trim_trailing_sep,
+    write_json_object,
+};
+use crate::secret;
+use crate::{CoreError, CoreResult};
+
+pub const INSTALL_SUCCESS_HINT: &str = "install_success";
+pub const THEME_SETTING_KEY: &str = "theme";
+
+/// 系统字体预设顺序：默认微软雅黑，其后宋体、等线（Win10 及以上）、楷体。
+pub const SYSTEM_FONTS: [&str; 4] = ["msyh.ttc", "simsun.ttc", "Deng.ttf", "simkai.ttf"];
+
+/// 旧版随模组内置的鸿蒙字体；新版改用系统字体，安装时据此清理游戏目录中的残留副本。
+pub const LEGACY_BUNDLED_FONT: &str = "live_translator/fonts/HarmonyOS_Sans_SC.ttf";
+
+/// 自定义字体在系统预设之后另占一个索引。
+pub const CUSTOM_FONT_PRESET: usize = SYSTEM_FONTS.len();
+
+/// 当前管理器版本（编译时从环境变量 RENPY_TRANSLATOR_VERSION 或 packaging/version.txt 注入）。
+pub fn manager_version() -> &'static str {
+    env!("RENPY_TRANSLATOR_VERSION")
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum AppThemeMode {
+    System,
+    Light,
+    Dark,
+}
+
+impl AppThemeMode {
+    pub fn parse(raw: Option<&str>) -> Self {
+        match raw.map(|s| s.trim().to_ascii_lowercase()).as_deref() {
+            Some("light") => Self::Light,
+            Some("dark") => Self::Dark,
+            _ => Self::System,
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::System => "system",
+            Self::Light => "light",
+            Self::Dark => "dark",
+        }
+    }
+
+    pub fn display_name(self) -> &'static str {
+        match self {
+            Self::System => "跟随系统",
+            Self::Light => "浅色模式",
+            Self::Dark => "深色模式",
+        }
+    }
+
+    pub fn resolve_dark(self, system_prefers_dark: bool) -> bool {
+        match self {
+            Self::System => system_prefers_dark,
+            Self::Light => false,
+            Self::Dark => true,
+        }
+    }
+}
+
+/// 读取 Windows 系统应用主题偏好（AppsUseLightTheme == 0 表示深色模式）。
+#[cfg(windows)]
+pub fn system_prefers_dark() -> bool {
+    use std::ffi::OsStr;
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::System::Registry::{
+        HKEY, HKEY_CURRENT_USER, KEY_READ, REG_DWORD, RegCloseKey, RegOpenKeyExW, RegQueryValueExW,
+    };
+
+    let subkey: Vec<u16> = OsStr::new(
+        "Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
+    )
+    .encode_wide()
+    .chain(std::iter::once(0))
+    .collect();
+    let value_name: Vec<u16> = OsStr::new("AppsUseLightTheme")
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect();
+
+    let mut hkey: HKEY = std::ptr::null_mut();
+    let open_status = unsafe {
+        RegOpenKeyExW(
+            HKEY_CURRENT_USER,
+            subkey.as_ptr(),
+            0,
+            KEY_READ,
+            &mut hkey,
+        )
+    };
+    if open_status != 0 {
+        return false;
+    }
+
+    let mut data: u32 = 1;
+    let mut data_size = std::mem::size_of::<u32>() as u32;
+    let mut value_type: u32 = 0;
+    let query_status = unsafe {
+        RegQueryValueExW(
+            hkey,
+            value_name.as_ptr(),
+            std::ptr::null_mut(),
+            &mut value_type,
+            (&mut data as *mut u32).cast::<u8>(),
+            &mut data_size,
+        )
+    };
+    unsafe {
+        RegCloseKey(hkey);
+    }
+
+    query_status == 0 && value_type == REG_DWORD && data == 0
+}
+
+#[cfg(not(windows))]
+pub fn system_prefers_dark() -> bool {
+    false
+}
+
+/// 应用运行时路径集合：同时兼容发布目录（<exe>/Resources）与源码开发目录。
+#[derive(Debug, Clone)]
+pub struct AppPaths {
+    pub home: PathBuf,
+    pub resources: PathBuf,
+    pub backups: PathBuf,
+    pub exe_dir: PathBuf,
+}
+
+impl AppPaths {
+    pub fn detect() -> Self {
+        let home = default_home_dir();
+        let exe_dir = std::env::current_exe()
+            .ok()
+            .and_then(|p| p.parent().map(Path::to_path_buf))
+            .unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
+        let resources = detect_resources_dir(&exe_dir);
+        let backups = home.join("backups");
+        Self {
+            home,
+            resources,
+            backups,
+            exe_dir,
+        }
+    }
+
+    pub fn settings_path(&self) -> PathBuf {
+        self.home.join("settings.json")
+    }
+
+    pub fn games_path(&self) -> PathBuf {
+        self.home.join("games.json")
+    }
+
+    pub fn updates_dir(&self) -> PathBuf {
+        self.home.join("updates")
+    }
+
+    pub fn default_config_path(&self) -> PathBuf {
+        self.resources.join("config.default.json")
+    }
+
+    pub fn bundled_providers_path(&self) -> PathBuf {
+        self.resources.join("providers.json")
+    }
+
+    pub fn bundled_translations_dir(&self) -> PathBuf {
+        self.resources
+            .join("translations")
+            .join("camp-buddy-scoutmaster")
+    }
+
+    pub fn bundled_game_script(&self, name: &str) -> PathBuf {
+        self.resources.join("game").join(name)
+    }
+
+    pub fn resource_version_path(&self) -> PathBuf {
+        let direct = self.resources.join("version.txt");
+        if direct.is_file() {
+            direct
+        } else {
+            self.resources.join("packaging").join("version.txt")
+        }
+    }
+
+    pub fn resource_version(&self) -> String {
+        std::fs::read_to_string(self.resource_version_path())
+            .ok()
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| manager_version().to_string())
+    }
+}
+
+pub fn default_home_dir() -> PathBuf {
+    if let Ok(local) = std::env::var("LOCALAPPDATA")
+        && !local.trim().is_empty()
+    {
+        return PathBuf::from(local).join("RenpyTranslator");
+    }
+    if let Ok(home) = std::env::var("USERPROFILE").or_else(|_| std::env::var("HOME"))
+        && !home.trim().is_empty()
+    {
+        return PathBuf::from(home).join(".renpy-translator");
+    }
+    PathBuf::from("RenpyTranslator")
+}
+
+fn is_valid_resources_root(dir: &Path) -> bool {
+    dir.join("config.default.json").is_file()
+        && dir.join("game").join("zz_live_translator.rpy").is_file()
+}
+
+fn detect_resources_dir(exe_dir: &Path) -> PathBuf {
+    let prod = exe_dir.join("Resources");
+    if is_valid_resources_root(&prod) {
+        return prod;
+    }
+    // 开发与 cargo test 回退：向上查找仓库根目录
+    for start in [exe_dir, Path::new(env!("CARGO_MANIFEST_DIR"))] {
+        let mut cur = Some(start);
+        while let Some(dir) = cur {
+            if is_valid_resources_root(dir) {
+                return dir.to_path_buf();
+            }
+            let nested = dir.join("Resources");
+            if is_valid_resources_root(&nested) {
+                return nested;
+            }
+            cur = dir.parent();
+        }
+    }
+    prod
+}
+
+pub fn read_string(obj: &Map<String, Value>, key: &str) -> CoreResult<String> {
+    match obj.get(key) {
+        None | Some(Value::Null) => Ok(String::new()),
+        Some(Value::String(s)) => Ok(s.clone()),
+        _ => Err(CoreError::user(format!("配置字段 {key} 必须是字符串。"))),
+    }
+}
+
+pub fn read_bool(obj: &Map<String, Value>, key: &str) -> CoreResult<bool> {
+    match obj.get(key) {
+        None | Some(Value::Null) => Ok(false),
+        Some(Value::Bool(b)) => Ok(*b),
+        _ => Err(CoreError::user(format!(
+            "配置字段 {key} 必须是 true 或 false。"
+        ))),
+    }
+}
+
+pub fn hint_hidden(path: &Path, key: &str) -> bool {
+    if !path.is_file() {
+        return false;
+    }
+    read_json_object(path)
+        .ok()
+        .and_then(|obj| obj.get(key).and_then(Value::as_bool))
+        .unwrap_or(false)
+}
+
+pub fn set_hint_hidden(path: &Path, key: &str, hidden: bool) -> CoreResult<()> {
+    let mut settings = if path.is_file() {
+        read_json_object(path).unwrap_or_default()
+    } else {
+        Map::new()
+    };
+    settings.insert(key.to_string(), Value::Bool(hidden));
+    write_json_object(path, &settings)
+}
+
+pub fn read_setting(path: &Path, key: &str, fallback: &str) -> String {
+    if !path.is_file() {
+        return fallback.to_string();
+    }
+    read_json_object(path)
+        .ok()
+        .and_then(|obj| obj.get(key).and_then(Value::as_str).map(ToOwned::to_owned))
+        .unwrap_or_else(|| fallback.to_string())
+}
+
+pub fn write_setting(path: &Path, key: &str, value: &str) -> CoreResult<()> {
+    let mut settings = if path.is_file() {
+        read_json_object(path).unwrap_or_default()
+    } else {
+        Map::new()
+    };
+    settings.insert(key.to_string(), Value::String(value.to_string()));
+    write_json_object(path, &settings)
+}
+
+pub fn read_games_history(path: &Path) -> CoreResult<Vec<String>> {
+    if !path.is_file() {
+        return Ok(Vec::new());
+    }
+    let text = std::fs::read_to_string(path)?;
+    let clean = text.strip_prefix('\u{feff}').unwrap_or(&text);
+    let value: Value = serde_json::from_str(clean)
+        .map_err(|_| CoreError::user("历史目录读取失败，可重新添加。"))?;
+    let Some(arr) = value.as_array() else {
+        return Err(CoreError::user("历史目录读取失败，可重新添加。"));
+    };
+    let mut result = Vec::new();
+    for item in arr {
+        if let Some(s) = item.as_str() {
+            result.push(s.to_string());
+        }
+    }
+    Ok(result)
+}
+
+pub fn write_games_history(path: &Path, games: &[String]) -> CoreResult<()> {
+    let arr: Vec<Value> = games.iter().cloned().map(Value::String).collect();
+    let json = serde_json::to_string(&Value::Array(arr))
+        .map_err(|e| CoreError::Other(e.to_string()))?;
+    atomic_write(path, &json)
+}
+
+pub fn fonts_dir() -> PathBuf {
+    if let Ok(windir) = std::env::var("WINDIR")
+        && !windir.trim().is_empty()
+    {
+        return PathBuf::from(windir).join("Fonts");
+    }
+    PathBuf::from(r"C:\Windows\Fonts")
+}
+
+/// 默认系统字体：优先微软雅黑，本机缺失时按预设顺序回退。
+pub fn default_font() -> String {
+    let dir = fonts_dir();
+    for name in SYSTEM_FONTS {
+        let p = dir.join(name);
+        if p.is_file() {
+            return p.to_string_lossy().replace('\\', "/");
+        }
+    }
+    dir.join(SYSTEM_FONTS[0])
+        .to_string_lossy()
+        .replace('\\', "/")
+}
+
+/// 预设索引对应的系统字体路径；0 或越界退回默认解析。
+pub fn system_font(preset: usize) -> String {
+    if preset == 0 || preset >= SYSTEM_FONTS.len() {
+        return default_font();
+    }
+    fonts_dir()
+        .join(SYSTEM_FONTS[preset])
+        .to_string_lossy()
+        .replace('\\', "/")
+}
+
+/// 识别字体路径对应的预设索引；只识别完整预设路径，自定义字体返回 CUSTOM_FONT_PRESET。
+pub fn font_preset(font: &str) -> usize {
+    let normalized = font.replace('\\', "/");
+    let dir = fonts_dir().to_string_lossy().replace('\\', "/");
+    if font.trim().is_empty()
+        || normalized.eq_ignore_ascii_case(LEGACY_BUNDLED_FONT)
+        || normalized.eq_ignore_ascii_case(&format!("{dir}/simhei.ttf"))
+    {
+        return 0;
+    }
+    for (idx, name) in SYSTEM_FONTS.iter().enumerate() {
+        if normalized.eq_ignore_ascii_case(&format!("{dir}/{name}")) {
+            return idx;
+        }
+    }
+    CUSTOM_FONT_PRESET
+}
+
+/// 校验并返回规范化后的 Ren'Py 游戏根目录。
+pub fn validate_game_root(root: &str) -> CoreResult<PathBuf> {
+    let text = root.trim().trim_matches('"');
+    if text.is_empty() {
+        return Err(CoreError::user("请先选择或填写 Ren'Py 游戏根目录。"));
+    }
+    let full = normalize_absolute(Path::new(text))
+        .map_err(|_| CoreError::user("游戏目录路径无效，请重新选择。"))?;
+    no_links(&full)?;
+    if !full.join("game").is_dir() || !full.join("renpy").is_dir() {
+        return Err(CoreError::user(
+            "请选择包含 game 和 renpy 文件夹的游戏根目录。",
+        ));
+    }
+    no_links(&full.join("game").join("live_translator"))?;
+    Ok(trim_trailing_sep(&full))
+}
+
+pub fn game_data_dir(root: &Path) -> CoreResult<PathBuf> {
+    Ok(validate_game_root(&root.to_string_lossy())?
+        .join("game")
+        .join("live_translator"))
+}
+
+pub fn default_config(paths: &AppPaths) -> CoreResult<Map<String, Value>> {
+    let mut cfg = read_json_object(&paths.default_config_path())?;
+    cfg.insert("api_key".into(), Value::String(String::new()));
+    cfg.insert("api_key_encrypted".into(), Value::String(String::new()));
+    cfg.insert("protected_names".into(), Value::Array(Vec::new()));
+    Ok(cfg)
+}
+
+/// 读取游戏配置；缺失时返回默认配置；旧版缺少的新字段按游戏默认值补齐（密钥字段不补）。
+pub fn load_game_config(paths: &AppPaths, root: &Path) -> CoreResult<Map<String, Value>> {
+    let path = game_data_dir(root)?.join("config.json");
+    if !path.is_file() {
+        return default_config(paths);
+    }
+    let mut config = read_json_object(&path)?;
+    let bundled_defaults = read_json_object(&paths.default_config_path())?;
+    for (key, value) in bundled_defaults {
+        if key != "api_key" && key != "api_key_encrypted" && !config.contains_key(&key) {
+            config.insert(key, value);
+        }
+    }
+    Ok(config)
+}
+
+/// 统一将明文或新填写的 API Key 用 DPAPI 加密写入 api_key_encrypted 并清空明文字段。
+pub fn normalize_key(
+    config: &mut Map<String, Value>,
+    new_key: &str,
+    clear: bool,
+) -> CoreResult<()> {
+    let mut encrypted = read_string(config, "api_key_encrypted")?;
+    if encrypted.contains("请勿") {
+        encrypted.clear();
+    }
+    let old = read_string(config, "api_key")?;
+    if clear {
+        encrypted.clear();
+    } else if !new_key.trim().is_empty() {
+        encrypted = secret::protect(new_key.trim())?;
+    } else if encrypted.is_empty() && !old.is_empty() && !old.contains('填') {
+        encrypted = secret::protect(&old)?;
+    }
+    config.insert("api_key_encrypted".into(), Value::String(encrypted));
+    config.insert("api_key".into(), Value::String(String::new()));
+    Ok(())
+}

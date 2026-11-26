@@ -1,0 +1,176 @@
+use tauri::WebviewWindow;
+
+/// 持有单实例命名互斥体句柄，进程存活期间不释放。
+#[cfg(windows)]
+pub struct SingleInstanceGuard(windows_sys::Win32::Foundation::HANDLE);
+
+#[cfg(windows)]
+impl Drop for SingleInstanceGuard {
+    fn drop(&mut self) {
+        unsafe {
+            windows_sys::Win32::Foundation::CloseHandle(self.0);
+        }
+    }
+}
+
+#[cfg(not(windows))]
+pub struct SingleInstanceGuard;
+
+/// 获取与 Inno Setup AppMutex 一致的单实例互斥体 Local\RenpyTranslator.Desktop。
+#[cfg(windows)]
+pub fn acquire_single_instance_mutex() -> Option<SingleInstanceGuard> {
+    use std::ffi::OsStr;
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Foundation::{CloseHandle, ERROR_ALREADY_EXISTS, GetLastError};
+    use windows_sys::Win32::System::Threading::CreateMutexW;
+
+    let name: Vec<u16> = OsStr::new("Local\\RenpyTranslator.Desktop")
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect();
+    let handle = unsafe { CreateMutexW(std::ptr::null(), 1, name.as_ptr()) };
+    if handle.is_null() {
+        return None;
+    }
+    if unsafe { GetLastError() } == ERROR_ALREADY_EXISTS {
+        unsafe {
+            CloseHandle(handle);
+        }
+        return None;
+    }
+    Some(SingleInstanceGuard(handle))
+}
+
+#[cfg(not(windows))]
+pub fn acquire_single_instance_mutex() -> Option<SingleInstanceGuard> {
+    Some(SingleInstanceGuard)
+}
+
+/// 二次启动时尝试把已有主窗口置前；找不到窗口则弹出中文提示。
+#[cfg(windows)]
+pub fn focus_existing_window() {
+    use std::ffi::OsStr;
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        FindWindowW, IsIconic, MB_ICONINFORMATION, MB_OK, MessageBoxW, SW_RESTORE,
+        SetForegroundWindow, ShowWindow,
+    };
+
+    let title: Vec<u16> = OsStr::new("Ren'Py 汉化管理器")
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect();
+    let hwnd = unsafe { FindWindowW(std::ptr::null(), title.as_ptr()) };
+    if !hwnd.is_null() {
+        unsafe {
+            if IsIconic(hwnd) != 0 {
+                ShowWindow(hwnd, SW_RESTORE);
+            }
+            SetForegroundWindow(hwnd);
+        }
+        return;
+    }
+    let msg: Vec<u16> = OsStr::new("汉化管理器已经运行，请使用已有窗口。")
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect();
+    unsafe {
+        MessageBoxW(
+            std::ptr::null_mut(),
+            msg.as_ptr(),
+            title.as_ptr(),
+            MB_OK | MB_ICONINFORMATION,
+        );
+    }
+}
+
+#[cfg(not(windows))]
+pub fn focus_existing_window() {}
+
+#[cfg(windows)]
+pub fn show_fatal_dialog(title: &str, message: &str) {
+    use std::ffi::OsStr;
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{MB_ICONERROR, MB_OK, MessageBoxW};
+
+    let title_w: Vec<u16> = OsStr::new(title)
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect();
+    let msg_w: Vec<u16> = OsStr::new(message)
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect();
+    unsafe {
+        MessageBoxW(
+            std::ptr::null_mut(),
+            msg_w.as_ptr(),
+            title_w.as_ptr(),
+            MB_OK | MB_ICONERROR,
+        );
+    }
+}
+
+#[cfg(not(windows))]
+pub fn show_fatal_dialog(_title: &str, _message: &str) {}
+
+/// 应用 Windows 10/11 原生 DWM 深浅色、圆角与 1px 外框描边，保持无边框窗口的原生系统质感。
+#[cfg(windows)]
+pub fn apply_dwm_chrome(window: &WebviewWindow, dark: bool) {
+    use windows_sys::Win32::Graphics::Dwm::DwmSetWindowAttribute;
+
+    const DWMWA_USE_IMMERSIVE_DARK_MODE_BEFORE_20H1: u32 = 19;
+    const DWMWA_USE_IMMERSIVE_DARK_MODE: u32 = 20;
+    const DWMWA_WINDOW_CORNER_PREFERENCE: u32 = 33;
+    const DWMWA_BORDER_COLOR: u32 = 34;
+    const DWMWCP_ROUND: i32 = 2;
+
+    // 与前端 CSS 外框描边一致（COLORREF 格式为 0x00BBGGRR）
+    const DARK_BORDER_COLORREF: u32 = 0x0035_2D2D; // #2D2D35
+    const LIGHT_BORDER_COLORREF: u32 = 0x00DD_D5D0; // #D0D5DD
+
+    let Ok(hwnd) = window.hwnd() else {
+        return;
+    };
+    let hwnd_raw = hwnd.0;
+    let use_dark: i32 = if dark { 1 } else { 0 };
+    unsafe {
+        if DwmSetWindowAttribute(
+            hwnd_raw,
+            DWMWA_USE_IMMERSIVE_DARK_MODE,
+            (&use_dark as *const i32).cast(),
+            std::mem::size_of::<i32>() as u32,
+        ) != 0
+        {
+            let _ = DwmSetWindowAttribute(
+                hwnd_raw,
+                DWMWA_USE_IMMERSIVE_DARK_MODE_BEFORE_20H1,
+                (&use_dark as *const i32).cast(),
+                std::mem::size_of::<i32>() as u32,
+            );
+        }
+
+        let corner = DWMWCP_ROUND;
+        let _ = DwmSetWindowAttribute(
+            hwnd_raw,
+            DWMWA_WINDOW_CORNER_PREFERENCE,
+            (&corner as *const i32).cast(),
+            std::mem::size_of::<i32>() as u32,
+        );
+
+        let border = if dark {
+            DARK_BORDER_COLORREF
+        } else {
+            LIGHT_BORDER_COLORREF
+        };
+        let _ = DwmSetWindowAttribute(
+            hwnd_raw,
+            DWMWA_BORDER_COLOR,
+            (&border as *const u32).cast(),
+            std::mem::size_of::<u32>() as u32,
+        );
+    }
+}
+
+#[cfg(not(windows))]
+pub fn apply_dwm_chrome(_window: &WebviewWindow, _dark: bool) {}

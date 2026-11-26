@@ -1,5 +1,16 @@
 # 桌面版验证记录
 
+## Tauri 2 架构迁移与 DSH 风格界面（2026-11-26）
+
+- 桌面管理器与独立更新器由 .NET 10 WPF 迁移至 **Tauri 2（Rust 后端 + React 19 / TypeScript / Tailwind CSS v4 / Radix UI 前端）**，工作区采用三段 Cargo Workspace（`src-tauri` 壳体、`crates/core` 纯核心业务库、`crates/updater` 独立轻量更新器）。
+- 完整保持对旧版配置、用户目录（`%LOCALAPPDATA%\RenpyTranslator`）、Windows DPAPI CurrentUser 密钥加密、单实例互斥体（`Local\RenpyTranslator.Desktop`）以及旧版应用内更新器白名单（`RenpyTranslator.exe`、`RenpyTranslator.Updater.exe`、`Resources\*`）的向后兼容，现有 WPF 用户可直接应用内更新至 Tauri 2。
+- 验证结果：
+  - 前端类型检查与构建：`tsc --noEmit` 与 `vite build` 零错误零警告通过。
+  - Rust 全工作区单元测试：`cargo test --workspace` 共 10 组测试套件全部通过（覆盖版本选择与 ZIP 路径穿越、主题与设置持久化、路径与正则及字体预设、全链路安装/修复/自定义汉化包/卸载与 DPAPI、旧版配置字段补齐、备份与更新目录清理、运行中进程拦截与 NTFS 目录联接拒绝、本地回环 HTTP 模型清单刷新/ETag 304 与 OpenAI/Anthropic/Ollama 协议及内容审查/密钥脱敏测试、独立更新器替换与失败回滚）。
+  - 完整打包脚本 `./packaging/Publish.ps1` 通过：产出 `RenpyTranslator.exe`（5.65 MB）、`RenpyTranslator.Updater.exe`（0.26 MB）、便携包 `RenpyTranslator-win-x64.zip`（3.69 MB，87 项条目白名单零违规）与 Inno Setup 6 安装包 `RenpyTranslator-Setup-win-x64.exe`（4.59 MB）；`RenpyTranslator.exe --self-test`（5 项，含 13,942 条内置译文与 DPAPI 往返校验）及 `RenpyTranslator.Updater.exe --self-test`（4 项）全部 PASS。
+  - 实机窗口渲染验证：从便携 ZIP 解压后以 `--theme dark` 与 `--theme light` 启动真实 `RenpyTranslator.exe`，主窗口均在 ~0.6 秒内无白屏呈现，Per-Monitor DPI 完整截屏目检确认 DSH 风格自定义无边框标题栏、快捷主题切换、窗口三键、左侧导航栏、左上圆角工作区卡片与底部状态栏均显示清晰无错位。
+- 未做：真实 Ren'Py 游戏运行内嵌译文验证、真实远程 API 扣费调用与线上 GitHub Release 实际热升级实测。
+
 ## 自定义汉化包（2026-09-16）
 
 - 新增文件夹选择，递归合并 JSONL；源目录保持只读，自定义包沿用游戏原确认屏幕。安装记录保存模式和路径，安装状态校验包含自定义预译文哈希。

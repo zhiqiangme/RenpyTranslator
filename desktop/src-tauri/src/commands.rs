@@ -1,0 +1,711 @@
+use std::collections::HashMap;
+use std::fs;
+use std::path::Path;
+use std::process::Command;
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use renpy_translator_core::api::{
+    self, fetch_models as core_fetch_models, resolve_api_key_for_url, validate_api_base_url,
+};
+use renpy_translator_core::config::{
+    AppPaths, AppThemeMode, CUSTOM_FONT_PRESET, INSTALL_SUCCESS_HINT, THEME_SETTING_KEY,
+    default_config, font_preset, game_data_dir, hint_hidden, load_game_config, manager_version,
+    normalize_key, read_bool, read_games_history, read_string, set_hint_hidden, system_font,
+    system_prefers_dark, validate_game_root, write_games_history, write_setting,
+};
+use renpy_translator_core::fs_guard::{atomic_write, read_json_object};
+use renpy_translator_core::install::{
+    self, InstallationState, clear_cache as core_clear_cache, export_cache as core_export_cache,
+    inspect_installation, merge_translations, validate_translation_directory,
+};
+use renpy_translator_core::providers::{
+    self, CatalogRefreshResult, ModelOption, ProviderCatalog, REMOTE_URLS,
+};
+use renpy_translator_core::regex_check::parse_string_array;
+use renpy_translator_core::updates::{self, ReleaseInfo};
+use renpy_translator_core::{CoreError, CoreResult};
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
+use tauri::{AppHandle, Emitter, State, WebviewWindow};
+
+use crate::window_chrome;
+
+pub struct BackendState {
+    pub theme_mode: AppThemeMode,
+    pub loaded_root: String,
+    pub config: Map<String, Value>,
+    pub catalog: ProviderCatalog,
+    pub latest_release: Option<ReleaseInfo>,
+}
+
+pub struct AppState {
+    pub paths: AppPaths,
+    pub theme_override: Option<AppThemeMode>,
+    pub busy: AtomicBool,
+    pub inner: Mutex<BackendState>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct ThemeState {
+    pub mode: String,
+    pub display_name: String,
+    pub is_dark: bool,
+    pub system_prefers_dark: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct ParamsView {
+    pub batch_size: String,
+    pub batch_wait_ms: String,
+    pub request_timeout_seconds: String,
+    pub retry_cooldown_seconds: String,
+    pub temperature: String,
+    pub max_output_tokens: String,
+    pub enabled: bool,
+    pub thinking_enabled: bool,
+    pub json_response_format: bool,
+    pub system_prompt: String,
+    pub protected_names: String,
+    pub skip_patterns: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct ConfigView {
+    pub base_url: String,
+    pub model: String,
+    pub has_encrypted_key: bool,
+    pub font: String,
+    pub font_preset: usize,
+    pub params: ParamsView,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct BootstrapPayload {
+    pub manager_version: String,
+    pub resource_version: String,
+    pub theme: ThemeState,
+    pub notice_install_success: bool,
+    pub games_history: Vec<String>,
+    pub catalog: ProviderCatalog,
+    pub config: ConfigView,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct LoadedGamePayload {
+    pub root: String,
+    pub config: ConfigView,
+    pub installation: InstallationState,
+    pub games_history: Vec<String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct ConfigFormInput {
+    pub root: String,
+    pub base_url: String,
+    pub model: String,
+    pub new_api_key: String,
+    pub clear_key: bool,
+    pub batch_size: String,
+    pub batch_wait_ms: String,
+    pub request_timeout_seconds: String,
+    pub retry_cooldown_seconds: String,
+    pub temperature: String,
+    pub max_output_tokens: String,
+    pub enabled: bool,
+    pub thinking_enabled: bool,
+    pub json_response_format: bool,
+    pub system_prompt: String,
+    pub protected_names: String,
+    pub skip_patterns: String,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct InstallInput {
+    pub form: ConfigFormInput,
+    pub pack_index: usize,
+    pub custom_pack_directory: String,
+    pub font_preset: usize,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct InstallResult {
+    pub imported_count: usize,
+    pub loaded: LoadedGamePayload,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct FetchModelsInput {
+    pub base_url: String,
+    pub new_api_key: String,
+    pub clear_key: bool,
+    pub timeout_seconds: String,
+}
+
+fn to_err(err: CoreError) -> String {
+    err.explain()
+}
+
+fn make_theme_state(mode: AppThemeMode) -> ThemeState {
+    let sys_dark = system_prefers_dark();
+    ThemeState {
+        mode: mode.as_str().to_string(),
+        display_name: mode.display_name().to_string(),
+        is_dark: mode.resolve_dark(sys_dark),
+        system_prefers_dark: sys_dark,
+    }
+}
+
+fn value_to_field_string(obj: &Map<String, Value>, key: &str) -> String {
+    match obj.get(key) {
+        None | Some(Value::Null) => String::new(),
+        Some(Value::String(s)) => s.clone(),
+        Some(Value::Array(_)) => serde_json::to_string(obj.get(key).unwrap()).unwrap_or_default(),
+        Some(v) => v.to_string(),
+    }
+}
+
+fn params_view_from_map(obj: &Map<String, Value>) -> ParamsView {
+    ParamsView {
+        batch_size: value_to_field_string(obj, "batch_size"),
+        batch_wait_ms: value_to_field_string(obj, "batch_wait_ms"),
+        request_timeout_seconds: value_to_field_string(obj, "request_timeout_seconds"),
+        retry_cooldown_seconds: value_to_field_string(obj, "retry_cooldown_seconds"),
+        temperature: value_to_field_string(obj, "temperature"),
+        max_output_tokens: value_to_field_string(obj, "max_output_tokens"),
+        enabled: read_bool(obj, "enabled").unwrap_or(true),
+        thinking_enabled: read_bool(obj, "thinking_enabled").unwrap_or(false),
+        json_response_format: read_bool(obj, "json_response_format").unwrap_or(true),
+        system_prompt: value_to_field_string(obj, "system_prompt"),
+        protected_names: value_to_field_string(obj, "protected_names"),
+        skip_patterns: value_to_field_string(obj, "skip_patterns"),
+    }
+}
+
+fn config_view_from_map(obj: &Map<String, Value>) -> ConfigView {
+    let encrypted = read_string(obj, "api_key_encrypted").unwrap_or_default();
+    let has_encrypted_key = !encrypted.is_empty() && !encrypted.contains("请勿");
+    let font = read_string(obj, "font").unwrap_or_default();
+    ConfigView {
+        base_url: read_string(obj, "base_url").unwrap_or_default(),
+        model: read_string(obj, "model").unwrap_or_default(),
+        has_encrypted_key,
+        font_preset: font_preset(&font),
+        font,
+        params: params_view_from_map(obj),
+    }
+}
+
+fn build_validated_config(
+    loaded_root: &str,
+    base_config: &Map<String, Value>,
+    input: &ConfigFormInput,
+) -> CoreResult<(String, Map<String, Value>)> {
+    let root = validate_game_root(&input.root)?;
+    let root_str = root.to_string_lossy().to_string();
+    if !loaded_root.eq_ignore_ascii_case(&root_str) {
+        return Err(CoreError::user(
+            "请先点击读取 / 检查状态，以免将其他游戏的配置写入此目录。",
+        ));
+    }
+
+    let mut next = base_config.clone();
+    let base_url = validate_api_base_url(&input.base_url)?;
+    if input.model.trim().is_empty() {
+        return Err(CoreError::user("请填写模型名称。"));
+    }
+    next.insert("base_url".into(), Value::String(base_url));
+    next.insert("model".into(), Value::String(input.model.trim().to_string()));
+
+    let int_fields = [
+        ("batch_size", &input.batch_size),
+        ("batch_wait_ms", &input.batch_wait_ms),
+        ("request_timeout_seconds", &input.request_timeout_seconds),
+        ("retry_cooldown_seconds", &input.retry_cooldown_seconds),
+        ("max_output_tokens", &input.max_output_tokens),
+    ];
+    for (key, raw) in int_fields {
+        let parsed: i64 = raw.trim().parse().map_err(|_| {
+            CoreError::user("数值参数应为 1 到 100000 的整数。")
+        })?;
+        if !(1..=100_000).contains(&parsed) {
+            return Err(CoreError::user("数值参数应为 1 到 100000 的整数。"));
+        }
+        next.insert(key.into(), Value::Number(parsed.into()));
+    }
+
+    let temp: f64 = input
+        .temperature
+        .trim()
+        .parse()
+        .map_err(|_| CoreError::user("温度应在 0 到 2 之间。"))?;
+    if !temp.is_finite() || !(0.0..=2.0).contains(&temp) {
+        return Err(CoreError::user("温度应在 0 到 2 之间。"));
+    }
+    let temp_num = serde_json::Number::from_f64(temp)
+        .ok_or_else(|| CoreError::user("温度应在 0 到 2 之间。"))?;
+    next.insert("temperature".into(), Value::Number(temp_num));
+
+    if input.system_prompt.trim().is_empty() {
+        return Err(CoreError::user("提示词不能为空。"));
+    }
+    next.insert(
+        "system_prompt".into(),
+        Value::String(input.system_prompt.clone()),
+    );
+
+    let protected = parse_string_array(&input.protected_names, "protected_names")?;
+    next.insert(
+        "protected_names".into(),
+        Value::Array(protected.into_iter().map(Value::String).collect()),
+    );
+
+    let skip = parse_string_array(&input.skip_patterns, "skip_patterns")?;
+    next.insert(
+        "skip_patterns".into(),
+        Value::Array(skip.into_iter().map(Value::String).collect()),
+    );
+
+    next.insert("enabled".into(), Value::Bool(input.enabled));
+    next.insert("thinking_enabled".into(), Value::Bool(input.thinking_enabled));
+    next.insert(
+        "json_response_format".into(),
+        Value::Bool(input.json_response_format),
+    );
+
+    normalize_key(&mut next, &input.new_api_key, input.clear_key)?;
+    Ok((root_str, next))
+}
+
+#[tauri::command]
+pub fn bootstrap(state: State<'_, AppState>) -> Result<BootstrapPayload, String> {
+    let inner = state.inner.lock().map_err(|_| "内部状态锁定失败。")?;
+    let games_history = read_games_history(&state.paths.games_path()).unwrap_or_default();
+    let notice_install_success = !hint_hidden(&state.paths.settings_path(), INSTALL_SUCCESS_HINT);
+
+    Ok(BootstrapPayload {
+        manager_version: manager_version().to_string(),
+        resource_version: state.paths.resource_version(),
+        theme: make_theme_state(inner.theme_mode),
+        notice_install_success,
+        games_history,
+        catalog: inner.catalog.clone(),
+        config: config_view_from_map(&inner.config),
+    })
+}
+
+#[tauri::command]
+pub fn window_ready(window: WebviewWindow) -> Result<(), String> {
+    window.show().map_err(|e| e.to_string())?;
+    let _ = window.set_focus();
+    Ok(())
+}
+
+#[tauri::command]
+pub fn set_theme_mode(
+    window: WebviewWindow,
+    state: State<'_, AppState>,
+    mode: String,
+) -> Result<ThemeState, String> {
+    let parsed = AppThemeMode::parse(Some(&mode));
+    {
+        let mut inner = state.inner.lock().map_err(|_| "内部状态锁定失败。")?;
+        inner.theme_mode = parsed;
+    }
+    if state.theme_override.is_none() {
+        write_setting(&state.paths.settings_path(), THEME_SETTING_KEY, parsed.as_str())
+            .map_err(to_err)?;
+    }
+    let theme = make_theme_state(parsed);
+    window_chrome::apply_dwm_chrome(&window, theme.is_dark);
+    Ok(theme)
+}
+
+#[tauri::command]
+pub fn refresh_system_theme(
+    window: WebviewWindow,
+    state: State<'_, AppState>,
+) -> Result<ThemeState, String> {
+    let mode = {
+        let inner = state.inner.lock().map_err(|_| "内部状态锁定失败。")?;
+        inner.theme_mode
+    };
+    let theme = make_theme_state(mode);
+    window_chrome::apply_dwm_chrome(&window, theme.is_dark);
+    Ok(theme)
+}
+
+#[tauri::command]
+pub fn set_install_success_notice(state: State<'_, AppState>, enabled: bool) -> Result<(), String> {
+    set_hint_hidden(&state.paths.settings_path(), INSTALL_SUCCESS_HINT, !enabled).map_err(to_err)
+}
+
+#[tauri::command]
+pub fn set_busy(state: State<'_, AppState>, busy: bool) {
+    state.busy.store(busy, Ordering::SeqCst);
+}
+
+#[tauri::command]
+pub async fn load_game(
+    state: State<'_, AppState>,
+    root: String,
+) -> Result<LoadedGamePayload, String> {
+    let paths = state.paths.clone();
+    let (canonical_root, cfg, installation) = tauri::async_runtime::spawn_blocking(move || {
+        let valid_root = validate_game_root(&root)?;
+        let cfg = load_game_config(&paths, &valid_root)?;
+        let inst = inspect_installation(&valid_root)?;
+        Ok::<_, CoreError>((valid_root.to_string_lossy().to_string(), cfg, inst))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+    .map_err(to_err)?;
+
+    let mut history = read_games_history(&state.paths.games_path()).unwrap_or_default();
+    if !history
+        .iter()
+        .any(|existing| existing.eq_ignore_ascii_case(&canonical_root))
+    {
+        history.push(canonical_root.clone());
+        let _ = write_games_history(&state.paths.games_path(), &history);
+    }
+
+    let view = config_view_from_map(&cfg);
+    {
+        let mut inner = state.inner.lock().map_err(|_| "内部状态锁定失败。")?;
+        inner.loaded_root = canonical_root.clone();
+        inner.config = cfg;
+    }
+
+    Ok(LoadedGamePayload {
+        root: canonical_root,
+        config: view,
+        installation,
+        games_history: history,
+    })
+}
+
+#[tauri::command]
+pub fn validate_translation_dir(directory: String) -> Result<String, String> {
+    validate_translation_directory(&directory)
+        .map(|p| p.to_string_lossy().to_string())
+        .map_err(to_err)
+}
+
+#[tauri::command]
+pub fn restore_default_params(
+    state: State<'_, AppState>,
+    bundled: bool,
+) -> Result<ParamsView, String> {
+    let mut basic = default_config(&state.paths).map_err(to_err)?;
+    if bundled {
+        let full_defaults =
+            read_json_object(&state.paths.default_config_path()).map_err(to_err)?;
+        if let Some(names) = full_defaults.get("protected_names") {
+            basic.insert("protected_names".into(), names.clone());
+        }
+    }
+    Ok(params_view_from_map(&basic))
+}
+
+#[tauri::command]
+pub async fn save_config(
+    state: State<'_, AppState>,
+    input: ConfigFormInput,
+) -> Result<ConfigView, String> {
+    let (loaded_root, base_cfg) = {
+        let inner = state.inner.lock().map_err(|_| "内部状态锁定失败。")?;
+        (inner.loaded_root.clone(), inner.config.clone())
+    };
+    let (root_str, next) = build_validated_config(&loaded_root, &base_cfg, &input).map_err(to_err)?;
+    let backups = state.paths.backups.clone();
+    let next_to_write = next.clone();
+
+    tauri::async_runtime::spawn_blocking(move || {
+        install::save_config(&backups, Path::new(&root_str), &next_to_write)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+    .map_err(to_err)?;
+
+    let view = config_view_from_map(&next);
+    {
+        let mut inner = state.inner.lock().map_err(|_| "内部状态锁定失败。")?;
+        inner.config = next;
+    }
+    Ok(view)
+}
+
+#[tauri::command]
+pub async fn install_mod(
+    state: State<'_, AppState>,
+    input: InstallInput,
+) -> Result<InstallResult, String> {
+    let (loaded_root, base_cfg) = {
+        let inner = state.inner.lock().map_err(|_| "内部状态锁定失败。")?;
+        (inner.loaded_root.clone(), inner.config.clone())
+    };
+    let (root_str, next) =
+        build_validated_config(&loaded_root, &base_cfg, &input.form).map_err(to_err)?;
+
+    let bundled = input.pack_index == 1;
+    let custom_dir = if input.pack_index == 2 {
+        Some(
+            validate_translation_directory(&input.custom_pack_directory)
+                .map_err(to_err)?
+                .to_string_lossy()
+                .to_string(),
+        )
+    } else {
+        None
+    };
+
+    let font = if input.font_preset == CUSTOM_FONT_PRESET {
+        read_string(&next, "font").map_err(to_err)?
+    } else {
+        system_font(input.font_preset)
+    };
+
+    let paths = state.paths.clone();
+    let backups = state.paths.backups.clone();
+    let root_for_task = root_str.clone();
+    let count = tauri::async_runtime::spawn_blocking(move || {
+        install::install(
+            &paths,
+            &backups,
+            Path::new(&root_for_task),
+            next,
+            bundled,
+            &font,
+            custom_dir.as_deref(),
+        )
+    })
+    .await
+    .map_err(|e| e.to_string())?
+    .map_err(to_err)?;
+
+    let loaded = load_game(state, root_str).await?;
+    Ok(InstallResult {
+        imported_count: count,
+        loaded,
+    })
+}
+
+#[tauri::command]
+pub async fn uninstall_mod(
+    state: State<'_, AppState>,
+    root: String,
+    remove_data: bool,
+) -> Result<LoadedGamePayload, String> {
+    let valid_root = validate_game_root(&root)
+        .map_err(to_err)?
+        .to_string_lossy()
+        .to_string();
+    let backups = state.paths.backups.clone();
+    let root_for_task = valid_root.clone();
+
+    tauri::async_runtime::spawn_blocking(move || {
+        install::uninstall(&backups, Path::new(&root_for_task), remove_data)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+    .map_err(to_err)?;
+
+    load_game(state, valid_root).await
+}
+
+#[tauri::command]
+pub async fn refresh_catalog(
+    state: State<'_, AppState>,
+    force: bool,
+) -> Result<CatalogRefreshResult, String> {
+    let result = providers::refresh_catalog(
+        &state.paths.home,
+        &state.paths.bundled_providers_path(),
+        &REMOTE_URLS,
+        force,
+        false,
+    )
+    .await
+    .map_err(to_err)?;
+
+    if let Some(ref cat) = result.catalog {
+        let mut inner = state.inner.lock().map_err(|_| "内部状态锁定失败。")?;
+        inner.catalog = cat.clone();
+    }
+    Ok(result)
+}
+
+#[tauri::command]
+pub async fn fetch_models(
+    state: State<'_, AppState>,
+    input: FetchModelsInput,
+) -> Result<Vec<ModelOption>, String> {
+    let normalized_url = validate_api_base_url(&input.base_url).map_err(to_err)?;
+    let (saved_config, catalog) = {
+        let inner = state.inner.lock().map_err(|_| "内部状态锁定失败。")?;
+        (inner.config.clone(), inner.catalog.clone())
+    };
+    let api_key = resolve_api_key_for_url(
+        &saved_config,
+        &normalized_url,
+        &input.new_api_key,
+        input.clear_key,
+    )
+    .map_err(to_err)?;
+    let timeout: u64 = input.timeout_seconds.trim().parse().unwrap_or(20);
+
+    let fetched = core_fetch_models(&normalized_url, &api_key, timeout)
+        .await
+        .map_err(to_err)?;
+
+    // 命中的推荐模型优先排在列表前列，便于快速定位常用翻译模型。
+    let recommended: HashMap<String, String> = catalog
+        .items
+        .iter()
+        .find(|p| !p.url.is_empty() && p.url.eq_ignore_ascii_case(&normalized_url))
+        .map(|p| {
+            p.models
+                .iter()
+                .map(|m| (m.id.clone(), m.label.clone()))
+                .collect()
+        })
+        .unwrap_or_default();
+
+    let mut options: Vec<ModelOption> = fetched
+        .into_iter()
+        .map(|id| {
+            let label = recommended.get(&id).cloned().unwrap_or_default();
+            ModelOption::new(id, label)
+        })
+        .collect();
+
+    options.sort_by(|a, b| {
+        let a_rec = recommended.contains_key(&a.id);
+        let b_rec = recommended.contains_key(&b.id);
+        b_rec
+            .cmp(&a_rec)
+            .then_with(|| a.id.to_ascii_lowercase().cmp(&b.id.to_ascii_lowercase()))
+    });
+
+    Ok(options)
+}
+
+#[tauri::command]
+pub async fn test_api(
+    state: State<'_, AppState>,
+    input: ConfigFormInput,
+) -> Result<(), String> {
+    let (loaded_root, base_cfg) = {
+        let inner = state.inner.lock().map_err(|_| "内部状态锁定失败。")?;
+        (inner.loaded_root.clone(), inner.config.clone())
+    };
+    let (_, next) = build_validated_config(&loaded_root, &base_cfg, &input).map_err(to_err)?;
+    api::test_connection(&next).await.map_err(to_err)
+}
+
+#[tauri::command]
+pub async fn validate_translations(
+    state: State<'_, AppState>,
+    custom_pack: bool,
+    custom_directory: String,
+) -> Result<usize, String> {
+    let dir = if custom_pack {
+        validate_translation_directory(&custom_directory).map_err(to_err)?
+    } else {
+        state.paths.bundled_translations_dir()
+    };
+    let count = tauri::async_runtime::spawn_blocking(move || merge_translations(&dir, custom_pack))
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(to_err)?
+        .1;
+    Ok(count)
+}
+
+#[tauri::command]
+pub async fn export_cache(root: String, destination: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        core_export_cache(Path::new(&root), Path::new(&destination))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+    .map_err(to_err)
+}
+
+#[tauri::command]
+pub async fn clear_cache(state: State<'_, AppState>, root: String) -> Result<(), String> {
+    let backups = state.paths.backups.clone();
+    tauri::async_runtime::spawn_blocking(move || core_clear_cache(&backups, Path::new(&root)))
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(to_err)
+}
+
+#[tauri::command]
+pub async fn export_log(destination: String, content: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || atomic_write(Path::new(&destination), &content))
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(to_err)
+}
+
+#[tauri::command]
+pub fn open_directory(
+    state: State<'_, AppState>,
+    kind: String,
+    root: Option<String>,
+) -> Result<(), String> {
+    let target = match kind.as_str() {
+        "game" => validate_game_root(root.as_deref().unwrap_or("")).map_err(to_err)?,
+        "data" => game_data_dir(Path::new(root.as_deref().unwrap_or(""))).map_err(to_err)?,
+        "backups" => state.paths.backups.clone(),
+        _ => return Err("未知的目录类型。".to_string()),
+    };
+    fs::create_dir_all(&target).map_err(|e| CoreError::Io(e).explain())?;
+
+    #[cfg(windows)]
+    {
+        Command::new("explorer.exe")
+            .arg(&target)
+            .spawn()
+            .map_err(|e| CoreError::Io(e).explain())?;
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn check_update(state: State<'_, AppState>) -> Result<ReleaseInfo, String> {
+    {
+        let mut inner = state.inner.lock().map_err(|_| "内部状态锁定失败。")?;
+        inner.latest_release = None;
+    }
+    let release = updates::check_update(manager_version())
+        .await
+        .map_err(to_err)?;
+    {
+        let mut inner = state.inner.lock().map_err(|_| "内部状态锁定失败。")?;
+        inner.latest_release = Some(release.clone());
+    }
+    Ok(release)
+}
+
+#[tauri::command]
+pub async fn apply_update(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
+    let release = {
+        let inner = state.inner.lock().map_err(|_| "内部状态锁定失败。")?;
+        inner.latest_release.clone()
+    }
+    .ok_or_else(|| "没有可安装的更新。".to_string())?;
+
+    let app_for_progress = app.clone();
+    updates::stage_update(&state.paths, &release, move |progress| {
+        let _ = app_for_progress.emit("update-progress", progress);
+    })
+    .await
+    .map_err(to_err)?;
+
+    state.busy.store(false, Ordering::SeqCst);
+    app.exit(0);
+    Ok(())
+}

@@ -1,0 +1,19 @@
+[package]
+name = "renpy-translator-updater"
+version = "26.11.26"
+edition = "2024"
+
+[[bin]]
+name = "renpy-translator-updater"
+path = "src/main.rs"
+
+[dependencies]
+uuid = { version = "1", features = ["v4"] }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.59", features = [
+    "Win32_Foundation",
+    "Win32_Storage_FileSystem",
+    "Win32_System_Threading",
+    "Win32_UI_WindowsAndMessaging",
+] }

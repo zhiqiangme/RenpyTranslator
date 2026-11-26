@@ -1,0 +1,184 @@
+import * as React from 'react';
+import {
+  CheckCircle,
+  Copy,
+  Download,
+  Eraser,
+  FileOutput,
+  FolderOpen,
+} from 'lucide-react';
+import {
+  Button,
+  Card,
+  Hint,
+  PageHeader,
+  SectionTitle,
+  SelectDropdown,
+  SwitchRow,
+  type SelectOption,
+} from '@/components/ui/primitives';
+import type { LogEntry, ThemeMode, ThemeState } from '@/lib/types';
+import { cn } from '@/lib/utils';
+
+export interface DataLogPageProps {
+  busy: boolean;
+  theme: ThemeState;
+  noticeInstallSuccess: boolean;
+  logs: LogEntry[];
+  onValidateTranslations: () => void;
+  onExportCache: () => void;
+  onClearCache: () => void;
+  onOpenBackups: () => void;
+  onExportLog: () => void;
+  onOpenData: () => void;
+  onChangeTheme: (mode: ThemeMode) => void;
+  onNoticeChange: (enabled: boolean) => void;
+}
+
+const THEME_OPTIONS: SelectOption[] = [
+  { value: 'system', label: '跟随系统（自动适配 Windows 浅色 / 深色）' },
+  { value: 'light', label: '浅色模式' },
+  { value: 'dark', label: '深色模式' },
+];
+
+export function DataLogPage({
+  busy,
+  theme,
+  noticeInstallSuccess,
+  logs,
+  onValidateTranslations,
+  onExportCache,
+  onClearCache,
+  onOpenBackups,
+  onExportLog,
+  onOpenData,
+  onChangeTheme,
+  onNoticeChange,
+}: DataLogPageProps) {
+  const [copied, setCopied] = React.useState(false);
+  const logEndRef = React.useRef<HTMLDivElement>(null);
+
+  React.useEffect(() => {
+    logEndRef.current?.scrollIntoView({ behavior: 'auto' });
+  }, [logs.length]);
+
+  const activeLabel = theme.is_dark ? '深色' : '浅色';
+  const themeDescription =
+    theme.mode === 'system'
+      ? `当前跟随 Windows 系统（已应用${activeLabel}模式），系统切换时将自动更新；也可点击窗口右上角快速切换。`
+      : `当前固定使用${activeLabel}模式；切换为「跟随系统」可自动适配 Windows 浅色 / 深色设置。`;
+
+  const handleCopyLogs = async () => {
+    const text = logs.map((l) => `[${l.time}] ${l.message}`).join('\n');
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1800);
+    } catch {
+      // 忽略剪贴板异常
+    }
+  };
+
+  return (
+    <div className="space-y-5">
+      <PageHeader
+        title="数据与日志"
+        subtitle="校验译文、维护缓存、外观设置与导出操作记录"
+      />
+
+      <Card>
+        <SectionTitle>译文与缓存</SectionTitle>
+        <div className="flex flex-wrap items-center gap-2">
+          <Button disabled={busy} onClick={onValidateTranslations}>
+            <CheckCircle className="h-3.5 w-3.5" />
+            校验所选译文包
+          </Button>
+          <Button disabled={busy} onClick={onExportCache}>
+            <Download className="h-3.5 w-3.5" />
+            导出缓存
+          </Button>
+          <Button disabled={busy} onClick={onClearCache}>
+            <Eraser className="h-3.5 w-3.5" />
+            备份并清空缓存
+          </Button>
+          <Button disabled={busy} onClick={onOpenBackups}>
+            <FolderOpen className="h-3.5 w-3.5" />
+            打开备份目录
+          </Button>
+          <Button disabled={busy} onClick={onExportLog}>
+            <FileOutput className="h-3.5 w-3.5" />
+            导出操作日志
+          </Button>
+          <Button disabled={busy} onClick={onOpenData}>
+            <FolderOpen className="h-3.5 w-3.5" />
+            打开游戏数据目录
+          </Button>
+        </div>
+      </Card>
+
+      <Card>
+        <SectionTitle>外观主题</SectionTitle>
+        <div className="max-w-[440px]">
+          <SelectDropdown
+            value={theme.mode}
+            options={THEME_OPTIONS}
+            disabled={busy}
+            onChange={(v) => onChangeTheme(v as ThemeMode)}
+          />
+        </div>
+        <Hint className="mt-2.5">{themeDescription}</Hint>
+      </Card>
+
+      <Card>
+        <SectionTitle>提示设置</SectionTitle>
+        <SwitchRow
+          checked={noticeInstallSuccess}
+          disabled={busy}
+          onCheckedChange={onNoticeChange}
+          title="汉化成功后弹出结果提示"
+          description="关闭等同于在成功提示里选择「不再提醒」；报错提示始终弹出，不受此选项影响。"
+        />
+      </Card>
+
+      <Card>
+        <div className="flex items-center justify-between gap-2 mb-3">
+          <SectionTitle className="mb-0">操作日志</SectionTitle>
+          <Button
+            variant="ghost"
+            size="sm"
+            disabled={logs.length === 0}
+            onClick={handleCopyLogs}
+          >
+            <Copy className="h-3.5 w-3.5" />
+            {copied ? '已复制' : '复制日志'}
+          </Button>
+        </div>
+        <div className="h-[260px] overflow-y-auto rounded-xl bg-[var(--surface-sunken)] border border-[var(--border)] p-3 font-mono text-[12px] leading-relaxed selectable">
+          {logs.length === 0 ? (
+            <div className="text-[var(--text-muted)]">暂无操作记录。</div>
+          ) : (
+            <div className="space-y-1">
+              {logs.map((entry) => (
+                <div key={entry.id} className="flex items-baseline gap-2 break-words">
+                  <span className="shrink-0 text-[var(--text-muted)]">[{entry.time}]</span>
+                  <span
+                    className={cn(
+                      entry.level === 'error'
+                        ? 'text-[var(--danger)]'
+                        : entry.level === 'success'
+                          ? 'text-[var(--success)]'
+                          : 'text-[var(--text-primary)]'
+                    )}
+                  >
+                    {entry.message}
+                  </span>
+                </div>
+              ))}
+              <div ref={logEndRef} />
+            </div>
+          )}
+        </div>
+      </Card>
+    </div>
+  );
+}
