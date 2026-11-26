@@ -222,7 +222,7 @@ export function ApiPage({
           </div>
 
           <div>
-            <FieldLabel htmlFor="api-key-input">API Key（留空保留已有密钥）</FieldLabel>
+            <FieldLabel htmlFor="api-key-input">API Key</FieldLabel>
             <div className="relative">
               <Input
                 id="api-key-input"
@@ -230,7 +230,7 @@ export function ApiPage({
                 value={newApiKey}
                 disabled={busy || clearKey}
                 autoComplete="off"
-                placeholder={hasEncryptedKey ? '••••••••••••••••（留空保留已有密钥）' : '请输入 API Key'}
+                placeholder={hasEncryptedKey ? '••••••••••••••••（地址相同时可留空）' : '请输入 API Key'}
                 className="pr-9"
                 onChange={(e) => onNewApiKeyChange(e.target.value)}
               />
@@ -259,7 +259,7 @@ export function ApiPage({
                   : newApiKey.trim().length > 0
                     ? '已输入新密钥，保存后加密写入'
                     : hasEncryptedKey
-                      ? '已有加密密钥；留空即可保留'
+                      ? '更换 API 地址时，请填写新密钥或清除旧密钥'
                       : '尚未保存密钥'}
               </span>
             </div>

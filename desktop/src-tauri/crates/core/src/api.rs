@@ -7,7 +7,7 @@ use reqwest::redirect::Policy;
 use serde_json::{Map, Value, json};
 use url::Url;
 
-use crate::config::{manager_version, read_bool, read_string};
+use crate::config::{manager_version, normalize_key, read_bool, read_string};
 use crate::providers::read_bounded_utf8;
 use crate::secret;
 use crate::{CoreError, CoreResult};
@@ -17,6 +17,8 @@ const THINKING_HOSTS: [&str; 2] = ["api.deepseek.com", "open.bigmodel.cn"];
 const THINKING_HOST_SUFFIX: &str = ".volces.com";
 const ANTHROPIC_HOST: &str = "api.anthropic.com";
 const ANTHROPIC_VERSION: &str = "2023-06-01";
+const API_ADDRESS_CHANGED: &str =
+    "API 地址已变更，请填写新地址的 API Key，或勾选清除已保存的密钥。";
 
 const CONTENT_MODERATION_MARKERS: [&str; 11] = [
     "content exists risk",
@@ -237,6 +239,35 @@ pub fn parse_models_response(json_text: &str) -> CoreResult<Vec<String>> {
     Ok(ids)
 }
 
+fn same_api_address(saved: &str, requested: &str) -> bool {
+    // URL 解析会规范化主机名和默认端口，同时保留路径的大小写。
+    let saved = Url::parse(saved.trim().trim_end_matches('/'));
+    let requested = Url::parse(requested);
+    matches!((saved, requested), (Ok(left), Ok(right)) if left == right)
+}
+
+/// 同时更新地址和密钥，避免把已保存的密钥带到其他 API 端点。
+pub fn set_api_credentials(
+    config: &mut Map<String, Value>,
+    address: &str,
+    entered_key: &str,
+    clear_key: bool,
+) -> CoreResult<()> {
+    let address = validate_api_base_url(address)?;
+    if !clear_key && entered_key.trim().is_empty() {
+        let encrypted = read_string(config, "api_key_encrypted")?;
+        let legacy = read_string(config, "api_key")?;
+        let has_saved_key = (!encrypted.is_empty() && !encrypted.contains("请勿"))
+            || (!legacy.is_empty() && !legacy.contains('填'));
+        if has_saved_key && !same_api_address(&read_string(config, "base_url")?, &address) {
+            return Err(CoreError::user(API_ADDRESS_CHANGED));
+        }
+    }
+    normalize_key(config, entered_key, clear_key)?;
+    config.insert("base_url".into(), Value::String(address));
+    Ok(())
+}
+
 /// 仅当新地址与已保存配置一致时才复用加密密钥，防止把旧服务商密钥误发给新填写的地址。
 pub fn resolve_api_key_for_url(
     saved_config: &Map<String, Value>,
@@ -244,22 +275,18 @@ pub fn resolve_api_key_for_url(
     entered_key: &str,
     clear_key: bool,
 ) -> CoreResult<String> {
+    if clear_key {
+        return Ok(String::new());
+    }
     let entered = entered_key.trim();
     if !entered.is_empty() {
         return Ok(entered.to_string());
-    }
-    if clear_key {
-        return Ok(String::new());
     }
     let encrypted = read_string(saved_config, "api_key_encrypted")?;
     if encrypted.is_empty() || encrypted.contains("请勿") {
         return Ok(String::new());
     }
-    let saved_url = read_string(saved_config, "base_url")?
-        .trim()
-        .trim_end_matches('/')
-        .to_string();
-    if saved_url.eq_ignore_ascii_case(normalized_base_url) {
+    if same_api_address(&read_string(saved_config, "base_url")?, normalized_base_url) {
         return secret::unprotect(&encrypted);
     }
     if Url::parse(normalized_base_url)
@@ -268,9 +295,7 @@ pub fn resolve_api_key_for_url(
     {
         return Ok(String::new());
     }
-    Err(CoreError::user(
-        "API 地址已变更，请先填写该服务商的 API Key（避免向新地址发送已保存的旧密钥）。",
-    ))
+    Err(CoreError::user(API_ADDRESS_CHANGED))
 }
 
 pub async fn fetch_models(

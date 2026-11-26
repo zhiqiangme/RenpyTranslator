@@ -28,7 +28,7 @@ Windows x64 桌面程序：用图形界面安装、升级和卸载汉化，配�
 
 - 支持自定义 OpenAI 兼容 `/chat/completions` 接口，地址可填写到端点或其上一级。
 - 服务商预设沿用旧版，模型名、端点与账户可用性需以服务商实际支持为准；订阅端点也可手动填写。
-- API Key 留空表示保留，清除密钥需勾选对应选项。密钥通过 Windows DPAPI CurrentUser 加密，与旧 PowerShell 配置兼容，跨用户或跨机器需重新填写。
+- API 地址相同时，API Key 留空会保留已保存的密钥。更换地址请填写新地址的密钥，或勾选清除已保存的密钥。密钥通过 Windows DPAPI CurrentUser 加密，与旧 PowerShell 配置兼容，跨用户或跨机器需重新填写。
 - “测试连接 / 翻译”发送一条 Hello 请求，可能产生少量费用；不会保存测试译文到游戏缓存。
 - 支持 Anthropic Claude：选择“Anthropic Claude”预设即使用 `https://api.anthropic.com/v1` 与默认模型 `claude-haiku-5-5`（Claude Haiku 5.5），按 Messages API（`/v1/messages`、`x-api-key` 鉴权）请求。Claude 不发送温度参数（当前模型拒绝非默认值）；未启用思考模式时以 `effort: low` 降低思考开销，开启后使用模型默认深度；“请求 JSON 格式”对应结构化输出，保证返回 `translations` 数组。仅识别官方地址，第三方中转请使用其 OpenAI 兼容地址。
 - 思考模式开关只对 DeepSeek、智谱、豆包等已确认支持的服务商显式发送；其他兼容接口仅在勾选启用时发送 `thinking` 字段，避免严格接口拒绝未知参数。OpenAI 官方地址自动改用 `max_completion_tokens`，且不发送 `temperature` 与 `thinking` 字段以兼容各代模型。

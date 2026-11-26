@@ -8,7 +8,7 @@ use std::thread;
 use renpy_translator_core::api::{
     anthropic_payload, anthropic_text, apply_provider_options, endpoint, extract_error_detail,
     fetch_models, models_endpoint, openai_text, parse_models_response, test_connection,
-    validate_api_base_url,
+    resolve_api_key_for_url, set_api_credentials, validate_api_base_url,
 };
 use renpy_translator_core::config::{
     AppPaths, AppThemeMode, CUSTOM_FONT_PRESET, INSTALL_SUCCESS_HINT, LEGACY_BUNDLED_FONT,
@@ -745,6 +745,69 @@ fn providers_catalog_and_refresh_with_loopback() {
         .unwrap();
     assert!(!not_modified.updated);
     assert!(server.join().unwrap());
+}
+
+#[test]
+fn saved_key_only_applies_to_its_original_api_address() {
+    let mut config = Map::new();
+    let original = "https://api.example.invalid/v1";
+    let replacement = "https://other.example.invalid/v1";
+    set_api_credentials(&mut config, original, "fixture-old", false).unwrap();
+    let saved = config.clone();
+
+    for changed in [
+        replacement,
+        "https://api.example.invalid:444/v1",
+        "https://api.example.invalid/V1",
+    ] {
+        assert_user_err(
+            set_api_credentials(&mut config, changed, "", false),
+            "API 地址已变更",
+        );
+        assert_user_err(
+            resolve_api_key_for_url(&config, changed, "", false),
+            "API 地址已变更",
+        );
+        assert_eq!(config, saved);
+    }
+
+    set_api_credentials(&mut config, "https://API.example.invalid:443/v1/", "", false).unwrap();
+    assert_eq!(
+        resolve_api_key_for_url(&config, original, "", false).unwrap(),
+        "fixture-old"
+    );
+    assert!(
+        resolve_api_key_for_url(&config, original, "fixture-draft", true)
+            .unwrap()
+            .is_empty()
+    );
+    set_api_credentials(&mut config, replacement, "fixture-new", false).unwrap();
+    assert_eq!(
+        resolve_api_key_for_url(&config, replacement, "", false).unwrap(),
+        "fixture-new"
+    );
+    set_api_credentials(&mut config, original, "", true).unwrap();
+    assert!(
+        resolve_api_key_for_url(&config, original, "", false)
+            .unwrap()
+            .is_empty()
+    );
+
+    let mut legacy = json!({"base_url": original, "api_key": "fixture-legacy"})
+        .as_object()
+        .unwrap()
+        .clone();
+    assert_user_err(
+        set_api_credentials(&mut legacy, replacement, "", false),
+        "API 地址已变更",
+    );
+    assert_eq!(read_string(&legacy, "api_key").unwrap(), "fixture-legacy");
+    set_api_credentials(&mut legacy, original, "", false).unwrap();
+    assert!(read_string(&legacy, "api_key").unwrap().is_empty());
+    assert_eq!(
+        resolve_api_key_for_url(&legacy, original, "", false).unwrap(),
+        "fixture-legacy"
+    );
 }
 
 #[test]

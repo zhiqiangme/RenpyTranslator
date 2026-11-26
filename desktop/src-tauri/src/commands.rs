@@ -13,7 +13,7 @@ use renpy_translator_core::config::{
     AppPaths, AppThemeMode, CUSTOM_FONT_PRESET, DroppedItem, INSTALL_SUCCESS_HINT,
     THEME_SETTING_KEY, default_config, font_preset, game_data_dir, hint_hidden,
     inspect_dropped_path as core_inspect_dropped_path, load_game_config, manager_version,
-    normalize_key, read_bool, read_games_history, read_string, remove_game_from_history,
+    read_bool, read_games_history, read_string, remove_game_from_history,
     set_hint_hidden, system_font, system_prefers_dark, validate_custom_font, validate_game_root,
     write_games_history, write_setting,
 };
@@ -269,11 +269,9 @@ fn build_validated_config(
     }
 
     let mut next = base_config.clone();
-    let base_url = validate_api_base_url(&input.base_url)?;
     if input.model.trim().is_empty() {
         return Err(CoreError::user("请填写模型名称。"));
     }
-    next.insert("base_url".into(), Value::String(base_url));
     next.insert("model".into(), Value::String(input.model.trim().to_string()));
 
     let int_fields = [
@@ -346,7 +344,7 @@ fn build_validated_config(
         Value::Bool(input.json_response_format),
     );
 
-    normalize_key(&mut next, &input.new_api_key, input.clear_key)?;
+    api::set_api_credentials(&mut next, &input.base_url, &input.new_api_key, input.clear_key)?;
     Ok((root_str, next))
 }
 
