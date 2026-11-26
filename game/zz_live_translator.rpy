@@ -1274,6 +1274,16 @@ init 999 python:
             return font_path
         return fallback
 
+    def _live_translator_hud_font_path():
+        font_path = _live_translator_font_path("")
+        if font_path:
+            return font_path
+        default_font = _live_translator_default_config["font"]
+        if _live_translator_font_available(default_font):
+            return default_font
+        # Ren'Py 自带此字体，字体文件丢失后仍可渲染面板。
+        return "DejaVuSans.ttf"
+
     def _live_translator_confirm_message(message):
         # Ren'Py 的内置确认文本可能先逐句翻译，再用换行拼成完整消息。
         message_text = _live_translator_to_text(message)
@@ -1640,7 +1650,7 @@ screen live_translator_hotkeys():
     key "K_F10" action Function(_live_translator_toggle_hud)
 
     $ _lt_hud_open = _live_translator_state.get("hud_visible", False)
-    $ _lt_hud_font = _live_translator_font_path(None)
+    $ _lt_hud_font = _live_translator_hud_font_path()
 
     if _lt_hud_open:
         $ _lt_snap = _live_translator_status_snapshot()

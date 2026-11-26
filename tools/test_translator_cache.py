@@ -40,6 +40,7 @@ def load_functions():
         "_live_translator_is_echo", "_live_translator_is_protected_name_text", "_live_translator_should_translate",
         "_LiveTranslatorRefusal", "_LiveTranslatorEcho", "_LiveTranslatorTemporaryError",
         "_live_translator_replace_text", "_live_translator_refresh", "_live_translator_lookup",
+        "_live_translator_font_path", "_live_translator_hud_font_path",
     }
     constants = {
         "_live_translator_thinking_hosts", "_live_translator_thinking_host_suffixes",
@@ -603,6 +604,19 @@ class RuntimeTests(unittest.TestCase):
         self.assertFalse(toggle_hud())
         self.assertFalse(self.scope["_live_translator_state"]["hud_visible"])
         self.scope["renpy"].restart_interaction.assert_called()
+
+    def test_hud_font_uses_a_loadable_fallback(self):
+        self.scope["_live_translator_config"]["font"] = "custom.ttf"
+        self.scope["_live_translator_default_config"]["font"] = "system.ttc"
+        available_fonts = {"custom.ttf", "system.ttc"}
+        self.scope["_live_translator_font_available"] = available_fonts.__contains__
+        select_font = self.scope["_live_translator_hud_font_path"]
+
+        self.assertEqual(select_font(), "custom.ttf")
+        available_fonts.remove("custom.ttf")
+        self.assertEqual(select_font(), "system.ttc")
+        available_fonts.remove("system.ttc")
+        self.assertEqual(select_font(), "DejaVuSans.ttf")
 
 
 if __name__ == "__main__":
