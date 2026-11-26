@@ -843,6 +843,17 @@ export function App() {
   const handleApplyUpdate = () => {
     void runTask('apply-update', async () => {
       if (!release?.available) return;
+      if (anyConfigDirty) {
+        const { confirmed } = await showNotice({
+          mode: 'confirm',
+          tone: 'info',
+          title: '有未保存的配置更改',
+          body: '更新会重启管理器，当前游戏尚未保存的模型 API 和高级设置修改将丢失。是否继续？',
+          confirmText: '放弃修改并更新',
+          cancelText: '继续编辑',
+        });
+        if (!confirmed) return;
+      }
       appendLog('正在下载并校验更新…');
       await api.applyUpdate();
     });
