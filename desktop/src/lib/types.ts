@@ -2,6 +2,25 @@ export type PageId = 'games' | 'api' | 'advanced' | 'update' | 'data';
 
 export type ThemeMode = 'system' | 'light' | 'dark';
 
+export type BusyTask =
+  | 'browse-game'
+  | 'load-game'
+  | 'browse-pack'
+  | 'install'
+  | 'uninstall'
+  | 'save-config'
+  | 'restore-defaults'
+  | 'refresh-catalog'
+  | 'fetch-models'
+  | 'test-api'
+  | 'check-update'
+  | 'apply-update'
+  | 'validate-pack'
+  | 'export-cache'
+  | 'clear-cache'
+  | 'export-log'
+  | 'open-dir';
+
 export interface ThemeState {
   mode: ThemeMode;
   display_name: string;
@@ -47,6 +66,7 @@ export interface ParamsView {
   enabled: boolean;
   thinking_enabled: boolean;
   json_response_format: boolean;
+  pending_text: string;
   system_prompt: string;
   protected_names: string;
   skip_patterns: string;
@@ -100,6 +120,7 @@ export interface ConfigFormInput {
   enabled: boolean;
   thinking_enabled: boolean;
   json_response_format: boolean;
+  pending_text: string;
   system_prompt: string;
   protected_names: string;
   skip_patterns: string;
@@ -122,6 +143,11 @@ export interface FetchModelsInput {
   new_api_key: string;
   clear_key: boolean;
   timeout_seconds: string;
+}
+
+export interface ApiTestResult {
+  translation: string;
+  elapsed_ms: number;
 }
 
 export interface ReleaseInfo {
@@ -147,6 +173,14 @@ export interface LogEntry {
   time: string;
   message: string;
   level: LogLevel;
+}
+
+export type ToastTone = 'info' | 'success' | 'warning' | 'error';
+
+export interface ToastItem {
+  id: number;
+  tone: ToastTone;
+  message: string;
 }
 
 export const SYSTEM_FONT_LABELS = [

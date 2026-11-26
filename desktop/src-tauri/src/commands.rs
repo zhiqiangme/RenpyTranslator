@@ -65,6 +65,7 @@ pub struct ParamsView {
     pub enabled: bool,
     pub thinking_enabled: bool,
     pub json_response_format: bool,
+    pub pending_text: String,
     pub system_prompt: String,
     pub protected_names: String,
     pub skip_patterns: String,
@@ -115,6 +116,8 @@ pub struct ConfigFormInput {
     pub enabled: bool,
     pub thinking_enabled: bool,
     pub json_response_format: bool,
+    #[serde(default)]
+    pub pending_text: String,
     pub system_prompt: String,
     pub protected_names: String,
     pub skip_patterns: String,
@@ -140,6 +143,12 @@ pub struct FetchModelsInput {
     pub new_api_key: String,
     pub clear_key: bool,
     pub timeout_seconds: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct ApiTestResult {
+    pub translation: String,
+    pub elapsed_ms: u64,
 }
 
 fn to_err(err: CoreError) -> String {
@@ -176,6 +185,7 @@ fn params_view_from_map(obj: &Map<String, Value>) -> ParamsView {
         enabled: read_bool(obj, "enabled").unwrap_or(true),
         thinking_enabled: read_bool(obj, "thinking_enabled").unwrap_or(false),
         json_response_format: read_bool(obj, "json_response_format").unwrap_or(true),
+        pending_text: value_to_field_string(obj, "pending_text"),
         system_prompt: value_to_field_string(obj, "system_prompt"),
         protected_names: value_to_field_string(obj, "protected_names"),
         skip_patterns: value_to_field_string(obj, "skip_patterns"),
@@ -218,18 +228,28 @@ fn build_validated_config(
     next.insert("model".into(), Value::String(input.model.trim().to_string()));
 
     let int_fields = [
-        ("batch_size", &input.batch_size),
-        ("batch_wait_ms", &input.batch_wait_ms),
-        ("request_timeout_seconds", &input.request_timeout_seconds),
-        ("retry_cooldown_seconds", &input.retry_cooldown_seconds),
-        ("max_output_tokens", &input.max_output_tokens),
+        ("batch_size", "每批条数", &input.batch_size),
+        ("batch_wait_ms", "批量等待", &input.batch_wait_ms),
+        (
+            "request_timeout_seconds",
+            "请求超时",
+            &input.request_timeout_seconds,
+        ),
+        (
+            "retry_cooldown_seconds",
+            "重试冷却",
+            &input.retry_cooldown_seconds,
+        ),
+        ("max_output_tokens", "最大输出 token", &input.max_output_tokens),
     ];
-    for (key, raw) in int_fields {
+    for (key, label, raw) in int_fields {
         let parsed: i64 = raw.trim().parse().map_err(|_| {
-            CoreError::user("数值参数应为 1 到 100000 的整数。")
+            CoreError::user(format!("「{label}」应为 1 到 100000 的整数。"))
         })?;
         if !(1..=100_000).contains(&parsed) {
-            return Err(CoreError::user("数值参数应为 1 到 100000 的整数。"));
+            return Err(CoreError::user(format!(
+                "「{label}」应为 1 到 100000 的整数。"
+            )));
         }
         next.insert(key.into(), Value::Number(parsed.into()));
     }
@@ -249,6 +269,10 @@ fn build_validated_config(
     if input.system_prompt.trim().is_empty() {
         return Err(CoreError::user("提示词不能为空。"));
     }
+    next.insert(
+        "pending_text".into(),
+        Value::String(input.pending_text.clone()),
+    );
     next.insert(
         "system_prompt".into(),
         Value::String(input.system_prompt.clone()),
@@ -595,13 +619,19 @@ pub async fn fetch_models(
 pub async fn test_api(
     state: State<'_, AppState>,
     input: ConfigFormInput,
-) -> Result<(), String> {
+) -> Result<ApiTestResult, String> {
     let (loaded_root, base_cfg) = {
         let inner = state.inner.lock().map_err(|_| "内部状态锁定失败。")?;
         (inner.loaded_root.clone(), inner.config.clone())
     };
     let (_, next) = build_validated_config(&loaded_root, &base_cfg, &input).map_err(to_err)?;
-    api::test_connection(&next).await.map_err(to_err)
+    let started = std::time::Instant::now();
+    let translation = api::test_connection(&next).await.map_err(to_err)?;
+    let elapsed_ms = started.elapsed().as_millis() as u64;
+    Ok(ApiTestResult {
+        translation,
+        elapsed_ms,
+    })
 }
 
 #[tauri::command]

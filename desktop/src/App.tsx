@@ -1,8 +1,11 @@
 import * as React from 'react';
 import { listen } from '@tauri-apps/api/event';
+import { getCurrentWindow } from '@tauri-apps/api/window';
 import { open as openDialog, save as saveDialog } from '@tauri-apps/plugin-dialog';
 import { api, errorMessage } from '@/lib/api';
 import {
+  type ApiTestResult,
+  type BusyTask,
   type ConfigFormInput,
   type ConfigView,
   type LogEntry,
@@ -14,13 +17,20 @@ import {
   type ReleaseInfo,
   type ThemeMode,
   type ThemeState,
+  type ToastItem,
+  type ToastTone,
   type UpdateProgress,
 } from '@/lib/types';
-import { formatTimeStamp } from '@/lib/utils';
+import {
+  findProviderByUrl,
+  formatTimeStamp,
+  samePathIgnoreCase,
+} from '@/lib/utils';
 import { NoticeDialog, type NoticeModalSpec } from '@/components/dialogs/NoticeDialog';
 import { Sidebar } from '@/components/layout/Sidebar';
 import { StatusBar } from '@/components/layout/StatusBar';
 import { TitleBar } from '@/components/layout/TitleBar';
+import { ToastViewport } from '@/components/ui/editors';
 import { AdvancedPage } from '@/pages/AdvancedPage';
 import { ApiPage } from '@/pages/ApiPage';
 import { DataLogPage } from '@/pages/DataLogPage';
@@ -37,6 +47,7 @@ const EMPTY_PARAMS: ParamsView = {
   enabled: true,
   thinking_enabled: false,
   json_response_format: true,
+  pending_text: '',
   system_prompt: '',
   protected_names: '[]',
   skip_patterns: '[]',
@@ -50,13 +61,21 @@ const DEFAULT_CATALOG: ProviderCatalog = {
   from_cache: false,
 };
 
-function findProviderByUrl(catalog: ProviderCatalog, baseUrl: string) {
-  const normalized = baseUrl.trim().replace(/\/+$/, '').toLowerCase();
-  if (!normalized) return null;
+function paramsEqual(a: ParamsView, b: ParamsView): boolean {
   return (
-    catalog.items.find(
-      (p) => p.url.length > 0 && p.url.toLowerCase() === normalized
-    ) ?? null
+    a.batch_size === b.batch_size &&
+    a.batch_wait_ms === b.batch_wait_ms &&
+    a.request_timeout_seconds === b.request_timeout_seconds &&
+    a.retry_cooldown_seconds === b.retry_cooldown_seconds &&
+    a.temperature === b.temperature &&
+    a.max_output_tokens === b.max_output_tokens &&
+    a.enabled === b.enabled &&
+    a.thinking_enabled === b.thinking_enabled &&
+    a.json_response_format === b.json_response_format &&
+    a.pending_text === b.pending_text &&
+    a.system_prompt === b.system_prompt &&
+    a.protected_names === b.protected_names &&
+    a.skip_patterns === b.skip_patterns
   );
 }
 
@@ -74,13 +93,21 @@ export function App() {
   });
   const [noticeInstallSuccess, setNoticeInstallSuccess] = React.useState(true);
 
-  const [busy, setBusy] = React.useState(false);
+  const [busyTask, setBusyTask] = React.useState<BusyTask | null>(null);
+  const busy = busyTask !== null;
+
   const [statusText, setStatusText] = React.useState('就绪');
+  const [statusLevel, setStatusLevel] = React.useState<LogLevel>('info');
   const [logs, setLogs] = React.useState<LogEntry[]>([]);
   const logSeqRef = React.useRef(1);
 
-  // 游戏管理页状态
+  // 右下角轻量 Toast 队列
+  const [toasts, setToasts] = React.useState<ToastItem[]>([]);
+  const toastSeqRef = React.useRef(1);
+
+  // 游戏管理页状态（loadedRoot 严格对应后端已加载的游戏目录）
   const [gameRoot, setGameRoot] = React.useState('');
+  const [loadedRoot, setLoadedRoot] = React.useState('');
   const [gamesHistory, setGamesHistory] = React.useState<string[]>([]);
   const [gameStatus, setGameStatus] = React.useState('选择游戏根目录，读取已有配置。');
   const [packIndex, setPackIndex] = React.useState(0);
@@ -89,7 +116,8 @@ export function App() {
   const [customFontPath, setCustomFontPath] = React.useState('');
   const [removeData, setRemoveData] = React.useState(false);
 
-  // 模型 API 与高级参数状态
+  // 模型 API 与高级参数状态 + 已保存基准快照（用于计算未保存更改）
+  const [savedConfig, setSavedConfig] = React.useState<ConfigView | null>(null);
   const [catalog, setCatalog] = React.useState<ProviderCatalog>(DEFAULT_CATALOG);
   const [selectedProviderId, setSelectedProviderId] = React.useState('custom');
   const [baseUrl, setBaseUrl] = React.useState('');
@@ -101,6 +129,7 @@ export function App() {
   const [newApiKey, setNewApiKey] = React.useState('');
   const [clearKey, setClearKey] = React.useState(false);
   const [hasEncryptedKey, setHasEncryptedKey] = React.useState(false);
+  const [lastTestResult, setLastTestResult] = React.useState<ApiTestResult | null>(null);
   const [params, setParams] = React.useState<ParamsView>(EMPTY_PARAMS);
 
   // 更新页状态
@@ -111,8 +140,24 @@ export function App() {
   // 统一弹窗
   const [modal, setModal] = React.useState<NoticeModalSpec | null>(null);
 
+  const dismissToast = React.useCallback((id: number) => {
+    setToasts((prev) => prev.filter((t) => t.id !== id));
+  }, []);
+
+  const pushToast = React.useCallback(
+    (message: string, tone: ToastTone = 'info', durationMs = 3400) => {
+      const id = toastSeqRef.current++;
+      setToasts((prev) => [...prev.slice(-2), { id, tone, message }]);
+      window.setTimeout(() => {
+        setToasts((prev) => prev.filter((t) => t.id !== id));
+      }, durationMs);
+    },
+    []
+  );
+
   const appendLog = React.useCallback((message: string, level: LogLevel = 'info') => {
     setStatusText(message);
+    setStatusLevel(level);
     const id = logSeqRef.current++;
     setLogs((prev) => [...prev, { id, time: formatTimeStamp(), message, level }]);
   }, []);
@@ -139,6 +184,7 @@ export function App() {
   const applyConfigToForm = React.useCallback(
     (cfg: ConfigView, activeCatalog: ProviderCatalog) => {
       const matched = findProviderByUrl(activeCatalog, cfg.base_url);
+      setSavedConfig(cfg);
       setSelectedProviderId(matched ? matched.id : 'custom');
       setBaseUrl(cfg.base_url);
       setModel(cfg.model);
@@ -148,6 +194,7 @@ export function App() {
       setNewApiKey('');
       setClearKey(false);
       setHasEncryptedKey(cfg.has_encrypted_key);
+      setLastTestResult(null);
       setFontPreset(cfg.font_preset);
       setCustomFontPath(cfg.font);
       setParams(cfg.params);
@@ -155,10 +202,50 @@ export function App() {
     []
   );
 
-  // 启动初始化 + 后台静默刷新模型清单 + 监听更新进度与系统深浅色变化
+  // 仅当已加载具体游戏目录时才将表单改动视为“未保存配置”
+  const apiDirty = React.useMemo(() => {
+    if (!loadedRoot || !savedConfig) return false;
+    return (
+      baseUrl !== savedConfig.base_url ||
+      model !== savedConfig.model ||
+      newApiKey.trim().length > 0 ||
+      clearKey
+    );
+  }, [baseUrl, clearKey, loadedRoot, model, newApiKey, savedConfig]);
+
+  const advancedDirty = React.useMemo(() => {
+    if (!loadedRoot || !savedConfig) return false;
+    return !paramsEqual(params, savedConfig.params);
+  }, [loadedRoot, params, savedConfig]);
+
+  const anyConfigDirty = apiDirty || advancedDirty;
+
+  const handleDiscardApiChanges = React.useCallback(() => {
+    if (!savedConfig) return;
+    const matched = findProviderByUrl(catalog, savedConfig.base_url);
+    setSelectedProviderId(matched ? matched.id : 'custom');
+    setBaseUrl(savedConfig.base_url);
+    setModel(savedConfig.model);
+    if (!liveModelsLoaded) {
+      setModelOptions(matched ? matched.models : []);
+    }
+    setNewApiKey('');
+    setClearKey(false);
+    setLastTestResult(null);
+    pushToast('已还原未保存的 API 改动', 'info');
+  }, [catalog, liveModelsLoaded, pushToast, savedConfig]);
+
+  const handleDiscardAdvancedChanges = React.useCallback(() => {
+    if (!savedConfig) return;
+    setParams(savedConfig.params);
+    pushToast('已还原未保存的高级设置改动', 'info');
+  }, [pushToast, savedConfig]);
+
+  // 启动初始化 + 后台静默刷新模型清单 + 监听更新进度、关闭拦截与系统深浅色变化
   React.useEffect(() => {
     let mounted = true;
     let unlistenProgress: (() => void) | undefined;
+    let unlistenCloseBlocked: (() => void) | undefined;
 
     const init = async () => {
       try {
@@ -217,6 +304,16 @@ export function App() {
       })
       .catch(() => {});
 
+    listen('close-blocked', () => {
+      if (mounted) {
+        pushToast('正在执行任务，请等待当前操作完成后再关闭窗口', 'warning');
+      }
+    })
+      .then((fn) => {
+        unlistenCloseBlocked = fn;
+      })
+      .catch(() => {});
+
     const media = window.matchMedia('(prefers-color-scheme: dark)');
     const onSystemThemeChange = () => {
       void api
@@ -231,14 +328,52 @@ export function App() {
     return () => {
       mounted = false;
       unlistenProgress?.();
+      unlistenCloseBlocked?.();
       media.removeEventListener('change', onSystemThemeChange);
     };
-  }, [appendLog, applyConfigToForm, applyThemeClass]);
+  }, [appendLog, applyConfigToForm, applyThemeClass, pushToast]);
+
+  // 未保存更改退出保护：关闭窗口前确认是否放弃未保存的配置修改
+  const dirtyGuardRef = React.useRef(false);
+  dirtyGuardRef.current = anyConfigDirty && !busy;
+  const closingConfirmedRef = React.useRef(false);
+
+  React.useEffect(() => {
+    const win = getCurrentWindow();
+    let unlisten: (() => void) | undefined;
+    win
+      .onCloseRequested(async (event) => {
+        if (closingConfirmedRef.current || !dirtyGuardRef.current) {
+          return;
+        }
+        event.preventDefault();
+        const { confirmed } = await showNotice({
+          mode: 'confirm',
+          tone: 'info',
+          title: '有未保存的配置更改',
+          body: '当前游戏的模型 API 或高级设置尚未保存，确认放弃这些更改并退出管理器？',
+          confirmText: '放弃并退出',
+          cancelText: '继续编辑',
+        });
+        if (confirmed) {
+          closingConfirmedRef.current = true;
+          void win.close();
+        }
+      })
+      .then((fn) => {
+        unlisten = fn;
+      })
+      .catch(() => {});
+
+    return () => {
+      unlisten?.();
+    };
+  }, [showNotice]);
 
   const runTask = React.useCallback(
-    async (work: () => Promise<void>) => {
-      if (busy) return;
-      setBusy(true);
+    async (task: BusyTask, work: () => Promise<void>) => {
+      if (busyTask !== null) return;
+      setBusyTask(task);
       void api.setBusy(true);
       try {
         await work();
@@ -252,12 +387,12 @@ export function App() {
           body: message,
         });
       } finally {
-        setBusy(false);
+        setBusyTask(null);
         setUpdateProgress(null);
         void api.setBusy(false);
       }
     },
-    [appendLog, busy, showNotice]
+    [appendLog, busyTask, showNotice]
   );
 
   const buildFormInput = React.useCallback((): ConfigFormInput => ({
@@ -272,6 +407,7 @@ export function App() {
   const applyLoadedGame = React.useCallback(
     (loaded: Awaited<ReturnType<typeof api.loadGame>>) => {
       setGameRoot(loaded.root);
+      setLoadedRoot(loaded.root);
       setGamesHistory(loaded.games_history);
       setGameStatus(loaded.installation.status);
       setCustomPackDir(loaded.installation.custom_directory);
@@ -284,6 +420,19 @@ export function App() {
     [appendLog, applyConfigToForm, catalog]
   );
 
+  const confirmDiscardIfDirty = React.useCallback(async (): Promise<boolean> => {
+    if (!anyConfigDirty) return true;
+    const { confirmed } = await showNotice({
+      mode: 'confirm',
+      tone: 'info',
+      title: '放弃未保存更改？',
+      body: '重新读取或切换游戏目录将覆盖当前尚未保存的 API 与高级参数修改，是否继续？',
+      confirmText: '放弃并读取',
+      cancelText: '取消',
+    });
+    return confirmed;
+  }, [anyConfigDirty, showNotice]);
+
   const handleLoadGame = React.useCallback(
     async (overrideRoot?: string) => {
       const target = overrideRoot ?? gameRoot;
@@ -293,22 +442,34 @@ export function App() {
     [applyLoadedGame, gameRoot]
   );
 
+  const handleReloadOrSelectGame = (overrideRoot?: string) => {
+    void runTask('load-game', async () => {
+      if (!(await confirmDiscardIfDirty())) return;
+      await handleLoadGame(overrideRoot);
+      pushToast('已读取游戏状态与配置', 'success');
+    });
+  };
+
   const handleBrowseGame = () => {
-    void runTask(async () => {
+    void runTask('browse-game', async () => {
       const picked = await openDialog({
         directory: true,
         multiple: false,
         title: "选择 Ren'Py 游戏根目录",
       });
       if (typeof picked === 'string' && picked) {
+        if (!samePathIgnoreCase(picked, loadedRoot) && !(await confirmDiscardIfDirty())) {
+          return;
+        }
         setGameRoot(picked);
         await handleLoadGame(picked);
+        pushToast('已加载所选游戏目录', 'success');
       }
     });
   };
 
   const handleBrowseCustomPack = () => {
-    void runTask(async () => {
+    void runTask('browse-pack', async () => {
       const picked = await openDialog({
         directory: true,
         multiple: false,
@@ -317,12 +478,13 @@ export function App() {
       if (typeof picked === 'string' && picked) {
         const valid = await api.validateTranslationDir(picked);
         setCustomPackDir(valid);
+        pushToast('自定义汉化包目录已就绪', 'success');
       }
     });
   };
 
   const handleInstall = () => {
-    void runTask(async () => {
+    void runTask('install', async () => {
       const bundled = packIndex === 1;
       const customMode = packIndex === 2;
 
@@ -392,12 +554,14 @@ export function App() {
           setNoticeInstallSuccess(false);
           await api.setInstallSuccessNotice(false);
         }
+      } else {
+        pushToast(`汉化成功！${imported}请重启游戏生效`, 'success');
       }
     });
   };
 
   const handleUninstall = () => {
-    void runTask(async () => {
+    void runTask('uninstall', async () => {
       const { confirmed } = await showNotice({
         mode: 'confirm',
         tone: 'danger',
@@ -412,14 +576,16 @@ export function App() {
       const loaded = await api.uninstallMod(gameRoot, removeData);
       applyLoadedGame(loaded);
       appendLog('汉化已卸载，原始游戏文件和存档未修改。', 'success');
+      pushToast('汉化已卸载', 'success');
     });
   };
 
   const handleSaveConfig = () => {
-    void runTask(async () => {
+    void runTask('save-config', async () => {
       const updated = await api.saveConfig(buildFormInput());
       applyConfigToForm(updated, catalog);
       appendLog('配置已保存，请重新启动游戏生效。', 'success');
+      pushToast('配置已保存，重启游戏后生效', 'success');
     });
   };
 
@@ -428,6 +594,7 @@ export function App() {
     const provider = catalog.items.find((p) => p.id === providerId);
     setLiveModelsLoaded(false);
     setModelFetchStatus('');
+    setLastTestResult(null);
     if (!provider || !provider.url) {
       setModelOptions([]);
       return;
@@ -438,7 +605,7 @@ export function App() {
   };
 
   const handleRefreshCatalog = () => {
-    void runTask(async () => {
+    void runTask('refresh-catalog', async () => {
       appendLog('正在刷新远程模型清单…');
       const result = await api.refreshCatalog(true);
       if (result.catalog) {
@@ -451,11 +618,12 @@ export function App() {
         }
       }
       appendLog(result.message, 'success');
+      pushToast(result.message, result.updated ? 'success' : 'info');
     });
   };
 
   const handleFetchModels = () => {
-    void runTask(async () => {
+    void runTask('fetch-models', async () => {
       appendLog('正在从服务商获取可用模型列表…');
       const fetched = await api.fetchModels({
         base_url: baseUrl,
@@ -469,15 +637,16 @@ export function App() {
       }
       setLiveModelsLoaded(true);
       setModelFetchStatus(
-        `已从服务商获取 ${fetched.length} 个可用模型，可在下拉框中搜索选择或继续手动输入。`
+        `已从服务商获取 ${fetched.length} 个可用模型，可在输入框中直接打字过滤或点选。`
       );
       setModelOpenToken((n) => n + 1);
       appendLog(`已从服务商获取 ${fetched.length} 个可用模型。`, 'success');
+      pushToast(`获取到 ${fetched.length} 个可用模型`, 'success');
     });
   };
 
   const handleTestApi = () => {
-    void runTask(async () => {
+    void runTask('test-api', async () => {
       const { confirmed } = await showNotice({
         mode: 'confirm',
         tone: 'info',
@@ -488,21 +657,27 @@ export function App() {
       if (!confirmed) return;
 
       appendLog('正在发送测试请求…');
-      await api.testApi(buildFormInput());
-      appendLog('连接成功，翻译响应格式有效。', 'success');
+      const res = await api.testApi(buildFormInput());
+      setLastTestResult(res);
+      appendLog(
+        `连接成功（${res.elapsed_ms} ms），测试译文：“${res.translation}”。`,
+        'success'
+      );
+      pushToast(`测试成功（${res.elapsed_ms} ms）：${res.translation}`, 'success');
     });
   };
 
   const handleRestoreDefaults = () => {
-    void runTask(async () => {
+    void runTask('restore-defaults', async () => {
       const restored = await api.restoreDefaultParams(packIndex === 1);
       setParams(restored);
       appendLog('已载入默认参数，点保存后写入游戏目录。');
+      pushToast('已载入默认参数，点击「保存配置」后生效', 'info');
     });
   };
 
   const handleCheckUpdate = () => {
-    void runTask(async () => {
+    void runTask('check-update', async () => {
       setRelease(null);
       setUpdateStatus('正在检查更新…');
       try {
@@ -511,6 +686,7 @@ export function App() {
         const display = info.status || info.notes;
         setUpdateStatus(display);
         appendLog(display, info.available ? 'success' : 'info');
+        pushToast(display, info.available ? 'success' : 'info');
       } catch (err) {
         setUpdateStatus('检查更新失败，请重试。');
         throw err;
@@ -519,7 +695,7 @@ export function App() {
   };
 
   const handleApplyUpdate = () => {
-    void runTask(async () => {
+    void runTask('apply-update', async () => {
       if (!release?.available) return;
       appendLog('正在下载并校验更新…');
       await api.applyUpdate();
@@ -527,18 +703,17 @@ export function App() {
   };
 
   const handleValidateTranslations = () => {
-    void runTask(async () => {
+    void runTask('validate-pack', async () => {
       const isCustom = packIndex === 2;
       const count = await api.validateTranslations(isCustom, customPackDir);
-      appendLog(
-        `${isCustom ? '自定义汉化包' : '内置译文'}校验通过：${count} 条译文，无重复原文。`,
-        'success'
-      );
+      const msg = `${isCustom ? '自定义汉化包' : '内置译文'}校验通过：${count} 条译文，无重复原文。`;
+      appendLog(msg, 'success');
+      pushToast(msg, 'success');
     });
   };
 
   const handleExportCache = () => {
-    void runTask(async () => {
+    void runTask('export-cache', async () => {
       const dest = await saveDialog({
         defaultPath: 'cache-export.jsonl',
         filters: [{ name: 'JSONL', extensions: ['jsonl'] }],
@@ -546,12 +721,13 @@ export function App() {
       if (dest) {
         await api.exportCache(gameRoot, dest);
         appendLog('缓存已导出。', 'success');
+        pushToast('运行时缓存已导出', 'success');
       }
     });
   };
 
   const handleClearCache = () => {
-    void runTask(async () => {
+    void runTask('clear-cache', async () => {
       const { confirmed } = await showNotice({
         mode: 'confirm',
         tone: 'danger',
@@ -563,11 +739,12 @@ export function App() {
 
       await api.clearCache(gameRoot);
       appendLog('缓存已备份并清空。', 'success');
+      pushToast('运行时缓存已备份并清空', 'success');
     });
   };
 
   const handleExportLog = () => {
-    void runTask(async () => {
+    void runTask('export-log', async () => {
       const dest = await saveDialog({
         defaultPath: 'translator.log',
         filters: [{ name: '日志', extensions: ['log', 'txt'] }],
@@ -576,8 +753,15 @@ export function App() {
         const text = logs.map((l) => `[${l.time}] ${l.message}`).join('\n');
         await api.exportLog(dest, text);
         appendLog('操作日志已导出。', 'success');
+        pushToast('操作日志已导出', 'success');
       }
     });
+  };
+
+  const handleClearLogs = () => {
+    setLogs([]);
+    setStatusText('就绪');
+    setStatusLevel('info');
   };
 
   const handleChangeTheme = (mode: ThemeMode) => {
@@ -619,16 +803,19 @@ export function App() {
           onSelectPage={setActivePage}
           collapsed={sidebarCollapsed}
           hasUpdate={Boolean(release?.available)}
-          disabled={busy}
+          dirtyPages={{ api: apiDirty, advanced: advancedDirty }}
+          disabled={busyTask === 'apply-update'}
         />
 
         {/* 右侧 DSH 风格左上圆角独立工作区 */}
         <main className="flex-1 min-w-0 bg-[var(--canvas)] rounded-tl-xl border-t border-l border-[var(--border)] overflow-y-auto">
-          <div className="max-w-[760px] px-8 py-7">
+          <div className="max-w-[820px] px-8 py-7">
             {activePage === 'games' && (
               <GamesPage
                 busy={busy}
+                busyTask={busyTask}
                 gameRoot={gameRoot}
+                loadedRoot={loadedRoot}
                 gamesHistory={gamesHistory}
                 gameStatus={gameStatus}
                 packIndex={packIndex}
@@ -638,12 +825,20 @@ export function App() {
                 removeData={removeData}
                 onGameRootChange={(v) => {
                   setGameRoot(v);
-                  if (v.trim()) setGameStatus('目录已选择，请点击读取 / 检查状态。');
+                  if (v.trim() && !samePathIgnoreCase(v, loadedRoot)) {
+                    setGameStatus('目录已填写，请按回车或点击「读取 / 检查状态」。');
+                  }
+                }}
+                onSelectHistoryGame={(picked) => {
+                  setGameRoot(picked);
+                  if (!samePathIgnoreCase(picked, loadedRoot)) {
+                    handleReloadOrSelectGame(picked);
+                  }
                 }}
                 onBrowseGame={handleBrowseGame}
-                onReloadGame={() => void runTask(() => handleLoadGame())}
+                onReloadGame={() => handleReloadOrSelectGame()}
                 onOpenGameDir={() =>
-                  void runTask(() => api.openDirectory('game', gameRoot))
+                  void runTask('open-dir', () => api.openDirectory('game', gameRoot))
                 }
                 onPackIndexChange={setPackIndex}
                 onBrowseCustomPack={handleBrowseCustomPack}
@@ -657,6 +852,11 @@ export function App() {
             {activePage === 'api' && (
               <ApiPage
                 busy={busy}
+                busyTask={busyTask}
+                loadedRoot={loadedRoot}
+                pendingRoot={gameRoot}
+                gameStatus={gameStatus}
+                dirty={apiDirty}
                 catalog={catalog}
                 selectedProviderId={selectedProviderId}
                 baseUrl={baseUrl}
@@ -667,18 +867,35 @@ export function App() {
                 newApiKey={newApiKey}
                 clearKey={clearKey}
                 hasEncryptedKey={hasEncryptedKey}
+                lastTestResult={lastTestResult}
+                onNavigateGames={() => setActivePage('games')}
+                onLoadPendingRoot={() => handleReloadOrSelectGame()}
                 onSelectProvider={handleSelectProvider}
                 onRefreshCatalog={handleRefreshCatalog}
                 onBaseUrlChange={(v) => {
                   setBaseUrl(v);
+                  setLastTestResult(null);
                   const matched = findProviderByUrl(catalog, v);
                   setSelectedProviderId(matched ? matched.id : 'custom');
+                  if (!liveModelsLoaded) {
+                    setModelOptions(matched ? matched.models : []);
+                  }
                 }}
-                onModelChange={setModel}
+                onModelChange={(v) => {
+                  setModel(v);
+                  setLastTestResult(null);
+                }}
                 onFetchModels={handleFetchModels}
-                onNewApiKeyChange={setNewApiKey}
-                onClearKeyChange={setClearKey}
+                onNewApiKeyChange={(v) => {
+                  setNewApiKey(v);
+                  setLastTestResult(null);
+                }}
+                onClearKeyChange={(v) => {
+                  setClearKey(v);
+                  setLastTestResult(null);
+                }}
                 onSave={handleSaveConfig}
+                onDiscard={handleDiscardApiChanges}
                 onTestApi={handleTestApi}
               />
             )}
@@ -686,9 +903,18 @@ export function App() {
             {activePage === 'advanced' && (
               <AdvancedPage
                 busy={busy}
+                busyTask={busyTask}
+                loadedRoot={loadedRoot}
+                pendingRoot={gameRoot}
+                gameStatus={gameStatus}
+                baseUrl={baseUrl}
+                dirty={advancedDirty}
                 params={params}
+                onNavigateGames={() => setActivePage('games')}
+                onLoadPendingRoot={() => handleReloadOrSelectGame()}
                 onChange={(k, v) => setParams((prev) => ({ ...prev, [k]: v }))}
                 onSave={handleSaveConfig}
+                onDiscard={handleDiscardAdvancedChanges}
                 onRestoreDefaults={handleRestoreDefaults}
               />
             )}
@@ -696,6 +922,7 @@ export function App() {
             {activePage === 'update' && (
               <UpdatePage
                 busy={busy}
+                busyTask={busyTask}
                 managerVersion={managerVersion}
                 resourceVersion={resourceVersion}
                 release={release}
@@ -709,16 +936,25 @@ export function App() {
             {activePage === 'data' && (
               <DataLogPage
                 busy={busy}
+                busyTask={busyTask}
+                loadedRoot={loadedRoot}
+                pendingRoot={gameRoot}
+                gameStatus={gameStatus}
                 theme={theme}
                 noticeInstallSuccess={noticeInstallSuccess}
                 logs={logs}
+                onNavigateGames={() => setActivePage('games')}
+                onLoadPendingRoot={() => handleReloadOrSelectGame()}
                 onValidateTranslations={handleValidateTranslations}
                 onExportCache={handleExportCache}
                 onClearCache={handleClearCache}
-                onOpenBackups={() => void runTask(() => api.openDirectory('backups'))}
+                onOpenBackups={() =>
+                  void runTask('open-dir', () => api.openDirectory('backups'))
+                }
                 onExportLog={handleExportLog}
+                onClearLogs={handleClearLogs}
                 onOpenData={() =>
-                  void runTask(() => api.openDirectory('data', gameRoot))
+                  void runTask('open-dir', () => api.openDirectory('data', loadedRoot))
                 }
                 onChangeTheme={handleChangeTheme}
                 onNoticeChange={handleNoticeChange}
@@ -731,9 +967,12 @@ export function App() {
       <StatusBar
         busy={busy}
         statusText={statusText}
+        statusLevel={statusLevel}
         updateProgress={updateProgress}
+        onOpenLogs={() => setActivePage('data')}
       />
 
+      <ToastViewport toasts={toasts} onDismiss={dismissToast} />
       <NoticeDialog spec={modal} />
     </div>
   );

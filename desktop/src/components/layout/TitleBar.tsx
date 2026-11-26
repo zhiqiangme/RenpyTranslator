@@ -13,6 +13,7 @@ import {
   Sun,
   X,
 } from 'lucide-react';
+import appIconUrl from '../../../src-tauri/icons/32x32.png';
 import type { ThemeMode, ThemeState } from '@/lib/types';
 import { cn } from '@/lib/utils';
 
@@ -96,9 +97,12 @@ export function TitleBar({
           data-tauri-drag-region
           className="flex items-center gap-2 pl-1 pr-3 h-[38px]"
         >
-          <span className="h-[18px] w-[18px] rounded-[5px] bg-[var(--accent)] text-white text-[11px] font-bold inline-flex items-center justify-center pointer-events-none shadow-xs">
-            R
-          </span>
+          <img
+            src={appIconUrl}
+            alt=""
+            draggable={false}
+            className="h-[18px] w-[18px] rounded-[4px] pointer-events-none select-none shrink-0"
+          />
           <span className="text-[12.5px] font-semibold text-[var(--text-primary)] tracking-tight pointer-events-none whitespace-nowrap">
             Ren&apos;Py 汉化管理器
           </span>

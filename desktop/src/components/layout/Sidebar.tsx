@@ -23,12 +23,14 @@ export function Sidebar({
   onSelectPage,
   collapsed,
   hasUpdate,
+  dirtyPages,
   disabled,
 }: {
   activePage: PageId;
   onSelectPage: (page: PageId) => void;
   collapsed: boolean;
   hasUpdate: boolean;
+  dirtyPages?: Partial<Record<PageId, boolean>>;
   disabled?: boolean;
 }) {
   return (
@@ -43,7 +45,20 @@ export function Sidebar({
           {NAV_ITEMS.map((item) => {
             const Icon = item.icon;
             const active = activePage === item.id;
-            const showDot = item.id === 'update' && hasUpdate;
+            const showUpdateDot = item.id === 'update' && hasUpdate;
+            const showDirtyDot = Boolean(dirtyPages?.[item.id]);
+
+            const dotTone = showDirtyDot
+              ? 'bg-[var(--warning)]'
+              : showUpdateDot
+                ? 'bg-[var(--accent)]'
+                : null;
+
+            const dotTitle = showDirtyDot
+              ? '有未保存的配置更改'
+              : showUpdateDot
+                ? '发现新版本可更新'
+                : undefined;
 
             const button = (
               <button
@@ -62,10 +77,12 @@ export function Sidebar({
               >
                 <Icon className="h-[16px] w-[16px] shrink-0" />
                 {!collapsed && <span className="truncate">{item.label}</span>}
-                {showDot && (
+                {dotTone && (
                   <span
+                    title={dotTitle}
                     className={cn(
-                      'h-2 w-2 rounded-full bg-[var(--accent)]',
+                      'h-2 w-2 rounded-full shrink-0',
+                      dotTone,
                       collapsed ? 'absolute top-2 right-2' : 'ml-auto'
                     )}
                   />
@@ -85,6 +102,7 @@ export function Sidebar({
                     className="z-50 rounded-lg bg-[var(--surface)] border border-[var(--border-strong)] px-2.5 py-1 text-[12px] text-[var(--text-primary)] shadow-md"
                   >
                     {item.label}
+                    {showDirtyDot ? '（未保存）' : showUpdateDot ? '（有更新）' : ''}
                   </Tooltip.Content>
                 </Tooltip.Portal>
               </Tooltip.Root>

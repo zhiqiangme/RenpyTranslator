@@ -2,16 +2,29 @@ import * as React from 'react';
 import * as CheckboxPrimitive from '@radix-ui/react-checkbox';
 import * as PopoverPrimitive from '@radix-ui/react-popover';
 import * as SwitchPrimitive from '@radix-ui/react-switch';
-import { Check, ChevronDown, Search } from 'lucide-react';
+import { Check, ChevronDown, Loader2, Search } from 'lucide-react';
 import { cn } from '@/lib/utils';
 
 export interface ButtonProps extends React.ButtonHTMLAttributes<HTMLButtonElement> {
   variant?: 'default' | 'primary' | 'danger' | 'ghost';
   size?: 'default' | 'sm' | 'icon';
+  loading?: boolean;
 }
 
 export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
-  ({ className, variant = 'default', size = 'default', type = 'button', ...props }, ref) => {
+  (
+    {
+      className,
+      variant = 'default',
+      size = 'default',
+      type = 'button',
+      loading = false,
+      disabled,
+      children,
+      ...props
+    },
+    ref
+  ) => {
     const variantStyles: Record<NonNullable<ButtonProps['variant']>, string> = {
       default:
         'bg-[var(--surface)] text-[var(--text-primary)] border border-[var(--border-strong)] hover:bg-[var(--hover)] hover:border-[var(--border-hover)] active:bg-[var(--active)]',
@@ -31,16 +44,21 @@ export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
       <button
         ref={ref}
         type={type}
+        disabled={disabled || loading}
         className={cn(
           'inline-flex items-center justify-center gap-1.5 font-medium transition-colors duration-150 whitespace-nowrap cursor-pointer',
           'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]/40',
           'disabled:opacity-45 disabled:pointer-events-none',
+          loading && '[&>svg:not(.btn-spinner)]:hidden',
           variantStyles[variant],
           sizeStyles[size],
           className
         )}
         {...props}
-      />
+      >
+        {loading && <Loader2 className="btn-spinner h-3.5 w-3.5 shrink-0 animate-spin" />}
+        {children}
+      </button>
     );
   }
 );
@@ -144,14 +162,17 @@ export function Hint({
 
 export const Input = React.forwardRef<
   HTMLInputElement,
-  React.InputHTMLAttributes<HTMLInputElement>
->(({ className, ...props }, ref) => (
+  React.InputHTMLAttributes<HTMLInputElement> & { invalid?: boolean }
+>(({ className, invalid, ...props }, ref) => (
   <input
     ref={ref}
+    aria-invalid={invalid || undefined}
     className={cn(
-      'h-[34px] w-full rounded-lg bg-[var(--surface-sunken)] border border-[var(--border-strong)] px-3 text-[13px] text-[var(--text-primary)]',
+      'h-[34px] w-full rounded-lg bg-[var(--surface-sunken)] border px-3 text-[13px] text-[var(--text-primary)]',
       'placeholder:text-[var(--text-muted)] transition-colors duration-150',
-      'hover:border-[var(--border-hover)] focus:outline-none focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--accent)]/20',
+      invalid
+        ? 'border-[var(--danger)] focus:outline-none focus:border-[var(--danger)] focus:ring-2 focus:ring-[var(--danger)]/20'
+        : 'border-[var(--border-strong)] hover:border-[var(--border-hover)] focus:outline-none focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--accent)]/20',
       'disabled:opacity-50 disabled:cursor-not-allowed',
       className
     )}
@@ -232,12 +253,14 @@ export function SwitchRow({
   checked,
   onCheckedChange,
   title,
+  badge,
   description,
   disabled,
 }: {
   checked: boolean;
   onCheckedChange: (checked: boolean) => void;
   title: string;
+  badge?: React.ReactNode;
   description?: string;
   disabled?: boolean;
 }) {
@@ -245,15 +268,18 @@ export function SwitchRow({
   return (
     <div className="flex items-center justify-between gap-4 py-1.5">
       <div className="min-w-0">
-        <label
-          htmlFor={id}
-          className={cn(
-            'block text-[13px] font-medium text-[var(--text-primary)] cursor-pointer',
-            disabled && 'opacity-50 cursor-not-allowed'
-          )}
-        >
-          {title}
-        </label>
+        <div className="flex items-center gap-2 flex-wrap">
+          <label
+            htmlFor={id}
+            className={cn(
+              'text-[13px] font-medium text-[var(--text-primary)] cursor-pointer',
+              disabled && 'opacity-50 cursor-not-allowed'
+            )}
+          >
+            {title}
+          </label>
+          {badge}
+        </div>
         {description && (
           <p className="text-[12px] text-[var(--text-muted)] mt-0.5">{description}</p>
         )}
@@ -317,8 +343,9 @@ export interface SelectOption {
   description?: string;
 }
 
-/** 精致风格固定下拉选择框，支持搜索过滤。 */
+/** 精致风格固定下拉选择框，支持搜索过滤与方向键导航。 */
 export function SelectDropdown({
+  id,
   value,
   options,
   onChange,
@@ -328,6 +355,7 @@ export function SelectDropdown({
   disabled = false,
   className,
 }: {
+  id?: string;
   value: string;
   options: SelectOption[];
   onChange: (value: string) => void;
@@ -339,6 +367,8 @@ export function SelectDropdown({
 }) {
   const [open, setOpen] = React.useState(false);
   const [query, setQuery] = React.useState('');
+  const [highlightIdx, setHighlightIdx] = React.useState(0);
+  const listRef = React.useRef<HTMLDivElement>(null);
 
   const selected = options.find((o) => o.value === value);
   const filtered = React.useMemo(() => {
@@ -348,15 +378,49 @@ export function SelectDropdown({
       (o) =>
         o.label.toLowerCase().includes(q) ||
         o.value.toLowerCase().includes(q) ||
-        (o.badge && o.badge.toLowerCase().includes(q))
+        (o.badge && o.badge.toLowerCase().includes(q)) ||
+        (o.description && o.description.toLowerCase().includes(q))
     );
   }, [options, query]);
+
+  React.useEffect(() => {
+    if (open) {
+      const idx = filtered.findIndex((o) => o.value === value);
+      setHighlightIdx(idx >= 0 ? idx : 0);
+    }
+  }, [open, filtered, value]);
+
+  React.useEffect(() => {
+    if (!open) return;
+    const item = listRef.current?.querySelector<HTMLElement>(
+      `[data-opt-index="${highlightIdx}"]`
+    );
+    item?.scrollIntoView({ block: 'nearest' });
+  }, [highlightIdx, open]);
 
   React.useEffect(() => {
     if (disabled && open) {
       setOpen(false);
     }
   }, [disabled, open]);
+
+  const handleKeyNav = (e: React.KeyboardEvent) => {
+    if (filtered.length === 0) return;
+    if (e.key === 'ArrowDown') {
+      e.preventDefault();
+      setHighlightIdx((prev) => (prev + 1) % filtered.length);
+    } else if (e.key === 'ArrowUp') {
+      e.preventDefault();
+      setHighlightIdx((prev) => (prev - 1 + filtered.length) % filtered.length);
+    } else if (e.key === 'Enter') {
+      const picked = filtered[highlightIdx];
+      if (picked) {
+        e.preventDefault();
+        onChange(picked.value);
+        setOpen(false);
+      }
+    }
+  };
 
   return (
     <PopoverPrimitive.Root
@@ -368,7 +432,14 @@ export function SelectDropdown({
     >
       <PopoverPrimitive.Trigger asChild disabled={disabled}>
         <button
+          id={id}
           type="button"
+          onKeyDown={(e) => {
+            if (!open && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
+              e.preventDefault();
+              setOpen(true);
+            }
+          }}
           className={cn(
             'h-[34px] w-full inline-flex items-center justify-between gap-2 rounded-lg bg-[var(--surface-sunken)] border border-[var(--border-strong)] px-3 text-[13px] text-left transition-colors duration-150 cursor-pointer',
             'hover:border-[var(--border-hover)] focus:outline-none focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--accent)]/20',
@@ -398,36 +469,43 @@ export function SelectDropdown({
           align="start"
           sideOffset={6}
           collisionPadding={8}
+          onKeyDown={handleKeyNav}
           style={{
             width: 'var(--radix-popover-trigger-width)',
             boxShadow: 'var(--shadow-popover)',
           }}
-          className="z-50 rounded-xl bg-[var(--surface)] border border-[var(--border-strong)] p-1.5 text-[var(--text-primary)]"
+          className="z-50 rounded-xl bg-[var(--surface)] border border-[var(--border-strong)] p-1.5 text-[var(--text-primary)] focus:outline-none"
         >
           {searchable && (
             <div className="relative mb-1.5 px-1 pt-0.5">
               <Search className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-[var(--text-muted)]" />
               <input
                 value={query}
-                onChange={(e) => setQuery(e.target.value)}
+                onChange={(e) => {
+                  setQuery(e.target.value);
+                  setHighlightIdx(0);
+                }}
                 placeholder={searchPlaceholder}
                 autoFocus
                 className="h-[30px] w-full rounded-md bg-[var(--surface-sunken)] border border-[var(--border)] pl-8 pr-2.5 text-[12.5px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--accent)]"
               />
             </div>
           )}
-          <div className="max-h-[260px] overflow-y-auto space-y-0.5">
+          <div ref={listRef} className="max-h-[260px] overflow-y-auto space-y-0.5">
             {filtered.length === 0 ? (
               <div className="px-3 py-4 text-center text-[12.5px] text-[var(--text-muted)]">
                 无匹配项
               </div>
             ) : (
-              filtered.map((opt) => {
+              filtered.map((opt, idx) => {
                 const active = opt.value === value;
+                const highlighted = idx === highlightIdx;
                 return (
                   <button
                     key={opt.value}
                     type="button"
+                    data-opt-index={idx}
+                    onMouseEnter={() => setHighlightIdx(idx)}
                     onClick={() => {
                       onChange(opt.value);
                       setOpen(false);
@@ -436,7 +514,9 @@ export function SelectDropdown({
                       'w-full flex items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-left text-[13px] transition-colors cursor-pointer',
                       active
                         ? 'bg-[var(--accent-subtle)] text-[var(--accent)] font-medium'
-                        : 'text-[var(--text-primary)] hover:bg-[var(--hover)]'
+                        : highlighted
+                          ? 'bg-[var(--hover)] text-[var(--text-primary)]'
+                          : 'text-[var(--text-primary)] hover:bg-[var(--hover)]'
                     )}
                   >
                     <div className="min-w-0 flex-1">
@@ -462,10 +542,13 @@ export function SelectDropdown({
   );
 }
 
-/** 可自由输入 + 下拉候选 + 关键字过滤组合框（适用于游戏历史目录与模型名称）。 */
+/** 可自由输入 + 主框实时过滤候选 + 方向键导航组合框（适用于游戏历史目录与模型名称）。 */
 export function EditableCombobox({
+  id,
   value,
   onChange,
+  onSelectOption,
+  onEnterSubmit,
   options,
   placeholder,
   disabled,
@@ -473,8 +556,11 @@ export function EditableCombobox({
   forceOpenToken,
   emptyHint = '暂无候选项，可直接输入',
 }: {
+  id?: string;
   value: string;
   onChange: (value: string) => void;
+  onSelectOption?: (value: string) => void;
+  onEnterSubmit?: () => void;
   options: SelectOption[];
   placeholder?: string;
   disabled?: boolean;
@@ -483,13 +569,16 @@ export function EditableCombobox({
   emptyHint?: string;
 }) {
   const [open, setOpen] = React.useState(false);
-  const [filterText, setFilterText] = React.useState('');
+  // 点击展开按钮时浏览全部项；在主输入框打字时自动按输入关键字过滤候选。
+  const [filterByInput, setFilterByInput] = React.useState(false);
+  const [highlightIdx, setHighlightIdx] = React.useState(-1);
   const anchorRef = React.useRef<HTMLDivElement>(null);
+  const listRef = React.useRef<HTMLDivElement>(null);
 
   React.useEffect(() => {
     if (forceOpenToken && forceOpenToken > 0 && !disabled) {
+      setFilterByInput(false);
       setOpen(true);
-      setFilterText('');
     }
   }, [forceOpenToken, disabled]);
 
@@ -500,7 +589,8 @@ export function EditableCombobox({
   }, [disabled, open]);
 
   const filtered = React.useMemo(() => {
-    const q = filterText.trim().toLowerCase();
+    if (!filterByInput) return options;
+    const q = value.trim().toLowerCase();
     if (!q) return options;
     return options.filter(
       (o) =>
@@ -508,14 +598,38 @@ export function EditableCombobox({
         o.label.toLowerCase().includes(q) ||
         (o.badge && o.badge.toLowerCase().includes(q))
     );
-  }, [options, filterText]);
+  }, [options, value, filterByInput]);
+
+  React.useEffect(() => {
+    if (!open) {
+      setHighlightIdx(-1);
+      return;
+    }
+    const exactIdx = filtered.findIndex((o) => o.value === value);
+    setHighlightIdx(exactIdx >= 0 ? exactIdx : filtered.length > 0 ? 0 : -1);
+  }, [open, filtered, value]);
+
+  React.useEffect(() => {
+    if (!open || highlightIdx < 0) return;
+    const item = listRef.current?.querySelector<HTMLElement>(
+      `[data-combo-index="${highlightIdx}"]`
+    );
+    item?.scrollIntoView({ block: 'nearest' });
+  }, [highlightIdx, open]);
+
+  const commitOption = (pickedValue: string) => {
+    onChange(pickedValue);
+    onSelectOption?.(pickedValue);
+    setOpen(false);
+    setFilterByInput(false);
+  };
 
   return (
     <PopoverPrimitive.Root
       open={open}
       onOpenChange={(next) => {
         setOpen(next);
-        if (!next) setFilterText('');
+        if (!next) setFilterByInput(false);
       }}
     >
       {/*
@@ -529,14 +643,43 @@ export function EditableCombobox({
         className={cn('relative flex items-center w-full', className)}
       >
         <input
+          id={id}
           value={value}
           disabled={disabled}
           placeholder={placeholder}
-          onChange={(e) => onChange(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === 'ArrowDown' && !open && !disabled) {
-              e.preventDefault();
+          title={value || undefined}
+          onChange={(e) => {
+            const nextVal = e.target.value;
+            onChange(nextVal);
+            if (options.length > 0) {
+              setFilterByInput(true);
               setOpen(true);
+            }
+          }}
+          onKeyDown={(e) => {
+            if (e.key === 'ArrowDown' && !disabled) {
+              e.preventDefault();
+              if (!open) {
+                setFilterByInput(false);
+                setOpen(true);
+              } else if (filtered.length > 0) {
+                setHighlightIdx((prev) => (prev + 1) % filtered.length);
+              }
+            } else if (e.key === 'ArrowUp' && open && filtered.length > 0) {
+              e.preventDefault();
+              setHighlightIdx((prev) => (prev - 1 + filtered.length) % filtered.length);
+            } else if (e.key === 'Enter') {
+              if (open && highlightIdx >= 0 && filtered[highlightIdx]) {
+                e.preventDefault();
+                commitOption(filtered[highlightIdx].value);
+              } else if (onEnterSubmit) {
+                e.preventDefault();
+                setOpen(false);
+                onEnterSubmit();
+              }
+            } else if (e.key === 'Escape' && open) {
+              e.preventDefault();
+              setOpen(false);
             }
           }}
           className={cn(
@@ -552,7 +695,10 @@ export function EditableCombobox({
           aria-label="展开候选列表"
           aria-haspopup="listbox"
           aria-expanded={open}
-          onClick={() => setOpen((prev) => !prev)}
+          onClick={() => {
+            setFilterByInput(false);
+            setOpen((prev) => !prev);
+          }}
           className="absolute right-1 top-1/2 -translate-y-1/2 h-[26px] w-[26px] inline-flex items-center justify-center rounded-md text-[var(--text-muted)] hover:bg-[var(--hover)] hover:text-[var(--text-primary)] transition-colors cursor-pointer disabled:pointer-events-none"
         >
           <ChevronDown
@@ -583,38 +729,31 @@ export function EditableCombobox({
           }}
           className="z-50 rounded-xl bg-[var(--surface)] border border-[var(--border-strong)] p-1.5 text-[var(--text-primary)]"
         >
-          {options.length > 6 && (
-            <div className="relative mb-1.5 px-1 pt-0.5">
-              <Search className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-[var(--text-muted)]" />
-              <input
-                value={filterText}
-                onChange={(e) => setFilterText(e.target.value)}
-                placeholder="过滤候选项…"
-                className="h-[30px] w-full rounded-md bg-[var(--surface-sunken)] border border-[var(--border)] pl-8 pr-2.5 text-[12.5px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--accent)]"
-              />
-            </div>
-          )}
-          <div className="max-h-[260px] overflow-y-auto space-y-0.5">
+          <div ref={listRef} className="max-h-[260px] overflow-y-auto space-y-0.5">
             {filtered.length === 0 ? (
-              <div className="px-3 py-4 text-center text-[12.5px] text-[var(--text-muted)]">
-                {options.length === 0 ? emptyHint : '无匹配项'}
+              <div className="px-3 py-3.5 text-center text-[12.5px] text-[var(--text-muted)]">
+                {options.length === 0
+                  ? emptyHint
+                  : '无匹配候选项，将直接使用当前输入的文本'}
               </div>
             ) : (
-              filtered.map((opt) => {
+              filtered.map((opt, idx) => {
                 const active = opt.value === value;
+                const highlighted = idx === highlightIdx;
                 return (
                   <button
                     key={opt.value}
                     type="button"
-                    onClick={() => {
-                      onChange(opt.value);
-                      setOpen(false);
-                    }}
+                    data-combo-index={idx}
+                    onMouseEnter={() => setHighlightIdx(idx)}
+                    onClick={() => commitOption(opt.value)}
                     className={cn(
                       'w-full flex items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-left text-[13px] transition-colors cursor-pointer',
                       active
                         ? 'bg-[var(--accent-subtle)] text-[var(--accent)] font-medium'
-                        : 'text-[var(--text-primary)] hover:bg-[var(--hover)]'
+                        : highlighted
+                          ? 'bg-[var(--hover)] text-[var(--text-primary)]'
+                          : 'text-[var(--text-primary)] hover:bg-[var(--hover)]'
                     )}
                   >
                     <div className="min-w-0 flex items-center gap-2 flex-1">

@@ -5,11 +5,15 @@ import {
   Download,
   Eraser,
   FileOutput,
+  Filter,
   FolderOpen,
+  Trash2,
 } from 'lucide-react';
+import { GameContextBar } from '@/components/ui/editors';
 import {
   Button,
   Card,
+  FieldLabel,
   Hint,
   PageHeader,
   SectionTitle,
@@ -17,19 +21,26 @@ import {
   SwitchRow,
   type SelectOption,
 } from '@/components/ui/primitives';
-import type { LogEntry, ThemeMode, ThemeState } from '@/lib/types';
+import type { BusyTask, LogEntry, ThemeMode, ThemeState } from '@/lib/types';
 import { cn } from '@/lib/utils';
 
 export interface DataLogPageProps {
   busy: boolean;
+  busyTask: BusyTask | null;
+  loadedRoot: string;
+  pendingRoot: string;
+  gameStatus: string;
   theme: ThemeState;
   noticeInstallSuccess: boolean;
   logs: LogEntry[];
+  onNavigateGames: () => void;
+  onLoadPendingRoot: () => void;
   onValidateTranslations: () => void;
   onExportCache: () => void;
   onClearCache: () => void;
   onOpenBackups: () => void;
   onExportLog: () => void;
+  onClearLogs: () => void;
   onOpenData: () => void;
   onChangeTheme: (mode: ThemeMode) => void;
   onNoticeChange: (enabled: boolean) => void;
@@ -43,33 +54,51 @@ const THEME_OPTIONS: SelectOption[] = [
 
 export function DataLogPage({
   busy,
+  busyTask,
+  loadedRoot,
+  pendingRoot,
+  gameStatus,
   theme,
   noticeInstallSuccess,
   logs,
+  onNavigateGames,
+  onLoadPendingRoot,
   onValidateTranslations,
   onExportCache,
   onClearCache,
   onOpenBackups,
   onExportLog,
+  onClearLogs,
   onOpenData,
   onChangeTheme,
   onNoticeChange,
 }: DataLogPageProps) {
   const [copied, setCopied] = React.useState(false);
+  const [onlyErrors, setOnlyErrors] = React.useState(false);
   const logEndRef = React.useRef<HTMLDivElement>(null);
+
+  const hasGame = Boolean(loadedRoot);
+  const errorCount = React.useMemo(
+    () => logs.filter((l) => l.level === 'error').length,
+    [logs]
+  );
+  const visibleLogs = React.useMemo(
+    () => (onlyErrors ? logs.filter((l) => l.level === 'error') : logs),
+    [logs, onlyErrors]
+  );
 
   React.useEffect(() => {
     logEndRef.current?.scrollIntoView({ behavior: 'auto' });
-  }, [logs.length]);
+  }, [visibleLogs.length]);
 
   const activeLabel = theme.is_dark ? '深色' : '浅色';
   const themeDescription =
     theme.mode === 'system'
-      ? `当前跟随 Windows 系统（已应用${activeLabel}模式），系统切换时将自动更新；也可点击窗口右上角快速切换。`
-      : `当前固定使用${activeLabel}模式；切换为「跟随系统」可自动适配 Windows 浅色 / 深色设置。`;
+      ? `当前跟随 Windows 系统（已应用${activeLabel}模式）；也可点击窗口右上角快速切换。`
+      : `当前固定使用${activeLabel}模式；也可点击窗口右上角快速切换。`;
 
   const handleCopyLogs = async () => {
-    const text = logs.map((l) => `[${l.time}] ${l.message}`).join('\n');
+    const text = visibleLogs.map((l) => `[${l.time}] ${l.message}`).join('\n');
     try {
       await navigator.clipboard.writeText(text);
       setCopied(true);
@@ -83,82 +112,154 @@ export function DataLogPage({
     <div className="space-y-5">
       <PageHeader
         title="数据与日志"
-        subtitle="校验译文、维护缓存、外观设置与导出操作记录"
+        subtitle="校验译文、维护缓存、界面偏好与操作记录"
+      />
+
+      <GameContextBar
+        loadedRoot={loadedRoot}
+        pendingRoot={pendingRoot}
+        gameStatus={gameStatus}
+        busy={busy}
+        loadingGame={busyTask === 'load-game'}
+        onNavigateGames={onNavigateGames}
+        onLoadPendingRoot={onLoadPendingRoot}
       />
 
       <Card>
-        <SectionTitle>译文与缓存</SectionTitle>
-        <div className="flex flex-wrap items-center gap-2">
-          <Button disabled={busy} onClick={onValidateTranslations}>
-            <CheckCircle className="h-3.5 w-3.5" />
-            校验所选译文包
-          </Button>
-          <Button disabled={busy} onClick={onExportCache}>
-            <Download className="h-3.5 w-3.5" />
-            导出缓存
-          </Button>
-          <Button disabled={busy} onClick={onClearCache}>
-            <Eraser className="h-3.5 w-3.5" />
-            备份并清空缓存
-          </Button>
-          <Button disabled={busy} onClick={onOpenBackups}>
-            <FolderOpen className="h-3.5 w-3.5" />
-            打开备份目录
-          </Button>
-          <Button disabled={busy} onClick={onExportLog}>
-            <FileOutput className="h-3.5 w-3.5" />
-            导出操作日志
-          </Button>
-          <Button disabled={busy} onClick={onOpenData}>
-            <FolderOpen className="h-3.5 w-3.5" />
-            打开游戏数据目录
-          </Button>
+        <SectionTitle>缓存与备份维护</SectionTitle>
+        <div className="space-y-3.5">
+          <div>
+            <FieldLabel>当前游戏数据</FieldLabel>
+            <div className="flex flex-wrap items-center gap-2">
+              <Button
+                disabled={busy || !hasGame}
+                loading={busyTask === 'export-cache'}
+                title={!hasGame ? '请先在「游戏管理」读取目标游戏目录' : undefined}
+                onClick={onExportCache}
+              >
+                <Download className="h-3.5 w-3.5" />
+                导出运行时缓存
+              </Button>
+              <Button
+                disabled={busy || !hasGame}
+                title={!hasGame ? '请先在「游戏管理」读取目标游戏目录' : undefined}
+                onClick={onOpenData}
+              >
+                <FolderOpen className="h-3.5 w-3.5" />
+                打开游戏数据目录
+              </Button>
+              <Button
+                variant="danger"
+                disabled={busy || !hasGame}
+                loading={busyTask === 'clear-cache'}
+                title={!hasGame ? '请先在「游戏管理」读取目标游戏目录' : undefined}
+                onClick={onClearCache}
+              >
+                <Eraser className="h-3.5 w-3.5" />
+                备份并清空缓存
+              </Button>
+            </div>
+          </div>
+
+          <div className="pt-3 border-t border-[var(--border)]">
+            <FieldLabel>校验与全局目录</FieldLabel>
+            <div className="flex flex-wrap items-center gap-2">
+              <Button
+                disabled={busy}
+                loading={busyTask === 'validate-pack'}
+                onClick={onValidateTranslations}
+              >
+                <CheckCircle className="h-3.5 w-3.5" />
+                校验所选译文包
+              </Button>
+              <Button disabled={busy} onClick={onOpenBackups}>
+                <FolderOpen className="h-3.5 w-3.5" />
+                打开备份目录
+              </Button>
+              <Button
+                disabled={busy || logs.length === 0}
+                loading={busyTask === 'export-log'}
+                onClick={onExportLog}
+              >
+                <FileOutput className="h-3.5 w-3.5" />
+                导出操作日志
+              </Button>
+            </div>
+          </div>
         </div>
       </Card>
 
       <Card>
-        <SectionTitle>外观主题</SectionTitle>
-        <div className="max-w-[440px]">
-          <SelectDropdown
-            value={theme.mode}
-            options={THEME_OPTIONS}
-            disabled={busy}
-            onChange={(v) => onChangeTheme(v as ThemeMode)}
-          />
+        <SectionTitle>界面偏好</SectionTitle>
+        <div className="space-y-3.5">
+          <div>
+            <FieldLabel htmlFor="pref-theme-select">外观主题</FieldLabel>
+            <SelectDropdown
+              id="pref-theme-select"
+              value={theme.mode}
+              options={THEME_OPTIONS}
+              disabled={busy}
+              onChange={(v) => onChangeTheme(v as ThemeMode)}
+            />
+            <Hint className="mt-1.5">{themeDescription}</Hint>
+          </div>
+          <div className="pt-2.5 border-t border-[var(--border)]">
+            <SwitchRow
+              checked={noticeInstallSuccess}
+              disabled={busy}
+              onCheckedChange={onNoticeChange}
+              title="汉化成功后弹出结果提示"
+              description="关闭等同于在成功提示里选择「不再提醒」；报错提示始终弹出，不受此选项影响。"
+            />
+          </div>
         </div>
-        <Hint className="mt-2.5">{themeDescription}</Hint>
       </Card>
 
       <Card>
-        <SectionTitle>提示设置</SectionTitle>
-        <SwitchRow
-          checked={noticeInstallSuccess}
-          disabled={busy}
-          onCheckedChange={onNoticeChange}
-          title="汉化成功后弹出结果提示"
-          description="关闭等同于在成功提示里选择「不再提醒」；报错提示始终弹出，不受此选项影响。"
-        />
-      </Card>
-
-      <Card>
-        <div className="flex items-center justify-between gap-2 mb-3">
+        <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
           <SectionTitle className="mb-0">操作日志</SectionTitle>
-          <Button
-            variant="ghost"
-            size="sm"
-            disabled={logs.length === 0}
-            onClick={handleCopyLogs}
-          >
-            <Copy className="h-3.5 w-3.5" />
-            {copied ? '已复制' : '复制日志'}
-          </Button>
+          <div className="flex items-center gap-1.5">
+            {errorCount > 0 && (
+              <Button
+                variant={onlyErrors ? 'danger' : 'ghost'}
+                size="sm"
+                onClick={() => setOnlyErrors((v) => !v)}
+              >
+                <Filter className="h-3.5 w-3.5" />
+                仅看错误（{errorCount}）
+              </Button>
+            )}
+            <Button
+              variant="ghost"
+              size="sm"
+              disabled={visibleLogs.length === 0}
+              onClick={handleCopyLogs}
+            >
+              <Copy className="h-3.5 w-3.5" />
+              {copied ? '已复制' : '复制'}
+            </Button>
+            <Button
+              variant="ghost"
+              size="sm"
+              disabled={logs.length === 0}
+              onClick={() => {
+                setOnlyErrors(false);
+                onClearLogs();
+              }}
+            >
+              <Trash2 className="h-3.5 w-3.5" />
+              清空视图
+            </Button>
+          </div>
         </div>
         <div className="h-[260px] overflow-y-auto rounded-xl bg-[var(--surface-sunken)] border border-[var(--border)] p-3 font-mono text-[12px] leading-relaxed selectable">
-          {logs.length === 0 ? (
-            <div className="text-[var(--text-muted)]">暂无操作记录。</div>
+          {visibleLogs.length === 0 ? (
+            <div className="text-[var(--text-muted)]">
+              {onlyErrors ? '当前无错误日志记录。' : '暂无操作记录。'}
+            </div>
           ) : (
             <div className="space-y-1">
-              {logs.map((entry) => (
+              {visibleLogs.map((entry) => (
                 <div key={entry.id} className="flex items-baseline gap-2 break-words">
                   <span className="shrink-0 text-[var(--text-muted)]">[{entry.time}]</span>
                   <span

@@ -961,7 +961,9 @@ fn api_protocol_models_and_mock_server() {
         let outcome = rt.block_on(test_connection(&sample));
         server.join().unwrap();
         if should_pass {
-            assert!(outcome.is_ok(), "expected pass for HTTP {status}: {:?}", outcome);
+            let text =
+                outcome.unwrap_or_else(|e| panic!("expected pass for HTTP {status}: {e:?}"));
+            assert_eq!(text, "你好");
         } else {
             assert_user_err(outcome, expected_err);
         }

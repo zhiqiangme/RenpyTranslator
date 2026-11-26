@@ -1,5 +1,6 @@
 import { invoke } from '@tauri-apps/api/core';
 import type {
+  ApiTestResult,
   BootstrapPayload,
   CatalogRefreshResult,
   ConfigFormInput,
@@ -38,7 +39,7 @@ export const api = {
     invoke<CatalogRefreshResult>('refresh_catalog', { force }),
   fetchModels: (input: FetchModelsInput) =>
     invoke<ModelOption[]>('fetch_models', { input }),
-  testApi: (input: ConfigFormInput) => invoke<void>('test_api', { input }),
+  testApi: (input: ConfigFormInput) => invoke<ApiTestResult>('test_api', { input }),
 
   validateTranslations: (customPack: boolean, customDirectory: string) =>
     invoke<number>('validate_translations', { customPack, customDirectory }),

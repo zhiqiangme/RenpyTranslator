@@ -436,8 +436,8 @@ pub fn openai_text(response: &Value) -> CoreResult<String> {
     Ok(text)
 }
 
-/// 发送一条 Hello 翻译测试请求，验证服务商连接、鉴权与模组要求的 JSON 响应格式。
-pub async fn test_connection(config: &Map<String, Value>) -> CoreResult<()> {
+/// 发送一条 Hello 翻译测试请求，验证服务商连接、鉴权与模组要求的 JSON 响应格式，并返回测试译文。
+pub async fn test_connection(config: &Map<String, Value>) -> CoreResult<String> {
     let secret_b64 = read_string(config, "api_key_encrypted")?;
     if secret_b64.is_empty() {
         return Err(CoreError::user("请填写 API Key。"));
@@ -544,13 +544,14 @@ pub async fn test_connection(config: &Map<String, Value>) -> CoreResult<()> {
         .get("translations")
         .and_then(Value::as_array)
         .ok_or_else(format_err)?;
-    if translations.len() != 1
-        || translations[0]
-            .as_str()
-            .is_none_or(|s| s.trim().is_empty())
-    {
+    if translations.len() != 1 {
         return Err(format_err());
     }
+    let sample = translations[0]
+        .as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .ok_or_else(format_err)?;
 
-    Ok(())
+    Ok(sample.to_string())
 }

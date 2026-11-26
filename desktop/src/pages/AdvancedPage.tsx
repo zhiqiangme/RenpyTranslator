@@ -1,5 +1,12 @@
 import { RotateCcw, Save } from 'lucide-react';
 import {
+  GameContextBar,
+  PatternListInput,
+  TagListInput,
+  UnsavedChangesHint,
+} from '@/components/ui/editors';
+import {
+  Badge,
   Button,
   Card,
   FieldLabel,
@@ -10,23 +17,85 @@ import {
   SwitchRow,
   Textarea,
 } from '@/components/ui/primitives';
-import type { ParamsView } from '@/lib/types';
+import type { BusyTask, ParamsView } from '@/lib/types';
+import { detectProviderRules } from '@/lib/utils';
 
 export interface AdvancedPageProps {
   busy: boolean;
+  busyTask: BusyTask | null;
+  loadedRoot: string;
+  pendingRoot: string;
+  gameStatus: string;
+  baseUrl: string;
+  dirty: boolean;
   params: ParamsView;
+  onNavigateGames: () => void;
+  onLoadPendingRoot: () => void;
   onChange: <K extends keyof ParamsView>(key: K, value: ParamsView[K]) => void;
   onSave: () => void;
+  onDiscard: () => void;
   onRestoreDefaults: () => void;
+}
+
+function isValidIntRange(raw: string): boolean {
+  const trimmed = raw.trim();
+  if (!/^\d+$/.test(trimmed)) return false;
+  const n = Number(trimmed);
+  return Number.isInteger(n) && n >= 1 && n <= 100000;
+}
+
+function isValidTemperature(raw: string): boolean {
+  const trimmed = raw.trim();
+  if (!trimmed) return false;
+  const n = Number(trimmed);
+  return Number.isFinite(n) && n >= 0 && n <= 2;
 }
 
 export function AdvancedPage({
   busy,
+  busyTask,
+  loadedRoot,
+  pendingRoot,
+  gameStatus,
+  baseUrl,
+  dirty,
   params,
+  onNavigateGames,
+  onLoadPendingRoot,
   onChange,
   onSave,
+  onDiscard,
   onRestoreDefaults,
 }: AdvancedPageProps) {
+  const providerRules = detectProviderRules(baseUrl);
+  const hasGame = Boolean(loadedRoot);
+
+  const countArrayItems = (raw: string): number | null => {
+    try {
+      const parsed: unknown = JSON.parse(raw.trim() || '[]');
+      return Array.isArray(parsed) ? parsed.length : null;
+    } catch {
+      return null;
+    }
+  };
+  const nameCount = countArrayItems(params.protected_names);
+  const skipCount = countArrayItems(params.skip_patterns);
+
+  const intFields: {
+    id: string;
+    key: keyof ParamsView;
+    label: string;
+    rangeNote: string;
+  }[] = [
+    { id: 'param-batch-size', key: 'batch_size', label: '每批条数', rangeNote: '建议 4 ~ 16' },
+    { id: 'param-batch-wait', key: 'batch_wait_ms', label: '批量等待（毫秒）', rangeNote: '建议 100 ~ 500' },
+    { id: 'param-timeout', key: 'request_timeout_seconds', label: '请求超时（秒）', rangeNote: '建议 30 ~ 120' },
+    { id: 'param-cooldown', key: 'retry_cooldown_seconds', label: '重试冷却（秒）', rangeNote: '建议 15 ~ 60' },
+    { id: 'param-max-tokens', key: 'max_output_tokens', label: '最大输出 token', rangeNote: '建议 1200 ~ 8192' },
+  ];
+
+  const tempInvalid = !isValidTemperature(params.temperature);
+
   return (
     <div className="space-y-5">
       <PageHeader
@@ -34,63 +103,124 @@ export function AdvancedPage({
         subtitle="翻译调优参数，改动后点击保存写入游戏目录"
       />
 
+      <GameContextBar
+        loadedRoot={loadedRoot}
+        pendingRoot={pendingRoot}
+        gameStatus={gameStatus}
+        busy={busy}
+        loadingGame={busyTask === 'load-game'}
+        onNavigateGames={onNavigateGames}
+        onLoadPendingRoot={onLoadPendingRoot}
+      />
+
       <Card>
         <SectionTitle>请求参数</SectionTitle>
         <div className="grid grid-cols-2 gap-x-5 gap-y-4">
+          {intFields.slice(0, 4).map((f) => {
+            const val = String(params[f.key]);
+            const invalid = !isValidIntRange(val);
+            return (
+              <div key={f.key}>
+                <div className="flex items-center justify-between gap-2 mb-1.5">
+                  <FieldLabel htmlFor={f.id} className="mb-0">
+                    {f.label}
+                  </FieldLabel>
+                  <span className="text-[11.5px] text-[var(--text-muted)]">{f.rangeNote}</span>
+                </div>
+                <Input
+                  id={f.id}
+                  inputMode="numeric"
+                  invalid={invalid}
+                  value={val}
+                  disabled={busy}
+                  onChange={(e) => onChange(f.key, e.target.value)}
+                />
+                {invalid && (
+                  <p className="mt-1 text-[11.5px] text-[var(--danger)]">
+                    请输入 1 ~ 100000 的整数
+                  </p>
+                )}
+              </div>
+            );
+          })}
+
           <div>
-            <FieldLabel htmlFor="param-batch-size">每批条数</FieldLabel>
-            <Input
-              id="param-batch-size"
-              value={params.batch_size}
-              disabled={busy}
-              onChange={(e) => onChange('batch_size', e.target.value)}
-            />
-          </div>
-          <div>
-            <FieldLabel htmlFor="param-batch-wait">批量等待（毫秒）</FieldLabel>
-            <Input
-              id="param-batch-wait"
-              value={params.batch_wait_ms}
-              disabled={busy}
-              onChange={(e) => onChange('batch_wait_ms', e.target.value)}
-            />
-          </div>
-          <div>
-            <FieldLabel htmlFor="param-timeout">请求超时（秒）</FieldLabel>
-            <Input
-              id="param-timeout"
-              value={params.request_timeout_seconds}
-              disabled={busy}
-              onChange={(e) => onChange('request_timeout_seconds', e.target.value)}
-            />
-          </div>
-          <div>
-            <FieldLabel htmlFor="param-cooldown">重试冷却（秒）</FieldLabel>
-            <Input
-              id="param-cooldown"
-              value={params.retry_cooldown_seconds}
-              disabled={busy}
-              onChange={(e) => onChange('retry_cooldown_seconds', e.target.value)}
-            />
-          </div>
-          <div>
-            <FieldLabel htmlFor="param-temperature">温度（0 ~ 2）</FieldLabel>
+            <div className="flex items-center justify-between gap-2 mb-1.5">
+              <FieldLabel htmlFor="param-temperature" className="mb-0">
+                温度（0 ~ 2）
+              </FieldLabel>
+              {providerRules.ignoresTemperature ? (
+                <Badge tone="neutral">当前服务商自动忽略</Badge>
+              ) : (
+                <span className="text-[11.5px] text-[var(--text-muted)]">建议 0.1 ~ 0.3</span>
+              )}
+            </div>
             <Input
               id="param-temperature"
+              inputMode="decimal"
+              invalid={tempInvalid}
               value={params.temperature}
               disabled={busy}
+              className={providerRules.ignoresTemperature ? 'opacity-65' : undefined}
               onChange={(e) => onChange('temperature', e.target.value)}
             />
+            {tempInvalid ? (
+              <p className="mt-1 text-[11.5px] text-[var(--danger)]">
+                请输入 0 到 2 之间的数值
+              </p>
+            ) : (
+              providerRules.temperatureHint && (
+                <p className="mt-1 text-[11.5px] text-[var(--text-muted)]">
+                  {providerRules.temperatureHint}
+                </p>
+              )
+            )}
           </div>
-          <div>
-            <FieldLabel htmlFor="param-max-tokens">最大输出 token</FieldLabel>
-            <Input
-              id="param-max-tokens"
-              value={params.max_output_tokens}
-              disabled={busy}
-              onChange={(e) => onChange('max_output_tokens', e.target.value)}
-            />
+
+          {(() => {
+            const f = intFields[4];
+            const val = String(params[f.key]);
+            const invalid = !isValidIntRange(val);
+            return (
+              <div>
+                <div className="flex items-center justify-between gap-2 mb-1.5">
+                  <FieldLabel htmlFor={f.id} className="mb-0">
+                    {f.label}
+                  </FieldLabel>
+                  <span className="text-[11.5px] text-[var(--text-muted)]">{f.rangeNote}</span>
+                </div>
+                <Input
+                  id={f.id}
+                  inputMode="numeric"
+                  invalid={invalid}
+                  value={val}
+                  disabled={busy}
+                  onChange={(e) => onChange(f.key, e.target.value)}
+                />
+                {invalid && (
+                  <p className="mt-1 text-[11.5px] text-[var(--danger)]">
+                    请输入 1 ~ 100000 的整数
+                  </p>
+                )}
+              </div>
+            );
+          })()}
+        </div>
+
+        <div className="mt-4 pt-4 border-t border-[var(--border)]">
+          <div className="flex items-center justify-between gap-2 mb-1.5">
+            <FieldLabel htmlFor="param-pending-text" className="mb-0">
+              等待翻译占位提示（可选）
+            </FieldLabel>
+            <span className="text-[11.5px] text-[var(--text-muted)]">留空则先显示英文原文</span>
           </div>
+          <Input
+            id="param-pending-text"
+            value={params.pending_text}
+            disabled={busy}
+            placeholder="留空保持显示原文；填写如「翻译中…」则在译文返回前显示占位字样"
+            onChange={(e) => onChange('pending_text', e.target.value)}
+          />
         </div>
       </Card>
 
@@ -109,7 +239,15 @@ export function AdvancedPage({
             disabled={busy}
             onCheckedChange={(v) => onChange('thinking_enabled', v)}
             title="启用思考模式"
-            description="仅对支持 thinking / effort 开关的模型生效，默认关闭以降低翻译延迟"
+            badge={
+              providerRules.ignoresThinkingToggle ? (
+                <Badge tone="neutral">当前服务商自动忽略</Badge>
+              ) : undefined
+            }
+            description={
+              providerRules.thinkingHint ??
+              '仅对支持 thinking / effort 开关的模型生效，默认关闭以降低翻译延迟'
+            }
           />
           <SwitchRow
             checked={params.json_response_format}
@@ -122,7 +260,7 @@ export function AdvancedPage({
       </Card>
 
       <Card>
-        <SectionTitle>提示词与人名保护</SectionTitle>
+        <SectionTitle>提示词与过滤规则</SectionTitle>
         <div className="space-y-4">
           <div>
             <FieldLabel htmlFor="param-prompt">翻译提示词</FieldLabel>
@@ -134,43 +272,63 @@ export function AdvancedPage({
               onChange={(e) => onChange('system_prompt', e.target.value)}
             />
           </div>
+
           <div>
-            <FieldLabel htmlFor="param-names">保护人名（JSON 数组）</FieldLabel>
-            <Textarea
-              id="param-names"
-              rows={3}
+            <div className="flex items-center justify-between gap-2 mb-1.5">
+              <FieldLabel className="mb-0">保护人名</FieldLabel>
+              {nameCount !== null && (
+                <Badge tone="neutral">{nameCount} 项</Badge>
+              )}
+            </div>
+            <TagListInput
               value={params.protected_names}
               disabled={busy}
-              className="font-mono text-[12.5px]"
-              onChange={(e) => onChange('protected_names', e.target.value)}
+              onChange={(v) => onChange('protected_names', v)}
             />
           </div>
+
           <div>
-            <FieldLabel htmlFor="param-skip">跳过规则（JSON 数组）</FieldLabel>
-            <Textarea
-              id="param-skip"
-              rows={3}
+            <div className="flex items-center justify-between gap-2 mb-1.5">
+              <FieldLabel className="mb-0">跳过规则（基础正则表达式）</FieldLabel>
+              {skipCount !== null && (
+                <Badge tone="neutral">{skipCount} 条规则</Badge>
+              )}
+            </div>
+            <PatternListInput
               value={params.skip_patterns}
               disabled={busy}
-              className="font-mono text-[12.5px]"
-              onChange={(e) => onChange('skip_patterns', e.target.value)}
+              onChange={(v) => onChange('skip_patterns', v)}
             />
           </div>
+
           <Hint>
-            包含这些名字的文本不会被翻译；跳过规则支持基础正则语法，不支持命名组、反向引用或前后查找。恢复默认只改动编辑区，需再点保存才会写入游戏。
+            单独匹配保护人名的标签保持原样，对话中出现这些英文人名时也会在提示词中要求模型保留原名；跳过规则直接填正则表达式本身（无需手写 JSON 引号或双重反斜杠）。恢复默认只改动编辑区，点击保存后写入游戏。
           </Hint>
         </div>
       </Card>
 
-      <div className="flex flex-wrap items-center gap-2.5 pt-0.5">
-        <Button variant="primary" disabled={busy} onClick={onSave}>
-          <Save className="h-3.5 w-3.5" />
-          保存配置
-        </Button>
-        <Button disabled={busy} onClick={onRestoreDefaults}>
-          <RotateCcw className="h-3.5 w-3.5" />
-          恢复翻译参数默认值
-        </Button>
+      <div className="flex flex-wrap items-center justify-between gap-2.5 pt-0.5">
+        <div className="flex flex-wrap items-center gap-2.5">
+          <Button
+            variant="primary"
+            disabled={busy || !hasGame}
+            loading={busyTask === 'save-config'}
+            title={!hasGame ? '请先在「游戏管理」读取目标游戏目录' : undefined}
+            onClick={onSave}
+          >
+            <Save className="h-3.5 w-3.5" />
+            保存配置
+          </Button>
+          <Button
+            disabled={busy}
+            loading={busyTask === 'restore-defaults'}
+            onClick={onRestoreDefaults}
+          >
+            <RotateCcw className="h-3.5 w-3.5" />
+            恢复翻译参数默认值
+          </Button>
+        </div>
+        <UnsavedChangesHint dirty={dirty} disabled={busy} onDiscard={onDiscard} />
       </div>
     </div>
   );

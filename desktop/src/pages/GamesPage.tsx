@@ -13,11 +13,18 @@ import {
   SelectDropdown,
   type SelectOption,
 } from '@/components/ui/primitives';
-import { CUSTOM_FONT_PRESET, SYSTEM_FONT_LABELS } from '@/lib/types';
+import {
+  CUSTOM_FONT_PRESET,
+  SYSTEM_FONT_LABELS,
+  type BusyTask,
+} from '@/lib/types';
+import { samePathIgnoreCase } from '@/lib/utils';
 
 export interface GamesPageProps {
   busy: boolean;
+  busyTask: BusyTask | null;
   gameRoot: string;
+  loadedRoot: string;
   gamesHistory: string[];
   gameStatus: string;
   packIndex: number;
@@ -26,6 +33,7 @@ export interface GamesPageProps {
   customFontPath: string;
   removeData: boolean;
   onGameRootChange: (value: string) => void;
+  onSelectHistoryGame: (value: string) => void;
   onBrowseGame: () => void;
   onReloadGame: () => void;
   onOpenGameDir: () => void;
@@ -54,7 +62,9 @@ const PACK_OPTIONS: SelectOption[] = [
 
 export function GamesPage({
   busy,
+  busyTask,
   gameRoot,
+  loadedRoot,
   gamesHistory,
   gameStatus,
   packIndex,
@@ -63,6 +73,7 @@ export function GamesPage({
   customFontPath,
   removeData,
   onGameRootChange,
+  onSelectHistoryGame,
   onBrowseGame,
   onReloadGame,
   onOpenGameDir,
@@ -89,11 +100,20 @@ export function GamesPage({
     });
   }
 
-  const statusTone = gameStatus.includes('文件完整')
-    ? 'success'
-    : gameStatus.includes('需要修复') || gameStatus.includes('损坏') || gameStatus.includes('旧版')
-      ? 'warning'
-      : 'neutral';
+  const isRootLoaded = Boolean(loadedRoot) && samePathIgnoreCase(gameRoot, loadedRoot);
+  const hasUnloadedInput = Boolean(gameRoot.trim()) && !isRootLoaded;
+
+  const statusTone = hasUnloadedInput
+    ? 'warning'
+    : gameStatus.includes('文件完整')
+      ? 'success'
+      : gameStatus.includes('需要修复') || gameStatus.includes('损坏') || gameStatus.includes('旧版')
+        ? 'warning'
+        : 'neutral';
+
+  const canUninstall =
+    isRootLoaded &&
+    (gameStatus.includes('已安装') || gameStatus.includes('安装记录'));
 
   return (
     <div className="space-y-5">
@@ -103,30 +123,47 @@ export function GamesPage({
       />
 
       <Card>
-        <FieldLabel>游戏目录</FieldLabel>
+        <FieldLabel htmlFor="game-root-input">游戏目录</FieldLabel>
         <div className="flex items-center gap-2">
-          <div className="flex-1 min-w-0 max-w-[480px]">
+          <div className="flex-1 min-w-0">
             <EditableCombobox
+              id="game-root-input"
               value={gameRoot}
               onChange={onGameRootChange}
+              onSelectOption={onSelectHistoryGame}
+              onEnterSubmit={() => {
+                if (gameRoot.trim()) onReloadGame();
+              }}
               options={historyOptions}
               disabled={busy}
-              placeholder="选择或粘贴包含 game 和 renpy 文件夹的游戏根目录"
+              placeholder="选择历史目录，或粘贴包含 game 和 renpy 文件夹的游戏根目录后按回车"
               emptyHint="暂无历史游戏目录，请点击右侧「浏览…」选择"
             />
           </div>
-          <Button disabled={busy} onClick={onBrowseGame}>
+          <Button
+            disabled={busy}
+            loading={busyTask === 'browse-game'}
+            onClick={onBrowseGame}
+          >
             <FolderOpen className="h-3.5 w-3.5" />
             浏览…
           </Button>
         </div>
 
         <div className="mt-3 flex flex-wrap items-center gap-2">
-          <Button disabled={busy} onClick={onReloadGame}>
+          <Button
+            variant={hasUnloadedInput ? 'primary' : 'default'}
+            disabled={busy || !gameRoot.trim()}
+            loading={busyTask === 'load-game'}
+            onClick={onReloadGame}
+          >
             <RefreshCw className="h-3.5 w-3.5" />
             读取 / 检查状态
           </Button>
-          <Button disabled={busy} onClick={onOpenGameDir}>
+          <Button
+            disabled={busy || !gameRoot.trim()}
+            onClick={onOpenGameDir}
+          >
             打开游戏目录
           </Button>
         </div>
@@ -138,7 +175,9 @@ export function GamesPage({
               正常
             </Badge>
           )}
-          {statusTone === 'warning' && <Badge tone="warning">需处理</Badge>}
+          {statusTone === 'warning' && (
+            <Badge tone="warning">{hasUnloadedInput ? '待读取' : '需处理'}</Badge>
+          )}
           <span
             className="text-[12.5px] text-[var(--text-secondary)] truncate"
             title={gameStatus}
@@ -150,20 +189,20 @@ export function GamesPage({
 
       <Card>
         <SectionTitle>汉化资源</SectionTitle>
-        <div className="max-w-[480px]">
-          <SelectDropdown
-            value={String(packIndex)}
-            options={PACK_OPTIONS}
-            disabled={busy}
-            onChange={(v) => onPackIndexChange(Number(v))}
-          />
-        </div>
+        <SelectDropdown
+          id="game-pack-select"
+          value={String(packIndex)}
+          options={PACK_OPTIONS}
+          disabled={busy}
+          onChange={(v) => onPackIndexChange(Number(v))}
+        />
 
         {packIndex === 2 && (
           <div className="mt-4 pt-3.5 border-t border-[var(--border)]">
-            <FieldLabel>汉化包文件夹</FieldLabel>
+            <FieldLabel htmlFor="custom-pack-input">汉化包文件夹</FieldLabel>
             <div className="flex items-center gap-2">
               <Input
+                id="custom-pack-input"
                 value={customPackDir}
                 readOnly
                 disabled={busy}
@@ -171,7 +210,11 @@ export function GamesPage({
                 placeholder="请选择包含 JSONL 译文文件的文件夹"
                 className="flex-1"
               />
-              <Button disabled={busy} onClick={onBrowseCustomPack}>
+              <Button
+                disabled={busy}
+                loading={busyTask === 'browse-pack'}
+                onClick={onBrowseCustomPack}
+              >
                 选择文件夹…
               </Button>
             </div>
@@ -188,14 +231,13 @@ export function GamesPage({
 
       <Card>
         <SectionTitle>中文字体</SectionTitle>
-        <div className="max-w-[480px]">
-          <SelectDropdown
-            value={String(fontPreset)}
-            options={fontOptions}
-            disabled={busy}
-            onChange={(v) => onFontPresetChange(Number(v))}
-          />
-        </div>
+        <SelectDropdown
+          id="game-font-select"
+          value={String(fontPreset)}
+          options={fontOptions}
+          disabled={busy}
+          onChange={(v) => onFontPresetChange(Number(v))}
+        />
         <Hint className="mt-3">
           系统字体直接引用本机字体文件，不再随汉化复制；默认优先使用微软雅黑，本机缺失时按列表顺序回退。
         </Hint>
@@ -203,22 +245,36 @@ export function GamesPage({
 
       <div className="space-y-3 pt-0.5">
         <div className="flex flex-wrap items-center gap-2.5">
-          <Button variant="primary" disabled={busy} onClick={onInstall}>
+          <Button
+            variant="primary"
+            disabled={busy || !isRootLoaded}
+            loading={busyTask === 'install'}
+            title={!isRootLoaded ? '请先选择并读取游戏目录' : undefined}
+            onClick={onInstall}
+          >
             <Wrench className="h-3.5 w-3.5" />
             安装 / 升级 / 修复汉化
           </Button>
-          <Button variant="danger" disabled={busy} onClick={onUninstall}>
+          <Button
+            variant="danger"
+            disabled={busy || !canUninstall}
+            loading={busyTask === 'uninstall'}
+            title={!canUninstall ? '当前所选目录尚未安装汉化' : undefined}
+            onClick={onUninstall}
+          >
             <Trash2 className="h-3.5 w-3.5" />
             卸载汉化
           </Button>
         </div>
 
-        <Checkbox
-          checked={removeData}
-          disabled={busy}
-          onCheckedChange={onRemoveDataChange}
-          label="卸载时删除 game/live_translator 内全部文件（含自行存放的文件）"
-        />
+        {canUninstall && (
+          <Checkbox
+            checked={removeData}
+            disabled={busy}
+            onCheckedChange={onRemoveDataChange}
+            label="卸载时删除 game/live_translator 内全部文件（含自行存放的文件）"
+          />
+        )}
 
         <Hint>
           安装完成后可关闭管理器。游戏内 F9 开关翻译，F10 查看状态；修改配置后请重新启动游戏。

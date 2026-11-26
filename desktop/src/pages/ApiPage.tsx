@@ -1,5 +1,14 @@
 import * as React from 'react';
-import { Eye, EyeOff, FlaskConical, ListFilter, RefreshCw, Save } from 'lucide-react';
+import {
+  CheckCircle2,
+  Eye,
+  EyeOff,
+  FlaskConical,
+  ListFilter,
+  RefreshCw,
+  Save,
+} from 'lucide-react';
+import { GameContextBar, UnsavedChangesHint } from '@/components/ui/editors';
 import {
   Badge,
   Button,
@@ -14,10 +23,20 @@ import {
   SelectDropdown,
   type SelectOption,
 } from '@/components/ui/primitives';
-import type { ModelOption, ProviderCatalog } from '@/lib/types';
+import type {
+  ApiTestResult,
+  BusyTask,
+  ModelOption,
+  ProviderCatalog,
+} from '@/lib/types';
 
 export interface ApiPageProps {
   busy: boolean;
+  busyTask: BusyTask | null;
+  loadedRoot: string;
+  pendingRoot: string;
+  gameStatus: string;
+  dirty: boolean;
   catalog: ProviderCatalog;
   selectedProviderId: string;
   baseUrl: string;
@@ -28,6 +47,9 @@ export interface ApiPageProps {
   newApiKey: string;
   clearKey: boolean;
   hasEncryptedKey: boolean;
+  lastTestResult: ApiTestResult | null;
+  onNavigateGames: () => void;
+  onLoadPendingRoot: () => void;
   onSelectProvider: (providerId: string) => void;
   onRefreshCatalog: () => void;
   onBaseUrlChange: (value: string) => void;
@@ -36,11 +58,17 @@ export interface ApiPageProps {
   onNewApiKeyChange: (value: string) => void;
   onClearKeyChange: (checked: boolean) => void;
   onSave: () => void;
+  onDiscard: () => void;
   onTestApi: () => void;
 }
 
 export function ApiPage({
   busy,
+  busyTask,
+  loadedRoot,
+  pendingRoot,
+  gameStatus,
+  dirty,
   catalog,
   selectedProviderId,
   baseUrl,
@@ -51,6 +79,9 @@ export function ApiPage({
   newApiKey,
   clearKey,
   hasEncryptedKey,
+  lastTestResult,
+  onNavigateGames,
+  onLoadPendingRoot,
   onSelectProvider,
   onRefreshCatalog,
   onBaseUrlChange,
@@ -59,6 +90,7 @@ export function ApiPage({
   onNewApiKeyChange,
   onClearKeyChange,
   onSave,
+  onDiscard,
   onTestApi,
 }: ApiPageProps) {
   const [showKey, setShowKey] = React.useState(false);
@@ -75,6 +107,8 @@ export function ApiPage({
     badge: m.label && m.label !== m.id ? m.label : undefined,
   }));
 
+  const hasGame = Boolean(loadedRoot);
+
   return (
     <div className="space-y-5">
       <PageHeader
@@ -82,16 +116,29 @@ export function ApiPage({
         subtitle="配置 OpenAI 兼容接口或 Anthropic Claude 接口，供游戏内实时翻译调用"
       />
 
+      <GameContextBar
+        loadedRoot={loadedRoot}
+        pendingRoot={pendingRoot}
+        gameStatus={gameStatus}
+        busy={busy}
+        loadingGame={busyTask === 'load-game'}
+        onNavigateGames={onNavigateGames}
+        onLoadPendingRoot={onLoadPendingRoot}
+      />
+
       <Card>
         <div className="flex items-center justify-between gap-2 mb-1.5">
-          <FieldLabel className="mb-0">服务商</FieldLabel>
+          <FieldLabel htmlFor="api-provider-select" className="mb-0">
+            服务商
+          </FieldLabel>
           <Badge tone="neutral">
             清单 {catalog.updated_at} · {catalog.from_cache ? '云端缓存' : '内置'}
           </Badge>
         </div>
         <div className="flex items-center gap-2">
-          <div className="flex-1 min-w-0 max-w-[460px]">
+          <div className="flex-1 min-w-0">
             <SelectDropdown
+              id="api-provider-select"
               value={selectedProviderId}
               options={providerSelectOptions}
               searchable
@@ -101,7 +148,11 @@ export function ApiPage({
               onChange={onSelectProvider}
             />
           </div>
-          <Button disabled={busy} onClick={onRefreshCatalog}>
+          <Button
+            disabled={busy}
+            loading={busyTask === 'refresh-catalog'}
+            onClick={onRefreshCatalog}
+          >
             <RefreshCw className="h-3.5 w-3.5" />
             刷新模型清单
           </Button>
@@ -117,22 +168,21 @@ export function ApiPage({
         <div className="space-y-4">
           <div>
             <FieldLabel htmlFor="api-base-url">API 地址</FieldLabel>
-            <div className="max-w-[460px]">
-              <Input
-                id="api-base-url"
-                value={baseUrl}
-                disabled={busy}
-                placeholder="https://api.deepseek.com"
-                onChange={(e) => onBaseUrlChange(e.target.value)}
-              />
-            </div>
+            <Input
+              id="api-base-url"
+              value={baseUrl}
+              disabled={busy}
+              placeholder="https://api.deepseek.com"
+              onChange={(e) => onBaseUrlChange(e.target.value)}
+            />
           </div>
 
           <div>
-            <FieldLabel>模型名称</FieldLabel>
+            <FieldLabel htmlFor="api-model-input">模型名称</FieldLabel>
             <div className="flex items-center gap-2">
-              <div className="flex-1 min-w-0 max-w-[460px]">
+              <div className="flex-1 min-w-0">
                 <EditableCombobox
+                  id="api-model-input"
                   value={model}
                   onChange={onModelChange}
                   options={modelSelectOptions}
@@ -142,7 +192,11 @@ export function ApiPage({
                   emptyHint="当前无预设模型，可直接输入模型名称或点击「获取可用模型」"
                 />
               </div>
-              <Button disabled={busy} onClick={onFetchModels}>
+              <Button
+                disabled={busy || !baseUrl.trim()}
+                loading={busyTask === 'fetch-models'}
+                onClick={onFetchModels}
+              >
                 <ListFilter className="h-3.5 w-3.5" />
                 获取可用模型
               </Button>
@@ -154,7 +208,7 @@ export function ApiPage({
 
           <div>
             <FieldLabel htmlFor="api-key-input">API Key（留空保留已有密钥）</FieldLabel>
-            <div className="relative max-w-[460px]">
+            <div className="relative">
               <Input
                 id="api-key-input"
                 type={showKey ? 'text' : 'password'}
@@ -177,7 +231,7 @@ export function ApiPage({
               </button>
             </div>
 
-            <div className="mt-3 flex items-center justify-between gap-4 max-w-[460px]">
+            <div className="mt-3 flex items-center justify-between gap-4">
               <Checkbox
                 checked={clearKey}
                 disabled={busy}
@@ -195,19 +249,47 @@ export function ApiPage({
               </span>
             </div>
           </div>
+
+          {lastTestResult && (
+            <div className="flex items-center justify-between gap-3 rounded-lg bg-[var(--success-subtle)] px-3.5 py-2.5 text-[12.5px] text-[var(--success)]">
+              <div className="flex items-center gap-2 min-w-0">
+                <CheckCircle2 className="h-4 w-4 shrink-0" />
+                <span className="truncate selectable">
+                  连接与 JSON 格式验证通过 · 测试译文：“Hello” → “{lastTestResult.translation}”
+                </span>
+              </div>
+              <span className="shrink-0 font-mono text-[12px]">
+                {lastTestResult.elapsed_ms} ms
+              </span>
+            </div>
+          )}
         </div>
       </Card>
 
       <div className="space-y-3 pt-0.5">
-        <div className="flex flex-wrap items-center gap-2.5">
-          <Button variant="primary" disabled={busy} onClick={onSave}>
-            <Save className="h-3.5 w-3.5" />
-            保存配置
-          </Button>
-          <Button disabled={busy} onClick={onTestApi}>
-            <FlaskConical className="h-3.5 w-3.5" />
-            测试连接 / 翻译
-          </Button>
+        <div className="flex flex-wrap items-center justify-between gap-2.5">
+          <div className="flex flex-wrap items-center gap-2.5">
+            <Button
+              variant="primary"
+              disabled={busy || !hasGame}
+              loading={busyTask === 'save-config'}
+              title={!hasGame ? '请先在「游戏管理」读取目标游戏目录' : undefined}
+              onClick={onSave}
+            >
+              <Save className="h-3.5 w-3.5" />
+              保存配置
+            </Button>
+            <Button
+              disabled={busy || !hasGame}
+              loading={busyTask === 'test-api'}
+              title={!hasGame ? '请先在「游戏管理」读取目标游戏目录' : undefined}
+              onClick={onTestApi}
+            >
+              <FlaskConical className="h-3.5 w-3.5" />
+              测试连接 / 翻译
+            </Button>
+          </div>
+          <UnsavedChangesHint dirty={dirty} disabled={busy} onDiscard={onDiscard} />
         </div>
         <Hint>
           测试会向所填地址发送一条 Hello 翻译请求，可能产生少量费用。密钥使用当前 Windows 用户的 DPAPI 加密存储，解密仅在本地后端完成。

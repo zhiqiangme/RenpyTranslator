@@ -11,7 +11,7 @@ use chrono::Local;
 use renpy_translator_core::config::{AppPaths, AppThemeMode, THEME_SETTING_KEY, read_setting};
 use renpy_translator_core::providers;
 use renpy_translator_core::updates::prune_updates;
-use tauri::{Manager, WindowEvent};
+use tauri::{Emitter, Manager, WindowEvent};
 
 use commands::{AppState, BackendState};
 
@@ -105,6 +105,7 @@ fn main() {
                 let state = window.state::<AppState>();
                 if state.busy.load(Ordering::SeqCst) {
                     api.prevent_close();
+                    let _ = window.emit("close-blocked", ());
                 }
             }
         })

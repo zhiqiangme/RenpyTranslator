@@ -125,9 +125,9 @@ pub fn apply_dwm_chrome(window: &WebviewWindow, dark: bool) {
     const DWMWA_BORDER_COLOR: u32 = 34;
     const DWMWCP_ROUND: i32 = 2;
 
-    // 与前端 CSS 外框描边一致（COLORREF 格式为 0x00BBGGRR）
-    const DARK_BORDER_COLORREF: u32 = 0x0035_2D2D; // #2D2D35
-    const LIGHT_BORDER_COLORREF: u32 = 0x00DD_D5D0; // #D0D5DD
+    // 与前端 CSS 外框描边令牌一致（COLORREF 格式为 0x00BBGGRR）
+    const DARK_BORDER_COLORREF: u32 = 0x0035_2C29; // #292C35 (--border)
+    const LIGHT_BORDER_COLORREF: u32 = 0x00DD_D3CD; // #CDD3DD (--border-strong)
 
     let Ok(hwnd) = window.hwnd() else {
         return;

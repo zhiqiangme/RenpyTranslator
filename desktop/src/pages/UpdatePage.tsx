@@ -10,11 +10,12 @@ import {
   PageHeader,
   SectionTitle,
 } from '@/components/ui/primitives';
-import type { ReleaseInfo, UpdateProgress } from '@/lib/types';
+import type { BusyTask, ReleaseInfo, UpdateProgress } from '@/lib/types';
 import { formatBytes } from '@/lib/utils';
 
 export interface UpdatePageProps {
   busy: boolean;
+  busyTask: BusyTask | null;
   managerVersion: string;
   resourceVersion: string;
   release: ReleaseInfo | null;
@@ -26,6 +27,7 @@ export interface UpdatePageProps {
 
 export function UpdatePage({
   busy,
+  busyTask,
   managerVersion,
   resourceVersion,
   release,
@@ -34,7 +36,7 @@ export function UpdatePage({
   onCheckUpdate,
   onApplyUpdate,
 }: UpdatePageProps) {
-  const showNotes = Boolean(release?.notes && release.notes.startsWith('# '));
+  const showNotes = Boolean(release?.available && release.notes);
   const percent =
     updateProgress && updateProgress.total && updateProgress.total > 0
       ? Math.min(100, Math.round((updateProgress.downloaded / updateProgress.total) * 100))
@@ -72,13 +74,18 @@ export function UpdatePage({
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5">
-          <Button disabled={busy} onClick={onCheckUpdate}>
+          <Button
+            disabled={busy}
+            loading={busyTask === 'check-update'}
+            onClick={onCheckUpdate}
+          >
             <RefreshCw className="h-3.5 w-3.5" />
             检查 GitHub 更新
           </Button>
           <Button
             variant="primary"
             disabled={busy || !release?.available}
+            loading={busyTask === 'apply-update'}
             onClick={onApplyUpdate}
           >
             <Download className="h-3.5 w-3.5" />
