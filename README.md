@@ -4,7 +4,7 @@ Windows x64 桌面程序：用图形界面安装、升级和卸载汉化，配�
 
 ## 运行
 
-两种方式，任选其一。发行包包含 .NET 运行环境，使用者无需安装 Python、PowerShell 7 或 .NET SDK。
+两种方式，任选其一。桌面程序基于 **Tauri 2（Rust + Edge WebView2）** 构建，体积小巧，无需安装 Python、PowerShell 7 或 .NET 运行时（Windows 10/11 通常已自带系统级 WebView2）。
 
 - **安装包（推荐）**：下载 `RenpyTranslator-Setup-win-x64.exe` 双击安装。安装到 `%LOCALAPPDATA%\Programs\RenpyTranslator`，无需管理员权限，可选开始菜单与桌面快捷方式。卸载不会删除 `%LOCALAPPDATA%\RenpyTranslator` 中的配置、缓存、译文与备份。
 - **绿色版**：下载 `RenpyTranslator-win-x64.zip`，完整解压到当前用户可写的目录，双击 `RenpyTranslator.exe`。保留同目录的 `Resources` 和 `RenpyTranslator.Updater.exe`。
@@ -51,6 +51,8 @@ Windows x64 桌面程序：用图形界面安装、升级和卸载汉化，配�
 | 位置 | 内容 |
 | --- | --- |
 | `games.json` | 已添加游戏目录 |
+| `settings.json` | 外观主题（跟随系统 / 浅色 / 深色）与界面提示开关 |
+| `providers.cache.json` | 远程同步的服务商与模型清单缓存 |
 | `backups/<操作编号>/` | 修改前文件，`target.txt` 标明游戏根目录 |
 | `updates/<操作编号>/previous/` | 软件更新前版本备份 |
 | `tests/<编号>/` | 自检生成的模拟游戏目录及其备份（不占用 `backups`），保留最近 4 份 |
@@ -78,29 +80,32 @@ Windows x64 桌面程序：用图形界面安装、升级和卸载汉化，配�
 
 ## 开发与发布
 
-需要 Windows 和 .NET 10 SDK。开发构建：
+需要 Windows、Rust 工具链（`x86_64-pc-windows-msvc`）、MSVC Build Tools 与 Node.js / pnpm。开发运行与构建：
 
 ```powershell
-dotnet build desktop/Translator/Translator.csproj -c Release
+pnpm --dir desktop install
+pnpm --dir desktop tauri dev
+# 仅运行 Rust 核心与更新器单元测试
+cargo test --manifest-path desktop/src-tauri/Cargo.toml --workspace
 ```
 
-应用图标由 `packaging/make-icon.py` 从 `desktop/Translator/Assets/app-icon.png` 生成 `Assets/app.ico`（纯标准库，自行解码 PNG，四角裁圆角并按 16-256 七档尺寸独立抗锯齿）。替换素材后重新运行该脚本即可，无需改动工程文件；第三个可选参数为圆角比例（0-0.5，默认 0.2，传 0 恢复直角）。
+应用图标由 `packaging/make-icon.py` 从 `desktop/src-tauri/icons/app-icon.png` 生成 `icon.ico` 及 Tauri 所需的 PNG 档位（纯标准库，自行解码 PNG，四角裁圆角并按 16-256 七档尺寸独立抗锯齿）。替换素材后重新运行该脚本即可，无需改动工程文件；第三个可选参数为圆角比例（0-0.5，默认 0.2，传 0 恢复直角）。
 
-生成自包含发行包并执行隔离测试：
+生成发行包并执行隔离测试：
 
 ```powershell
 ./packaging/Publish.ps1
 # 指定版本（省略时取 packaging/version.txt 的值）
-./packaging/Publish.ps1 -Version 26.10.1
+./packaging/Publish.ps1 -Version 26.11.27
 # 需要保留解包后的 EXE 时
 ./packaging/Publish.ps1 -KeepStage
 # 只出 ZIP、不编译安装包时
 ./packaging/Publish.ps1 -SkipInstaller
 ```
 
-输出在 `dist`，包括 ZIP、安装包 `RenpyTranslator-Setup-win-x64.exe` 与各自的 SHA-256 校验文件。安装包由 Inno Setup 6 编译（脚本 `packaging/installer.iss`，本机与 GitHub Actions 的 windows-latest 均已预装），安装到用户目录、无需管理员权限。构建用的暂存目录会在结束时自动回收，加 `-KeepStage` 可保留。测试仅操作 `%LOCALAPPDATA%/RenpyTranslator/tests` 下模拟游戏目录，API 测试使用本机模拟服务，不打开游戏、不调用真实模型。
+输出在 `dist`，包括便携 ZIP、安装包 `RenpyTranslator-Setup-win-x64.exe` 与各自的 SHA-256 校验文件。安装包由 Inno Setup 6 编译（脚本 `packaging/installer.iss`，本机与 GitHub Actions 的 windows-latest 均已预装），安装到用户目录、无需管理员权限。构建用的暂存目录会在结束时自动回收，加 `-KeepStage` 可保留。单元测试使用临时目录与本机回环模拟 HTTP 服务，不打开游戏、不调用真实模型。
 
-默认版本来源是 `packaging/version.txt`，开发构建也读取该文件。发布脚本通过 `-p:Version` 注入程序集，并同步发行暂存目录的资源版本；参数或 `v*` 标签覆盖版本时，不改仓库内的默认版本文件。推送 `v*` 标签会自动构建、测试并发布 Release。本地提交不会自动发布，需另行推送标签。
+默认版本来源是 `packaging/version.txt`，开发构建也读取该文件。发布脚本通过 `RENPY_TRANSLATOR_VERSION` 环境变量注入二进制，并同步发行暂存目录的资源版本；参数或 `v*` 标签覆盖版本时，不改仓库内的默认版本文件。推送 `v*` 标签会自动构建、测试并发布 Release。本地提交不会自动发布，需另行推送标签。
 
 ## 旧版归档
 
@@ -114,7 +119,7 @@ dotnet build desktop/Translator/Translator.csproj -c Release
 
 沿用项目 [LICENSE](LICENSE)。本项目是第三方翻译模组，与游戏开发商无关，请支持正版游戏。
 
-Markdown 解析使用开源 [Markdig](https://github.com/xoofx/markdig)（BSD-2-Clause）；其许可证随发行包置于 `Resources/licenses/Markdig-LICENSE.txt`。
+桌面框架与前端界面使用 [Tauri 2](https://v2.tauri.app/)（MIT / Apache-2.0）、React、Tailwind CSS、Radix UI 与 [react-markdown](https://github.com/remarkjs/react-markdown)（MIT）等开源项目。
 
 ## 免责声明
 

@@ -10,9 +10,23 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-dotnet@v4
+      - uses: pnpm/action-setup@v4
         with:
-          dotnet-version: '10.0.x'
+          version: 12
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'pnpm'
+          cache-dependency-path: desktop/pnpm-lock.yaml
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: desktop/src-tauri
+      - name: Install frontend dependencies
+        shell: pwsh
+        run: pnpm --dir desktop install --frozen-lockfile
       - name: Install Inno Setup 6
         shell: pwsh
         run: |

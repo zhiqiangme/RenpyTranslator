@@ -1,8 +1,8 @@
-param([string]$OutputDirectory = "", [string]$Version = "", [switch]$SkipTests, [switch]$SkipInstaller, [switch]$KeepStage)
+﻿param([string]$OutputDirectory = "", [string]$Version = "", [switch]$SkipTests, [switch]$SkipInstaller, [switch]$KeepStage)
 $ErrorActionPreference = "Stop"
 $repo = Split-Path -Parent $PSScriptRoot
-# 版本号唯一来源：packaging/version.txt。手动打包默认取它，CI 打 v* 标签（如 v26.9.11）时由标签覆盖。
-# 该值经 -p:Version 注入程序集，因此管理器版本与内置资源版本必然一致，无需人工对齐。
+# 版本号唯一来源：packaging/version.txt。手动打包默认取它，CI 打 v* 标签（如 v26.11.26）时由标签覆盖。
+# 该值经 RENPY_TRANSLATOR_VERSION 环境变量注入二进制，同时写入 Resources/version.txt，保证必然一致。
 $versionFile = Join-Path $PSScriptRoot "version.txt"
 if (-not $Version) {
     if (-not (Test-Path -LiteralPath $versionFile)) { throw "缺少版本文件：$versionFile" }
@@ -14,32 +14,94 @@ if (-not $OutputDirectory) { $OutputDirectory = Join-Path $repo "dist" }
 $output = [IO.Path]::GetFullPath($OutputDirectory)
 # 使用独立暂存目录，避免旧产物混入发行包。目录统一在收尾的 finally 中回收。
 $stage = Join-Path $output ("stage-" + [guid]::NewGuid().ToString("N"))
-$helper = Join-Path $output ("helper-" + [guid]::NewGuid().ToString("N"))
+$desktopDir = Join-Path $repo "desktop"
+$cargoManifest = Join-Path $desktopDir "src-tauri/Cargo.toml"
+$releaseDir = Join-Path $desktopDir "src-tauri/target/release"
+
 try {
     New-Item -ItemType Directory -Path $stage -Force | Out-Null
-    dotnet publish (Join-Path $repo "desktop/Translator/Translator.csproj") -c Release -r win-x64 --self-contained true "-p:Version=$Version" -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:DebugType=None -o $stage
-    if ($LASTEXITCODE -ne 0) { throw "管理器构建失败" }
-    # 参数或标签覆盖版本时，仅同步发行暂存资源，不改仓库内的默认版本文件。
-    [IO.File]::WriteAllText((Join-Path $stage "Resources/version.txt"), "$Version`n", [Text.UTF8Encoding]::new($false))
-    dotnet publish (Join-Path $repo "desktop/Updater/Updater.csproj") -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:DebugType=None -o $helper
-    if ($LASTEXITCODE -ne 0) { throw "更新器构建失败" }
-    Copy-Item -LiteralPath (Join-Path $helper "RenpyTranslator.Updater.exe") -Destination $stage
+
+    # 1. 构建 React + Vite 前端产物至 desktop/dist（供 Tauri 嵌入二进制）
+    $tscScript = Join-Path $desktopDir "node_modules/typescript/bin/tsc"
+    $viteScript = Join-Path $desktopDir "node_modules/vite/bin/vite.js"
+    if (-not (Test-Path -LiteralPath $viteScript)) {
+        throw "未找到前端依赖，请先在 desktop 目录执行 pnpm install"
+    }
+    Push-Location $desktopDir
+    try {
+        & node $tscScript --noEmit
+        if ($LASTEXITCODE -ne 0) { throw "前端 TypeScript 类型检查失败" }
+        & node $viteScript build
+        if ($LASTEXITCODE -ne 0) { throw "前端构建失败" }
+    }
+    finally {
+        Pop-Location
+    }
+
+    # 2. 构建 Tauri 2 主程序与独立轻量更新器（均编译为单文件原生 exe）
+    $prevVersion = $env:RENPY_TRANSLATOR_VERSION
+    $prevTauriConfig = $env:TAURI_CONFIG
+    $env:RENPY_TRANSLATOR_VERSION = $Version
+    $env:TAURI_CONFIG = '{"version":"' + $Version + '"}'
+    try {
+        if (-not $SkipTests) {
+            & cargo test --manifest-path $cargoManifest --workspace
+            if ($LASTEXITCODE -ne 0) { throw "Rust 核心与更新器单元测试失败" }
+        }
+        # 主程序必须启用 custom-protocol 特性以将 desktop/dist 内嵌为自定义协议资源（而非 devUrl）。
+        & cargo build --manifest-path $cargoManifest --release -p renpy-translator-app --features custom-protocol
+        if ($LASTEXITCODE -ne 0) { throw "管理器构建失败" }
+        & cargo build --manifest-path $cargoManifest --release -p renpy-translator-updater
+        if ($LASTEXITCODE -ne 0) { throw "更新器构建失败" }
+    }
+    finally {
+        if ($null -eq $prevVersion) { Remove-Item Env:RENPY_TRANSLATOR_VERSION -ErrorAction SilentlyContinue }
+        else { $env:RENPY_TRANSLATOR_VERSION = $prevVersion }
+        if ($null -eq $prevTauriConfig) { Remove-Item Env:TAURI_CONFIG -ErrorAction SilentlyContinue }
+        else { $env:TAURI_CONFIG = $prevTauriConfig }
+    }
+
+    # 3. 组装发行暂存目录（与旧版 WPF 发行结构严格一致，保证老版应用内更新器可无痛热升级）
+    Copy-Item -LiteralPath (Join-Path $releaseDir "RenpyTranslator.exe") -Destination $stage -Force
+    Copy-Item -LiteralPath (Join-Path $releaseDir "renpy-translator-updater.exe") -Destination (Join-Path $stage "RenpyTranslator.Updater.exe") -Force
+
+    $resRoot = Join-Path $stage "Resources"
+    $resGame = Join-Path $resRoot "game"
+    $resBundled = Join-Path $resRoot "translations/camp-buddy-scoutmaster"
+    New-Item -ItemType Directory -Path $resGame, $resBundled -Force | Out-Null
+
+    Get-ChildItem -LiteralPath (Join-Path $repo "game") -Filter "*.rpy" -Recurse | ForEach-Object {
+        $rel = [IO.Path]::GetRelativePath((Join-Path $repo "game"), $_.FullName)
+        $dest = Join-Path $resGame $rel
+        New-Item -ItemType Directory -Path (Split-Path -Parent $dest) -Force | Out-Null
+        Copy-Item -LiteralPath $_.FullName -Destination $dest -Force
+    }
+    # 只发布明确内置的游戏译文，绝不按整个 translations 目录递归收集私人汉化包。
+    Get-ChildItem -LiteralPath (Join-Path $repo "translations/camp-buddy-scoutmaster") -Filter "*.jsonl" | ForEach-Object {
+        Copy-Item -LiteralPath $_.FullName -Destination $resBundled -Force
+    }
+    foreach ($file in @("config.default.json", "providers.json", "LICENSE")) {
+        Copy-Item -LiteralPath (Join-Path $repo $file) -Destination $resRoot -Force
+    }
+    [IO.File]::WriteAllText((Join-Path $resRoot "version.txt"), "$Version`n", [Text.UTF8Encoding]::new($false))
+
+    # 4. 对打包好的发行产物执行烟雾自检与更新器自检
     if (-not $SkipTests) {
         $test = Start-Process -FilePath (Join-Path $stage "RenpyTranslator.exe") -ArgumentList "--self-test" -PassThru -Wait -WindowStyle Hidden
-        if ($test.ExitCode -ne 0) { throw "自检失败，请查看 LocalAppData/RenpyTranslator/self-test.log" }
+        if ($test.ExitCode -ne 0) { throw "管理器自检失败，请查看 LocalAppData/RenpyTranslator/self-test.log" }
         $updaterTest = Start-Process -FilePath (Join-Path $stage "RenpyTranslator.Updater.exe") -ArgumentList "--self-test" -PassThru -Wait -WindowStyle Hidden
         if ($updaterTest.ExitCode -ne 0) { throw "更新器自检失败，请查看 LocalAppData/RenpyTranslator/updater-test.log" }
     }
+
+    # 5. 打包便携 ZIP + SHA-256（应用内更新器的下载源）
     $zip = Join-Path $output "RenpyTranslator-win-x64.zip"
     Compress-Archive -Path (Join-Path $stage "*") -DestinationPath $zip -Force
     $hash = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant()
     [IO.File]::WriteAllText("$zip.sha256", "$hash  RenpyTranslator-win-x64.zip`n", [Text.UTF8Encoding]::new($false))
     Write-Output "Release: $zip"
-    # 安装包：从同一份暂存目录编译单文件安装程序。ZIP 仍是应用内更新器的下载源，
-    # 安装包只是首次安装的便捷入口，两者随同一次构建产出，保证内容一致。
+
+    # 6. 编译单文件 Inno Setup 安装程序
     if (-not $SkipInstaller) {
-        # ISCC 定位：优先 ISCC 环境变量（CI 装完 Inno Setup 后会写入），其次 PATH，最后常见安装目录。
-        # 本机装在 Program Files，choco/CI 常装在 Program Files (x86)，两处都要覆盖。
         $iscc = $env:ISCC
         if (-not $iscc) { $iscc = (Get-Command iscc.exe -ErrorAction SilentlyContinue).Source }
         if (-not $iscc) {
@@ -57,12 +119,9 @@ try {
     }
 }
 finally {
-    # 暂存目录只在本次运行内有意义：单次约 226MB(stage) + 71MB(helper)，
-    # 不回收会逐次堆积（曾累积到 1.55GB）。这里直接删除而不过回收站 —— 内容是可由本脚本再生的
-    # 构建产物，走回收站只是把堆积位置从 dist 换到回收站。需要留档时加 -KeepStage。
     if (-not $KeepStage) {
-        foreach ($dir in @($stage, $helper)) {
-            if ($dir -and (Test-Path -LiteralPath $dir)) { Remove-Item -LiteralPath $dir -Recurse -Force -ErrorAction SilentlyContinue }
+        if ($stage -and (Test-Path -LiteralPath $stage)) {
+            Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction SilentlyContinue
         }
     }
 }

@@ -15,13 +15,13 @@ AppVerName={#AppName} {#Version}
 VersionInfoVersion={#Version}
 AppPublisher=zhiqiangme
 AppUpdatesURL=https://github.com/zhiqiangme/RenpyTranslator
-; 应用内更新器以普通权限直接替换安装目录下的文件（见 desktop/Translator/Updates.cs），
+; 应用内更新器以普通权限直接替换安装目录下的文件（见 desktop/src-tauri/crates/core/src/updates.rs），
 ; 因此必须安装到用户可写目录（等同 VS Code 用户版安装模式），全程无需管理员权限。
 PrivilegesRequired=lowest
 DefaultDirName={localappdata}\Programs\RenpyTranslator
 ; 对应管理器单实例互斥体 Local\RenpyTranslator.Desktop：安装/卸载前要求先退出程序。
 AppMutex=RenpyTranslator.Desktop
-SetupIconFile=..\desktop\Translator\Assets\app.ico
+SetupIconFile=..\desktop\src-tauri\icons\icon.ico
 OutputDir={#OutputDir}
 OutputBaseFilename=RenpyTranslator-Setup-win-x64
 UninstallDisplayName={#AppName}
@@ -30,7 +30,6 @@ UninstallDisplayIcon={app}\RenpyTranslator.exe
 ArchitecturesAllowed=x64
 WizardStyle=modern
 DisableProgramGroupPage=yes
-; 两个自包含 .NET 单文件包含大量重复的运行时字节，solid + lzma2/max 去重后体积收益明显。
 Compression=lzma2/max
 SolidCompression=yes
 
@@ -69,7 +68,7 @@ Name: "desktopicon"; Description: "创建桌面快捷方式(&D)"; GroupDescripti
 ; 覆盖安装前清空内置资源目录：安装包只新增和覆盖文件，不会删除新版已不包含的旧资源。
 ; 残留的旧 JSONL 会被内置译文安装一起合并，造成重复原文校验失败或混入过期译文。
 ; 该目录只存放随包资源，用户配置与缓存位于 %LOCALAPPDATA%\RenpyTranslator 和游戏目录，不受影响；
-; 应用内更新器对同一目录有相同的清理（见 desktop/Updater/Program.cs）。
+; 应用内更新器对同一目录有相同的清理（见 desktop/src-tauri/crates/updater/src/main.rs）。
 Type: filesandordirs; Name: "{app}\Resources"
 
 [Files]

@@ -18,8 +18,9 @@ from pathlib import Path
 
 ICO_SIZES = (16, 24, 32, 48, 64, 128, 256)
 
-DEFAULT_SOURCE = Path("desktop/Translator/Assets/app-icon.png")
-DEFAULT_TARGET = Path("desktop/Translator/Assets/app.ico")
+DEFAULT_SOURCE = Path("desktop/src-tauri/icons/app-icon.png")
+DEFAULT_TARGET = Path("desktop/src-tauri/icons/icon.ico")
+TAURI_PNG_SPECS = (("32x32.png", 32), ("128x128.png", 128), ("128x128@2x.png", 256), ("icon.png", 256))
 
 # 各颜色类型的通道数
 _CHANNELS = {0: 1, 2: 3, 3: 1, 4: 2, 6: 4}
@@ -259,6 +260,13 @@ def main():
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_bytes(encode_ico(images))
     print("已写入 %s（%d 字节，含 %d 种尺寸）" % (target, target.stat().st_size, len(ICO_SIZES)))
+
+    # 同步生成 Tauri 2 所需的 PNG 图标档位（仅在默认输出目录存在时）
+    by_size = dict(images)
+    for filename, sz in TAURI_PNG_SPECS:
+        png_path = target.parent / filename
+        png_path.write_bytes(by_size[sz])
+        print("已写入 %s（%d × %d）" % (png_path, sz, sz))
 
 
 if __name__ == "__main__":
