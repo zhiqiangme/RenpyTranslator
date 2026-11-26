@@ -29,7 +29,8 @@ def load_functions():
         "_live_translator_apply_provider_options", "_live_translator_config_number",
         "_live_translator_error_text", "_live_translator_fail_batch",
         "_live_translator_take_batch", "_live_translator_work_once", "_live_translator_split_batch",
-        "_live_translator_toggle", "_live_translator_show_status", "_live_translator_process_batch",
+        "_live_translator_toggle", "_live_translator_escape_renpy_text", "_live_translator_status_snapshot",
+        "_live_translator_show_status", "_live_translator_toggle_hud", "_live_translator_process_batch",
         "_live_translator_finish_batch", "_LiveTranslatorContentError",
         "_live_translator_accepts_end_animation", "_live_translator_uses_anthropic",
         "_live_translator_anthropic_payload", "_live_translator_anthropic_text",
@@ -579,6 +580,29 @@ class RuntimeTests(unittest.TestCase):
         self.run_one_batch()
         finish.assert_not_called()
         fail.assert_called_once()
+
+    def test_hud_snapshot_escapes_renpy_markup_and_toggles_cleanly(self):
+        self.scope["renpy"].is_init_phase = lambda: False
+        self.scope["_live_translator_config"]["model"] = "gpt-test-[v1]"
+        self.http_error_response(
+            400,
+            json.dumps({"error": {"message": 'Bad JSON {"field": [1]}'}})
+        )
+        self.scope["_live_translator_enqueue"]("Hello")
+        self.run_one_batch()
+
+        snap = self.scope["_live_translator_status_snapshot"]()
+        self.assertTrue(snap["ready"])
+        self.assertEqual(snap["headline"], "运行中")
+        self.assertEqual(snap["model"], "gpt-test-[[v1]")
+        self.assertIn('{{"field": [[1]}', snap["detail"])
+
+        toggle_hud = self.scope["_live_translator_toggle_hud"]
+        self.assertTrue(toggle_hud())
+        self.assertTrue(self.scope["_live_translator_state"]["hud_visible"])
+        self.assertFalse(toggle_hud())
+        self.assertFalse(self.scope["_live_translator_state"]["hud_visible"])
+        self.scope["renpy"].restart_interaction.assert_called()
 
 
 if __name__ == "__main__":

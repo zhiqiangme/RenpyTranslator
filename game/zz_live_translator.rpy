@@ -150,7 +150,8 @@ init 999 python:
     _live_translator_state = _live_translator_plain_dict(
         generation=0,
         request_count=0,
-        success_count=0
+        success_count=0,
+        hud_visible=False
     )
     _live_translator_previous_replace_text = config.replace_text
     _live_translator_previous_say_menu_text_filter = (
@@ -1170,8 +1171,18 @@ init 999 python:
                 if generation != _live_translator_state["generation"]:
                     return
                 _live_translator_fail_batch(batch, error)
-                if all(source in _live_translator_pending or source in _live_translator_retry_after for source in batch):
-                    return
+                still_waiting = all(
+                    source in _live_translator_pending or source in _live_translator_retry_after
+                    for source in batch
+                )
+                need_hud_refresh = (
+                    not _live_translator_pending
+                    or _live_translator_state.get("hud_visible", False)
+                )
+            if still_waiting:
+                if need_hud_refresh and not renpy.is_init_phase():
+                    renpy.invoke_in_main_thread(renpy.restart_interaction)
+                return
         else:
             with _live_translator_lock:
                 if generation != _live_translator_state["generation"]:
@@ -1397,35 +1408,100 @@ init 999 python:
         renpy.notify(u"实时翻译：已开启" if enabled else u"实时翻译：已关闭")
         _live_translator_refresh()
 
-    def _live_translator_show_status():
-        if not _live_translator_config.get("enabled", True):
-            status_message = u"实时翻译已关闭"
-        elif not _live_translator_api_key():
-            status_message = u"实时翻译：请填写 API Key"
-        elif not _live_translator_runtime_api_ready():
-            status_message = u"实时翻译：请填写模型名称"
+    def _live_translator_escape_renpy_text(value):
+        # 转义花括号与方括号，避免报错 JSON 或模型名称触发 Ren'Py 文本标签与变量插值异常。
+        return (
+            _live_translator_to_text(value)
+            .replace(u"{", u"{{")
+            .replace(u"[", u"[[")
+        )
+
+    def _live_translator_status_snapshot():
+        enabled = bool(_live_translator_config.get("enabled", True))
+        has_key = bool(_live_translator_api_key())
+        api_ready = bool(_live_translator_runtime_api_ready()) if (enabled and has_key) else False
+        raw_model = _live_translator_to_text(_live_translator_config.get("model", "") or u"—")
+
+        if not enabled:
+            headline = u"已关闭"
+            summary = u"实时翻译已关闭"
+        elif not has_key:
+            headline = u"缺少密钥"
+            summary = u"实时翻译：请填写 API Key"
+        elif not api_ready:
+            headline = u"缺少模型"
+            summary = u"实时翻译：请填写模型名称"
         else:
-            with _live_translator_lock:
-                status_message = u"实时翻译：预翻译 %d 条，缓存 %d 条，请求 %d 次" % (
-                    _live_translator_pretranslated_count,
-                    _live_translator_runtime_cache_count + _live_translator_state["success_count"],
-                    _live_translator_state["request_count"]
-                )
-                counts = {u"等待重试": len(_live_translator_retry_after), u"处理中": len(_live_translator_pending)}
-                detail = u""
-                for source, (_, kind, message) in _live_translator_failures.items():
-                    if not detail and kind in ("temporary", "invalid", "error"):
-                        detail = message
-                    if source in _live_translator_pending or source in _live_translator_retry_after:
-                        continue
-                    label = {"refused": u"服务商拒绝", "echo": u"模型返回原文"}.get(kind, u"其他失败")
-                    counts[label] = counts.get(label, 0) + 1
-                for label in (u"处理中", u"等待重试", u"服务商拒绝", u"模型返回原文", u"其他失败"):
-                    if counts.get(label):
-                        status_message += u"，%s %d 条" % (label, counts[label])
-                if detail:
-                    status_message += u"（%s）" % detail[:120]
-        renpy.notify(status_message)
+            headline = u"运行中"
+            summary = u""
+
+        with _live_translator_lock:
+            pretranslated_total = _live_translator_pretranslated_count
+            cache_total = (
+                _live_translator_runtime_cache_count
+                + _live_translator_state.get("success_count", 0)
+            )
+            request_total = _live_translator_state.get("request_count", 0)
+            pending_count = len(_live_translator_pending)
+            retry_count = len(_live_translator_retry_after)
+            counts = _live_translator_plain_dict()
+            counts[u"处理中"] = pending_count
+            counts[u"等待重试"] = retry_count
+            summary_detail = u""
+            hud_detail = u""
+            for source, (_, kind, message) in _live_translator_failures.items():
+                msg_text = _live_translator_to_text(message)
+                if not summary_detail and kind in ("temporary", "invalid", "error"):
+                    summary_detail = msg_text
+                if not hud_detail and msg_text:
+                    hud_detail = msg_text
+                if source in _live_translator_pending or source in _live_translator_retry_after:
+                    continue
+                label = {"refused": u"服务商拒绝", "echo": u"模型返回原文"}.get(kind, u"其他失败")
+                counts[label] = counts.get(label, 0) + 1
+
+        extra_parts = []
+        for label in (u"处理中", u"等待重试", u"服务商拒绝", u"模型返回原文", u"其他失败"):
+            if counts.get(label):
+                extra_parts.append(u"%s %d 条" % (label, counts[label]))
+
+        if not summary:
+            summary = u"实时翻译：预翻译 %d 条，缓存 %d 条，请求 %d 次" % (
+                pretranslated_total,
+                cache_total,
+                request_total
+            )
+            for item in extra_parts:
+                summary += u"，" + item
+            if summary_detail:
+                summary += u"（%s）" % summary_detail[:120]
+
+        active_detail = summary_detail or hud_detail
+        return _live_translator_plain_dict(
+            enabled=enabled,
+            ready=bool(enabled and has_key and api_ready),
+            headline=headline,
+            model=_live_translator_escape_renpy_text(raw_model),
+            pretranslated=pretranslated_total,
+            cached=cache_total,
+            requests=request_total,
+            pending=pending_count,
+            retrying=retry_count,
+            extra_text=_live_translator_escape_renpy_text(u" · ".join(extra_parts)),
+            detail=_live_translator_escape_renpy_text(active_detail[:280]) if active_detail else u"",
+            summary=summary
+        )
+
+    def _live_translator_show_status():
+        renpy.notify(_live_translator_status_snapshot()["summary"])
+
+    def _live_translator_toggle_hud():
+        with _live_translator_lock:
+            visible = not _live_translator_state.get("hud_visible", False)
+            _live_translator_state["hud_visible"] = visible
+        if not renpy.is_init_phase():
+            renpy.restart_interaction()
+        return visible
 
     def _live_translator_apply_font():
         font_path = _live_translator_config.get("font", "")
@@ -1558,5 +1634,74 @@ init 999 python:
 
 
 screen live_translator_hotkeys():
+    zorder 200
+    style_prefix "empty"
     key "K_F9" action Function(_live_translator_toggle)
-    key "K_F10" action Function(_live_translator_show_status)
+    key "K_F10" action Function(_live_translator_toggle_hud)
+
+    $ _lt_hud_open = _live_translator_state.get("hud_visible", False)
+    $ _lt_hud_font = _live_translator_font_path(None)
+
+    if _lt_hud_open:
+        $ _lt_snap = _live_translator_status_snapshot()
+        $ _lt_badge_color = "#34d399" if _lt_snap["ready"] else ("#9ca3af" if not _lt_snap["enabled"] else "#fbbf24")
+        frame:
+            xalign 0.985
+            yalign 0.025
+            xmaximum 430
+            background Solid("#14171fe8")
+            xpadding 16
+            ypadding 14
+            vbox:
+                spacing 8
+                hbox:
+                    xfill True
+                    hbox:
+                        spacing 8
+                        yalign 0.5
+                        text u"实时翻译状态" font _lt_hud_font size 16 bold True color "#f3f4f6"
+                        text _lt_snap["headline"] font _lt_hud_font size 13 bold True color _lt_badge_color yalign 0.5
+                    hbox:
+                        xalign 1.0
+                        spacing 6
+                        yalign 0.5
+                        button:
+                            background Solid("#262b38")
+                            hover_background Solid("#343b4d")
+                            xpadding 8
+                            ypadding 3
+                            action Function(_live_translator_toggle)
+                            text (u"关闭 F9" if _lt_snap["enabled"] else u"开启 F9") font _lt_hud_font size 12 color "#d1d5db"
+                        button:
+                            background Solid("#262b38")
+                            hover_background Solid("#343b4d")
+                            xpadding 8
+                            ypadding 3
+                            action Function(_live_translator_toggle_hud)
+                            text u"收起 F10" font _lt_hud_font size 12 color "#d1d5db"
+
+                text (u"模型：" + _lt_snap["model"]) font _lt_hud_font size 13 color "#cbd5e1"
+                text (u"预翻译 %d 条 · 缓存 %d 条 · 请求 %d 次" % (_lt_snap["pretranslated"], _lt_snap["cached"], _lt_snap["requests"])) font _lt_hud_font size 13 color "#e2e8f0"
+
+                if _lt_snap["extra_text"]:
+                    text (u"队列：" + _lt_snap["extra_text"]) font _lt_hud_font size 13 color "#fcd34d"
+
+                if _lt_snap["detail"]:
+                    frame:
+                        xfill True
+                        background Solid("#0b0d13d9")
+                        xpadding 10
+                        ypadding 8
+                        text (u"最近诊断：" + _lt_snap["detail"]) font _lt_hud_font size 12 color "#fca5a5"
+
+                text u"提示：F9 切换实时翻译 · F10 显示或隐藏此面板" font _lt_hud_font size 11 color "#94a3b8"
+    elif _live_translator_config.get("enabled", True) and len(_live_translator_pending) > 0:
+        button:
+            xalign 0.985
+            yalign 0.02
+            background Solid("#14171fcc")
+            hover_background Solid("#1f2433e6")
+            xpadding 10
+            ypadding 5
+            action Function(_live_translator_toggle_hud)
+            text (u"翻译中 · %d" % len(_live_translator_pending)) font _lt_hud_font size 13 color "#93c5fd"
