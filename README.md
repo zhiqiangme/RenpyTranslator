@@ -109,9 +109,10 @@ cargo test --manifest-path desktop/src-tauri/Cargo.toml --workspace
 
 ## 旧版归档
 
-旧版 PowerShell 入口及中英文说明已原样移入 `archive/legacy-scripts`，包含归档哈希，不删除。该目录用于保留历史实现；旧脚本仍依赖原根目录布局，不应直接在归档目录运行。
+- `archive/legacy-scripts`：旧版 PowerShell 入口及中英文说明，原样归档并附 `SHA256SUMS.txt`；旧脚本依赖原根目录布局，不应直接在归档目录运行。
+- `archive/legacy-wpf`：旧版 .NET 10 WPF 桌面管理器、更新器（`Translator`、`Updater`）及清理脚本，原样归档（不含 `bin/`、`obj/`）并附 `SHA256SUMS.txt`；工程相对路径仍按旧 `desktop/` 布局设计，仅作历史参考。
 
-`game`、`translations` 继续作为新版资源使用；`tools` 保留开发用途。旧版入口如上段所述只保留在归档目录，不再另设译文备份目录；`backups` 保存历史快照与归档包，被 `.gitignore` 排除，不进入版本控制。`dist` 只保留发行 ZIP 与解包目录，发布脚本每次运行结束会自动回收自己的暂存目录。
+`game`、`translations` 继续作为新版资源使用；`tools` 保留开发用途。旧版实现只保留在 `archive/` 目录，不再另设译文备份目录；`backups` 保存历史快照与归档包，被 `.gitignore` 排除，不进入版本控制。`dist` 只保留发行产物，发布脚本每次运行结束会自动回收自己的暂存目录。
 
 现有 Camp Buddy Scoutmaster Season 译文统一位于 `translations/camp-buddy-scoutmaster/`，管理器的专属安装与译文校验只读取该游戏目录。后续其他游戏的译文应使用各自子目录。
 
