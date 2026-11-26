@@ -859,13 +859,14 @@ export function App() {
   };
 
   const handleExportCache = () => {
+    if (!loadedRoot) return;
     void runTask('export-cache', async () => {
       const dest = await saveDialog({
         defaultPath: 'cache-export.jsonl',
         filters: [{ name: 'JSONL', extensions: ['jsonl'] }],
       });
       if (dest) {
-        await api.exportCache(gameRoot, dest);
+        await api.exportCache(loadedRoot, dest);
         appendLog('缓存已导出。', 'success');
         pushToast('运行时缓存已导出', 'success');
       }
@@ -873,17 +874,18 @@ export function App() {
   };
 
   const handleClearCache = () => {
+    if (!loadedRoot) return;
     void runTask('clear-cache', async () => {
       const { confirmed } = await showNotice({
         mode: 'confirm',
         tone: 'danger',
         title: '清空缓存',
-        body: '备份并清空运行时缓存？已有预译文仍会保留。',
+        body: `备份并清空此游戏的运行时缓存？已有预译文仍会保留。\n\n${loadedRoot}`,
         confirmText: '确认清空',
       });
       if (!confirmed) return;
 
-      const nextStats = await api.clearCache(gameRoot);
+      const nextStats = await api.clearCache(loadedRoot);
       setCacheStats(nextStats);
       appendLog('缓存已备份并清空。', 'success');
       pushToast('运行时缓存已备份并清空', 'success');
