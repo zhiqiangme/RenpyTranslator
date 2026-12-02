@@ -268,8 +268,6 @@ fn full_install_repair_custom_pack_uninstall_and_dpapi() {
     fs::create_dir_all(root.join("renpy")).unwrap();
     let paths = test_paths(tmp.path());
 
-    assert_eq!(manager_version(), paths.resource_version());
-
     // 查找本机可用系统字体
     let font_dir = fonts_dir();
     let sys_font = SYSTEM_FONTS
@@ -306,6 +304,10 @@ fn full_install_repair_custom_pack_uninstall_and_dpapi() {
     // 损坏 manifest 仍可加载与修复
     let manifest = data.join("installation.json");
     let valid_manifest = fs::read_to_string(&manifest).unwrap();
+    // 发布标签可以覆盖管理器版本，此夹具安装的资源仍来自源码目录。
+    let installed = read_json_object(&manifest).unwrap();
+    assert_eq!(installed["manager_version"], manager_version());
+    assert_eq!(installed["resource_version"], paths.resource_version());
     for invalid in [
         "",
         "[]",

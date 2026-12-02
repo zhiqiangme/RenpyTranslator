@@ -150,7 +150,11 @@ fn run_smoke_self_test(paths: &AppPaths) -> bool {
     let mut log = Vec::new();
     let res: Result<(), String> = (|| {
         let ver = renpy_translator_core::config::manager_version();
-        let res_ver = paths.resource_version();
+        // 烟雾自检必须读到实际资源版本，缺失时不能回退到二进制版本。
+        let version_path = paths.resource_version_path();
+        let version_text = fs::read_to_string(&version_path)
+            .map_err(|err| format!("{}: {err}", version_path.display()))?;
+        let res_ver = version_text.trim();
         if ver != res_ver {
             return Err(format!("Version mismatch: manager={ver}, resource={res_ver}"));
         }
