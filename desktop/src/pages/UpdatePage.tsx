@@ -1,4 +1,4 @@
-import Markdown from 'react-markdown';
+import Markdown, { type ExtraProps } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { openUrl } from '@tauri-apps/plugin-opener';
 import { Download, RefreshCw, X } from 'lucide-react';
@@ -12,6 +12,34 @@ import {
 } from '@/components/ui/primitives';
 import type { BusyTask, ReleaseInfo, UpdateProgress } from '@/lib/types';
 import { formatBytes } from '@/lib/utils';
+
+type MarkdownNode = NonNullable<ExtraProps['node']>['children'][number];
+
+function rehypeReleaseNoteGroups() {
+  return ({ children }: { children: MarkdownNode[] }) => {
+    // 发布脚本在原始标签之间留空行，Markdown 列表会单独解析。只转换这种固定结构。
+    for (let index = 0; index < children.length; index += 1) {
+      const open = children[index];
+      if (open.type !== 'raw') continue;
+      const group = /^<details(?: name="(renpytranslator-v[0-9]+\.[0-9]+\.[0-9]+)")?( open)?>\r?\n<summary><strong>([\p{L}]+)<\/strong><\/summary>$/u.exec(open.value);
+      const list = children[index + 2];
+      const close = children[index + 4];
+      if (!group || list?.type !== 'element' || list.tagName !== 'ul' || close?.type !== 'raw' || close.value.trim() !== '</details>') {
+        continue;
+      }
+      const [, name = 'renpytranslator-release-notes', expanded, title] = group;
+      children.splice(index, 5, {
+        type: 'element',
+        tagName: 'details',
+        properties: { name, open: Boolean(expanded) },
+        children: [
+          { type: 'element', tagName: 'summary', properties: {}, children: [{ type: 'text', value: title }] },
+          list,
+        ],
+      });
+    }
+  };
+}
 
 export interface UpdatePageProps {
   busy: boolean;
@@ -132,7 +160,9 @@ export function UpdatePage({
           <div className="mt-4 max-h-[320px] overflow-y-auto rounded-xl bg-[var(--surface-sunken)] border border-[var(--border)] p-4 selectable release-markdown">
             <Markdown
               remarkPlugins={[remarkGfm]}
+              rehypePlugins={[rehypeReleaseNoteGroups]}
               components={{
+                summary: ({ children }) => <summary className="cursor-pointer font-semibold">{children}</summary>,
                 a: ({ href, children }) => (
                   <a
                     href={href}

@@ -107,6 +107,8 @@ cargo test --manifest-path desktop/src-tauri/Cargo.toml --workspace
 
 默认版本来源是 `packaging/version.txt`，开发构建也读取该文件。发布脚本通过 `RENPY_TRANSLATOR_VERSION` 环境变量注入二进制，并同步发行暂存目录的资源版本；参数或 `v*` 标签覆盖版本时，不改仓库内的默认版本文件。推送 `v*` 标签会自动构建、测试并发布 Release。本地提交不会自动发布，需另行推送标签。
 
+发布说明分为「新增功能」「问题修复」「其他变更」，默认展开「新增功能」，展开一组会收起同版本内的其他组。每条附有可点击的提交哈希。正文提供安装包和便携版下载链接，SHA-256 校验文件随发行附件提供。要添加版本摘要，请用附注标签，第一段写标签标题，空一行后写摘要。
+
 ## 旧版归档
 
 - `archive/legacy-scripts`：旧版 PowerShell 入口及中英文说明，原样归档并附 `SHA256SUMS.txt`；旧脚本依赖原根目录布局，不应直接在归档目录运行。
