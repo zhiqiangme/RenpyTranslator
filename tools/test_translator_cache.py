@@ -599,11 +599,10 @@ class RuntimeTests(unittest.TestCase):
         self.assertIn('{{"field": [[1]}', snap["detail"])
 
         toggle_hud = self.scope["_live_translator_toggle_hud"]
-        self.assertTrue(toggle_hud())
+        self.assertIsNone(toggle_hud())
         self.assertTrue(self.scope["_live_translator_state"]["hud_visible"])
-        self.assertFalse(toggle_hud())
+        self.assertIsNone(toggle_hud())
         self.assertFalse(self.scope["_live_translator_state"]["hud_visible"])
-        self.scope["renpy"].restart_interaction.assert_called()
 
     def test_hud_font_uses_a_loadable_fallback(self):
         self.scope["_live_translator_config"]["font"] = "custom.ttf"

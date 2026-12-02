@@ -1506,12 +1506,10 @@ init 999 python:
         renpy.notify(_live_translator_status_snapshot()["summary"])
 
     def _live_translator_toggle_hud():
+        # Ren'Py 的 Function 会将非 None 返回值作为当前对话或菜单的结果。
         with _live_translator_lock:
-            visible = not _live_translator_state.get("hud_visible", False)
-            _live_translator_state["hud_visible"] = visible
-        if not renpy.is_init_phase():
-            renpy.restart_interaction()
-        return visible
+            _live_translator_state["hud_visible"] = not _live_translator_state.get("hud_visible", False)
+        # 所有入口都使用 Function，动作完成后引擎会刷新屏幕。
 
     def _live_translator_apply_font():
         font_path = _live_translator_config.get("font", "")
