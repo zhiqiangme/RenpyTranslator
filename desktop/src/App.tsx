@@ -437,30 +437,30 @@ export function App() {
   }), [baseUrl, clearKey, draftKey, gameRoot, model, params]);
 
   const applyLoadedGame = React.useCallback(
-    (loaded: Awaited<ReturnType<typeof api.loadGame>>) => {
+    (loaded: Awaited<ReturnType<typeof api.loadGame>>, { refreshConfig = true, refreshPack = true } = {}) => {
       setGameRoot(loaded.root);
       setLoadedRoot(loaded.root);
       setGamesHistory(loaded.games_history);
       setCacheStats(loaded.cache_stats);
       setGameStatus(loaded.installation.status);
-      setCustomPackDir(loaded.installation.custom_directory);
-      setPackIndex(
-        loaded.installation.bundled ? 1 : loaded.installation.custom_pack ? 2 : 0
-      );
-      applyConfigToForm(loaded.config, catalog);
+      if (refreshPack) {
+        setCustomPackDir(loaded.installation.custom_directory);
+        setPackIndex(loaded.installation.bundled ? 1 : loaded.installation.custom_pack ? 2 : 0);
+      }
+      if (refreshConfig) applyConfigToForm(loaded.config, catalog);
       appendLog(loaded.installation.status);
     },
     [appendLog, applyConfigToForm, catalog]
   );
 
-  const confirmDiscardIfDirty = React.useCallback(async (): Promise<boolean> => {
+  const confirmDiscardIfDirty = React.useCallback(async (operation: string): Promise<boolean> => {
     if (!anyConfigDirty) return true;
     const { confirmed } = await showNotice({
       mode: 'confirm',
       tone: 'info',
       title: '放弃未保存更改？',
-      body: '重新读取或切换游戏目录将覆盖当前尚未保存的 API 与高级参数修改，是否继续？',
-      confirmText: '放弃并读取',
+      body: `${operation}会覆盖当前尚未保存的模型 API 和高级设置。是否放弃这些修改？`,
+      confirmText: '放弃修改并继续',
       cancelText: '取消',
     });
     return confirmed;
@@ -468,17 +468,18 @@ export function App() {
 
   const handleLoadGame = React.useCallback(
     async (overrideRoot?: string) => {
+      if (!(await confirmDiscardIfDirty('读取游戏配置'))) return false;
       const target = overrideRoot ?? gameRoot;
       const loaded = await api.loadGame(target);
       applyLoadedGame(loaded);
+      return true;
     },
-    [applyLoadedGame, gameRoot]
+    [applyLoadedGame, confirmDiscardIfDirty, gameRoot]
   );
 
   const handleReloadOrSelectGame = (overrideRoot?: string) => {
     void runTask('load-game', async () => {
-      if (!(await confirmDiscardIfDirty())) return;
-      await handleLoadGame(overrideRoot);
+      if (!(await handleLoadGame(overrideRoot))) return;
       pushToast('已读取游戏状态与配置', 'success');
     });
   };
@@ -491,11 +492,7 @@ export function App() {
         title: "选择 Ren'Py 游戏根目录",
       });
       if (typeof picked === 'string' && picked) {
-        if (!samePathIgnoreCase(picked, loadedRoot) && !(await confirmDiscardIfDirty())) {
-          return;
-        }
-        setGameRoot(picked);
-        await handleLoadGame(picked);
+        if (!(await handleLoadGame(picked))) return;
         pushToast('已加载所选游戏目录', 'success');
       }
     });
@@ -551,14 +548,8 @@ export function App() {
       void runTask('inspect-drop', async () => {
         const item = await api.inspectDroppedPath(firstPath);
         if (item.kind === 'game_root') {
-          if (
-            !samePathIgnoreCase(item.root, loadedRoot) &&
-            !(await confirmDiscardIfDirty())
-          ) {
-            return;
-          }
+          if (!(await handleLoadGame(item.root))) return;
           setActivePage('games');
-          await handleLoadGame(item.root);
           pushToast('已加载拖入的游戏目录', 'success');
         } else if (item.kind === 'font_file') {
           setFontPreset(CUSTOM_FONT_PRESET);
@@ -579,9 +570,7 @@ export function App() {
     [
       appendLog,
       busyTask,
-      confirmDiscardIfDirty,
       handleLoadGame,
-      loadedRoot,
       pushToast,
       runTask,
     ]
@@ -712,8 +701,9 @@ export function App() {
       });
       if (!confirmed) return;
 
+      if (purgeAll && !(await confirmDiscardIfDirty('卸载并清除游戏数据'))) return;
       const loaded = await api.uninstallMod(gameRoot, purgeAll);
-      applyLoadedGame(loaded);
+      applyLoadedGame(loaded, { refreshConfig: purgeAll });
       appendLog('汉化已卸载，原始游戏文件和存档未修改。', 'success');
       pushToast('汉化已卸载', 'success');
     });
@@ -931,10 +921,15 @@ export function App() {
   const handleRestoreBackup = (entry: BackupEntry) => {
     if (!loadedRoot) return;
     void runTask('restore-backup', async () => {
+      // 缓存快照只影响磁盘上的缓存，保留正在编辑的密钥、提示词和安装选项。
+      const affected = [...entry.files, ...entry.absent_files].map((path) => path.toLowerCase());
+      const refreshConfig = affected.includes('live_translator/config.json');
+      const refreshPack = affected.includes('live_translator/installation.json');
+      if (refreshConfig && !(await confirmDiscardIfDirty('恢复快照中的配置'))) return;
       setRestoringBackupId(entry.id);
       try {
         const res = await api.restoreBackup(loadedRoot, entry.id);
-        applyLoadedGame(res.loaded);
+        applyLoadedGame(res.loaded, { refreshConfig, refreshPack });
         setRestoreDialogOpen(false);
         const msg = `已从快照（${entry.created_at}）恢复 ${res.restored_files} 个文件的状态。`;
         appendLog(msg, 'success');
