@@ -750,6 +750,20 @@ fn providers_catalog_and_refresh_with_loopback() {
 }
 
 #[test]
+fn entered_key_only_applies_to_its_original_api_address() {
+    use renpy_translator_core::api::ApiKeyDraft;
+
+    let draft = ApiKeyDraft {
+        address: "https://A.example:443/V1/".into(),
+        value: "fixture".into(),
+    };
+    assert_eq!(draft.for_address("https://a.example/V1").unwrap(), "fixture");
+    for other in ["https://b.example/V1", "https://a.example/v1", "https://a.example:444/V1"] {
+        assert!(draft.for_address(other).is_err());
+    }
+}
+
+#[test]
 fn saved_key_only_applies_to_its_original_api_address() {
     let mut config = Map::new();
     let original = "https://api.example.invalid/v1";

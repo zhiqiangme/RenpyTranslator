@@ -7,6 +7,7 @@ import { api, errorMessage } from '@/lib/api';
 import {
   CANCELLED_ERR_MSG,
   CUSTOM_FONT_PRESET,
+  type ApiKeyDraft,
   type ApiTestResult,
   type BackupEntry,
   type BusyTask,
@@ -43,6 +44,7 @@ import { DataLogPage } from '@/pages/DataLogPage';
 import { GamesPage } from '@/pages/GamesPage';
 import { UpdatePage } from '@/pages/UpdatePage';
 
+const EMPTY_KEY: ApiKeyDraft = { address: '', value: '' };
 const EMPTY_PARAMS: ParamsView = {
   batch_size: '8',
   batch_wait_ms: '180',
@@ -140,7 +142,8 @@ export function App() {
   const [liveModelsLoaded, setLiveModelsLoaded] = React.useState(false);
   const [modelFetchStatus, setModelFetchStatus] = React.useState('');
   const [modelOpenToken, setModelOpenToken] = React.useState(0);
-  const [newApiKey, setNewApiKey] = React.useState('');
+  const [draftKey, setDraftKey] = React.useState(EMPTY_KEY);
+  const newApiKey = draftKey.value;
   const [clearKey, setClearKey] = React.useState(false);
   const [hasEncryptedKey, setHasEncryptedKey] = React.useState(false);
   const [lastTestResult, setLastTestResult] = React.useState<ApiTestResult | null>(null);
@@ -205,7 +208,7 @@ export function App() {
       setModelOptions(matched ? matched.models : []);
       setLiveModelsLoaded(false);
       setModelFetchStatus('');
-      setNewApiKey('');
+      setDraftKey(EMPTY_KEY);
       setClearKey(false);
       setHasEncryptedKey(cfg.has_encrypted_key);
       setLastTestResult(null);
@@ -243,7 +246,7 @@ export function App() {
     if (!liveModelsLoaded) {
       setModelOptions(matched ? matched.models : []);
     }
-    setNewApiKey('');
+    setDraftKey(EMPTY_KEY);
     setClearKey(false);
     setLastTestResult(null);
     pushToast('已还原未保存的 API 改动', 'info');
@@ -428,10 +431,10 @@ export function App() {
     root: gameRoot,
     base_url: baseUrl,
     model,
-    new_api_key: newApiKey,
+    new_api_key: draftKey,
     clear_key: clearKey,
     ...params,
-  }), [baseUrl, clearKey, gameRoot, model, newApiKey, params]);
+  }), [baseUrl, clearKey, draftKey, gameRoot, model, params]);
 
   const applyLoadedGame = React.useCallback(
     (loaded: Awaited<ReturnType<typeof api.loadGame>>) => {
@@ -731,6 +734,11 @@ export function App() {
     });
   };
 
+  const changeApiAddress = (address: string) => {
+    if (address !== baseUrl) setDraftKey(EMPTY_KEY);
+    setBaseUrl(address);
+  };
+
   const handleSelectProvider = (providerId: string) => {
     setSelectedProviderId(providerId);
     const provider = catalog.items.find((p) => p.id === providerId);
@@ -741,7 +749,7 @@ export function App() {
       setModelOptions([]);
       return;
     }
-    setBaseUrl(provider.url);
+    changeApiAddress(provider.url);
     setModel(provider.model);
     setModelOptions(provider.models);
   };
@@ -769,7 +777,7 @@ export function App() {
       appendLog('正在从服务商获取可用模型列表…');
       const fetched = await api.fetchModels({
         base_url: baseUrl,
-        new_api_key: newApiKey,
+        new_api_key: draftKey,
         clear_key: clearKey,
         timeout_seconds: params.request_timeout_seconds,
       });
@@ -1067,7 +1075,7 @@ export function App() {
                 onSelectProvider={handleSelectProvider}
                 onRefreshCatalog={handleRefreshCatalog}
                 onBaseUrlChange={(v) => {
-                  setBaseUrl(v);
+                  changeApiAddress(v);
                   setLastTestResult(null);
                   const matched = findProviderByUrl(catalog, v);
                   setSelectedProviderId(matched ? matched.id : 'custom');
@@ -1081,7 +1089,7 @@ export function App() {
                 }}
                 onFetchModels={handleFetchModels}
                 onNewApiKeyChange={(v) => {
-                  setNewApiKey(v);
+                  setDraftKey({ address: baseUrl, value: v });
                   setLastTestResult(null);
                 }}
                 onClearKeyChange={(v) => {

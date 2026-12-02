@@ -138,11 +138,16 @@ export interface LoadedGamePayload {
   cache_stats: CacheStats;
 }
 
+export interface ApiKeyDraft {
+  address: string;
+  value: string;
+}
+
 export interface ConfigFormInput {
   root: string;
   base_url: string;
   model: string;
-  new_api_key: string;
+  new_api_key: ApiKeyDraft;
   clear_key: boolean;
   batch_size: string;
   batch_wait_ms: string;
@@ -176,7 +181,7 @@ export interface InstallResult {
 
 export interface FetchModelsInput {
   base_url: string;
-  new_api_key: string;
+  new_api_key: ApiKeyDraft;
   clear_key: boolean;
   timeout_seconds: string;
 }

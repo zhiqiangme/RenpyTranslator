@@ -242,8 +242,24 @@ pub fn parse_models_response(json_text: &str) -> CoreResult<Vec<String>> {
 fn same_api_address(saved: &str, requested: &str) -> bool {
     // URL 解析会规范化主机名和默认端口，同时保留路径的大小写。
     let saved = Url::parse(saved.trim().trim_end_matches('/'));
-    let requested = Url::parse(requested);
+    let requested = Url::parse(requested.trim().trim_end_matches('/'));
     matches!((saved, requested), (Ok(left), Ok(right)) if left == right)
+}
+
+#[derive(Debug, Clone, serde::Deserialize)]
+pub struct ApiKeyDraft {
+    pub address: String,
+    pub value: String,
+}
+
+impl ApiKeyDraft {
+    /// 输入时即绑定地址，避免过期表单将新密钥提交给另一个端点。
+    pub fn for_address(&self, requested: &str) -> CoreResult<&str> {
+        if !self.value.trim().is_empty() && !same_api_address(&self.address, requested) {
+            return Err(CoreError::user(API_ADDRESS_CHANGED));
+        }
+        Ok(&self.value)
+    }
 }
 
 /// 同时更新地址和密钥，避免把已保存的密钥带到其他 API 端点。

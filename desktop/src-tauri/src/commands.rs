@@ -7,7 +7,7 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use renpy_translator_core::api::{
-    self, fetch_models as core_fetch_models, resolve_api_key_for_url, validate_api_base_url,
+    self, ApiKeyDraft, fetch_models as core_fetch_models, resolve_api_key_for_url, validate_api_base_url,
 };
 use renpy_translator_core::config::{
     AppPaths, AppThemeMode, CUSTOM_FONT_PRESET, DroppedItem, INSTALL_SUCCESS_HINT,
@@ -116,7 +116,7 @@ pub struct ConfigFormInput {
     pub root: String,
     pub base_url: String,
     pub model: String,
-    pub new_api_key: String,
+    pub new_api_key: ApiKeyDraft,
     pub clear_key: bool,
     pub batch_size: String,
     pub batch_wait_ms: String,
@@ -159,7 +159,7 @@ pub struct RestoreBackupResult {
 #[derive(Debug, Clone, Deserialize)]
 pub struct FetchModelsInput {
     pub base_url: String,
-    pub new_api_key: String,
+    pub new_api_key: ApiKeyDraft,
     pub clear_key: bool,
     pub timeout_seconds: String,
 }
@@ -344,7 +344,8 @@ fn build_validated_config(
         Value::Bool(input.json_response_format),
     );
 
-    api::set_api_credentials(&mut next, &input.base_url, &input.new_api_key, input.clear_key)?;
+    let entered_key = input.new_api_key.for_address(&input.base_url)?;
+    api::set_api_credentials(&mut next, &input.base_url, entered_key, input.clear_key)?;
     Ok((root_str, next))
 }
 
@@ -698,7 +699,7 @@ pub async fn fetch_models(
     let api_key = resolve_api_key_for_url(
         &saved_config,
         &normalized_url,
-        &input.new_api_key,
+        input.new_api_key.for_address(&normalized_url).map_err(to_err)?,
         input.clear_key,
     )
     .map_err(to_err)?;
