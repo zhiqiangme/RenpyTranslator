@@ -9,6 +9,8 @@ Windows x64 桌面程序：用图形界面安装、升级和卸载汉化，配�
 - **安装包（推荐）**：下载 `RenpyTranslator-Setup-win-x64.exe` 双击安装。安装到 `%LOCALAPPDATA%\Programs\RenpyTranslator`，无需管理员权限，可选开始菜单与桌面快捷方式。卸载不会删除 `%LOCALAPPDATA%\RenpyTranslator` 中的配置、缓存、译文与备份。
 - **绿色版**：下载 `RenpyTranslator-win-x64.zip`，完整解压到当前用户可写的目录，双击 `RenpyTranslator.exe`。保留同目录的 `Resources` 和 `RenpyTranslator.Updater.exe`。
 
+安装包在覆盖旧版之前检查 WebView2。便携版及从旧 WPF 版应用内更新的用户会在启动时得到同样的检查。缺少运行时时可按提示打开微软官方下载页，安装 Evergreen 运行时后重试。
+
 两种方式安装的程序相同，应用内“更新”功能均可用（更新器直接替换安装目录文件，因此安装位置必须当前用户可写）。安装后：
 
 1. 在“游戏管理”中浏览游戏根目录，或选择历史目录后点击“读取 / 检查状态”。目录应包含 `game` 和 `renpy` 文件夹。

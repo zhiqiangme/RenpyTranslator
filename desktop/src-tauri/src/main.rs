@@ -49,6 +49,21 @@ fn main() {
         std::process::exit(if ok { 0 } else { 1 });
     }
 
+    #[cfg(windows)]
+    {
+        // 安装器在覆盖旧版前调用同一探测入口。探测不能获取单实例锁或启动 WebView。
+        let check_only = args.iter().any(|arg| arg == "--check-webview2");
+        if !tauri::webview_version().is_ok_and(|version| !version.is_empty() && version != "0.0.0.0") {
+            if !check_only || args.iter().any(|arg| arg == "--interactive") {
+                window_chrome::offer_webview2_download();
+            }
+            std::process::exit(2);
+        }
+        if check_only {
+            return;
+        }
+    }
+
     // 与 Inno Setup installer.iss 中的 AppMutex=RenpyTranslator.Desktop 对齐
     let _single_instance = match window_chrome::acquire_single_instance_mutex() {
         Some(guard) => guard,

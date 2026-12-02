@@ -89,9 +89,29 @@ pub fn focus_existing_window() {}
 
 #[cfg(windows)]
 pub fn show_fatal_dialog(title: &str, message: &str) {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{MB_ICONERROR, MB_OK};
+    message_box(title, message, MB_OK | MB_ICONERROR);
+}
+
+#[cfg(windows)]
+pub fn offer_webview2_download() {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{IDYES, MB_ICONWARNING, MB_YESNO};
+    const URL: &str = "https://developer.microsoft.com/microsoft-edge/webview2/#download";
+    let answer = message_box(
+        "Ren'Py 汉化管理器",
+        "未检测到可用的 Microsoft Edge WebView2 运行时。是否前往微软官网下载？\n\n安装 Evergreen 运行时后，请重新启动管理器或重试安装。",
+        MB_YESNO | MB_ICONWARNING,
+    );
+    if answer == IDYES && tauri_plugin_opener::open_url(URL, None::<&str>).is_err() {
+        show_fatal_dialog("WebView2 运行时", &format!("请在浏览器中打开微软官方下载页：\n{URL}"));
+    }
+}
+
+#[cfg(windows)]
+fn message_box(title: &str, message: &str, flags: u32) -> i32 {
     use std::ffi::OsStr;
     use std::os::windows::ffi::OsStrExt;
-    use windows_sys::Win32::UI::WindowsAndMessaging::{MB_ICONERROR, MB_OK, MessageBoxW};
+    use windows_sys::Win32::UI::WindowsAndMessaging::MessageBoxW;
 
     let title_w: Vec<u16> = OsStr::new(title)
         .encode_wide()
@@ -106,8 +126,8 @@ pub fn show_fatal_dialog(title: &str, message: &str) {
             std::ptr::null_mut(),
             msg_w.as_ptr(),
             title_w.as_ptr(),
-            MB_OK | MB_ICONERROR,
-        );
+            flags,
+        )
     }
 }
 

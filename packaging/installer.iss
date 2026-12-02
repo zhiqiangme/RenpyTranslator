@@ -73,7 +73,9 @@ Type: filesandordirs; Name: "{app}\Resources"
 
 [Files]
 ; 打包 Publish.ps1 暂存目录的全部发行文件：主程序、独立更新器与内置资源。
-Source: "{#SourceDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+; 主程序放在固实压缩包开头，安装前可快速解出并探测 WebView2。
+Source: "{#SourceDir}\RenpyTranslator.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#SourceDir}\*"; Excludes: "\RenpyTranslator.exe"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
 Name: "{autoprograms}\{#AppName}"; Filename: "{app}\RenpyTranslator.exe"
@@ -82,3 +84,23 @@ Name: "{autodesktop}\{#AppName}"; Filename: "{app}\RenpyTranslator.exe"; Tasks: 
 [Run]
 ; “完成”页的运行复选框；静默安装（/VERYSILENT）时自动跳过。
 Filename: "{app}\RenpyTranslator.exe"; Description: "启动 {#AppName}"; Flags: nowait postinstall skipifsilent
+
+[Code]
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+var
+  Args: String;
+  ExitCode: Integer;
+begin
+  ExtractTemporaryFile('RenpyTranslator.exe');
+  Args := '--check-webview2';
+  if not WizardSilent then
+    Args := Args + ' --interactive';
+  if not Exec(ExpandConstant('{tmp}\RenpyTranslator.exe'), Args, ExpandConstant('{tmp}'),
+              SW_HIDE, ewWaitUntilTerminated, ExitCode) then
+    Result := '无法检测 WebView2 运行时：' + SysErrorMessage(ExitCode)
+  else if ExitCode = 2 then
+    Result := '请先安装 Microsoft Edge WebView2 Evergreen 运行时，然后重试安装。' + #13#10 +
+              'https://developer.microsoft.com/microsoft-edge/webview2/#download'
+  else if ExitCode <> 0 then
+    Result := Format('WebView2 运行时检测失败（退出码 %d）。', [ExitCode]);
+end;
