@@ -46,6 +46,7 @@ import {
   formatTimeStamp,
   isLocalGatewayUrl,
   samePathIgnoreCase,
+  refreshPreviewNames,
   validatePreviewTranslation,
 } from '@/lib/utils';
 import { BackupRestoreDialog } from '@/components/dialogs/BackupRestoreDialog';
@@ -733,16 +734,21 @@ export function App() {
   );
 
   const refreshPretranslateSessionForCurrentGame = React.useCallback(
-    (root: string) => {
+    async (root: string) => {
       if (!root) return;
-      void api
-        .pretranslateGetSession(root)
-        .then((session) => {
-          setPretranslateSession(session);
-        })
-        .catch(() => {});
+      try {
+        const session = await api.pretranslateGetSession(root);
+        setPretranslateSession(session);
+        if (pretranslateSession?.game_root === session.game_root &&
+            JSON.stringify(pretranslateSession.protected_names) !== JSON.stringify(session.protected_names)) {
+          setPretranslatePreview((prev) => prev && refreshPreviewNames(prev, session.protected_names));
+          await refreshPretranslateChunkDetail(root, pretranslateChunkIndex, session);
+        }
+      } catch {
+        // 游戏配置已成功保存，暂时读不到分片时保留正在编辑的预览。
+      }
     },
-    []
+    [pretranslateSession, pretranslateChunkIndex, refreshPretranslateChunkDetail]
   );
 
   React.useEffect(() => {
@@ -965,7 +971,7 @@ export function App() {
       }
 
       applyLoadedGame(result.loaded);
-      refreshPretranslateSessionForCurrentGame(result.loaded.root);
+      await refreshPretranslateSessionForCurrentGame(result.loaded.root);
       const imported =
         result.imported_count > 0
           ? `已导入 ${result.imported_count} 条译文。`
@@ -1026,7 +1032,7 @@ export function App() {
           .getCacheStats(loadedRoot)
           .then(setCacheStats)
           .catch(() => {});
-        refreshPretranslateSessionForCurrentGame(loadedRoot);
+        await refreshPretranslateSessionForCurrentGame(loadedRoot);
       }
       appendLog('配置已保存，请重新启动游戏生效。', 'success');
       pushToast('配置已保存，重启游戏后生效', 'success');
@@ -1102,6 +1108,7 @@ export function App() {
         clear_key: true,
       });
       applyConfigToForm(updated, catalog, currentSnap.settings.port);
+      await refreshPretranslateSessionForCurrentGame(loadedRoot);
       appendLog('已将当前游戏切换为使用本机模型并保存配置，重启游戏生效。', 'success');
       pushToast('已应用本机模型到当前游戏并保存', 'success');
     });
@@ -1893,7 +1900,7 @@ export function App() {
 
       const nextStats = await api.clearCache(loadedRoot);
       setCacheStats(nextStats);
-      refreshPretranslateSessionForCurrentGame(loadedRoot);
+      await refreshPretranslateSessionForCurrentGame(loadedRoot);
       appendLog('缓存已备份并清空。', 'success');
       pushToast('运行时缓存已备份并清空', 'success');
     });
@@ -1928,7 +1935,7 @@ export function App() {
       try {
         const res = await api.restoreBackup(loadedRoot, entry.id);
         applyLoadedGame(res.loaded, { refreshConfig, refreshPack });
-        refreshPretranslateSessionForCurrentGame(loadedRoot);
+        await refreshPretranslateSessionForCurrentGame(loadedRoot);
         setRestoreDialogOpen(false);
         const msg = `已从快照（${entry.created_at}）恢复 ${res.restored_files} 个文件的状态。`;
         appendLog(msg, 'success');

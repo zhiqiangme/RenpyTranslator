@@ -1,6 +1,6 @@
 import { clsx, type ClassValue } from 'clsx';
 import { twMerge } from 'tailwind-merge';
-import type { Provider, ProviderCatalog, QualityWarning } from './types';
+import type { ParsePreview, Provider, ProviderCatalog, QualityWarning } from './types';
 
 export function cn(...inputs: ClassValue[]): string {
   return twMerge(clsx(inputs));
@@ -340,6 +340,30 @@ function containsAsciiWordCi(haystack: string, needle: string): boolean {
   return false;
 }
 
+function protectedNameWarnings(source: string, translation: string, names: string[]): QualityWarning[] {
+  if (!translation.trim()) return [];
+  const missing = names
+    .map((n) => n.trim())
+    .filter((n) => n && containsAsciiWordCi(source, n) && !containsAsciiWordCi(translation, n));
+  return missing.length
+    ? [{ code: 'protected_name_missing', severity: 'warning', message: `疑似丢失保护人名：${missing.join('、')}` }]
+    : [];
+}
+
+export function refreshPreviewNames(preview: ParsePreview, names: string[]): ParsePreview {
+  const entries = preview.entries.map((entry) => ({
+    ...entry,
+    warnings: [
+      ...entry.warnings.filter((w) => w.code !== 'protected_name_missing'),
+      ...protectedNameWarnings(entry.source, entry.translation, names),
+    ],
+  }));
+  const warning_count = entries.filter((e) =>
+    !e.warnings.some((w) => w.severity === 'error') && e.warnings.some((w) => w.severity === 'warning')
+  ).length;
+  return { ...preview, entries, warning_count };
+}
+
 /** 前端即时复核预览区手动编辑后的译文告警，与后端 parser::validate_entry 规则保持一致。 */
 export function validatePreviewTranslation(
   source: string,
@@ -402,16 +426,7 @@ export function validatePreviewTranslation(
     });
   }
 
-  const missingNames = protectedNames
-    .map((n) => n.trim())
-    .filter((n) => n && containsAsciiWordCi(source, n) && !containsAsciiWordCi(translation, n));
-  if (missingNames.length > 0) {
-    warnings.push({
-      code: 'protected_name_missing',
-      severity: 'warning',
-      message: `疑似丢失保护人名：${missingNames.join('、')}`,
-    });
-  }
+  warnings.push(...protectedNameWarnings(source, translation, protectedNames));
 
   if (SPEAKER_LEAK_RE.test(trimmed)) {
     warnings.push({
