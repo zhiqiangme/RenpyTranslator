@@ -646,7 +646,7 @@ init 999 python:
     )
     _live_translator_thinking_host_suffixes = (".volces.com",)
     _live_translator_host_pattern = _live_translator_re_module.compile(
-        r"^[A-Za-z][A-Za-z0-9+.-]*://(?:[^/@]*@)?([^/:?#]+)"
+        r"^[A-Za-z][A-Za-z0-9+.-]*://(?:[^/@]*@)?(\[[0-9A-Fa-f:.]+\]|[^/:?#]+)"
     )
 
     def _live_translator_api_host():
@@ -697,6 +697,7 @@ init 999 python:
                     "Content-Type": "application/json",
                     "X-Renpy-Pid": str(pid)
                 },
+                proxies={"http": None, "https": None},
                 timeout=0.4
             )
         except Exception:
@@ -888,6 +889,10 @@ init 999 python:
 
     def _live_translator_extract_json(content):
         cleaned = _live_translator_to_text(content).strip()
+        # 剥离本地推理模型在旧版引擎下可能输出的 <think>...</think> 段，避免其中花括号干扰 JSON 解析。
+        cleaned = _live_translator_re_module.sub(
+            r"(?is)<think>.*?</think>", u"", cleaned
+        ).strip()
         if cleaned.startswith(u"```"):
             first_newline = cleaned.find(u"\n")
             last_fence = cleaned.rfind(u"```")
@@ -1008,10 +1013,17 @@ init 999 python:
                 return None
             _live_translator_state["request_count"] += 1
         try:
+            post_kwargs = {
+                "data": _live_translator_json_module.dumps(payload, ensure_ascii=False).encode("utf-8"),
+                "headers": headers,
+                "timeout": timeout_seconds
+            }
+            if is_loopback:
+                # 本机回环请求绕过系统代理，避免全局代理软件拦截 127.0.0.1。
+                post_kwargs["proxies"] = {"http": None, "https": None}
             response = requests.post(
                 _live_translator_endpoint(),
-                data=_live_translator_json_module.dumps(payload, ensure_ascii=False).encode("utf-8"),
-                headers=headers, timeout=timeout_seconds
+                **post_kwargs
             )
         except (requests.exceptions.Timeout, requests.exceptions.ConnectionError) as error:
             raise _LiveTranslatorTemporaryError(_live_translator_error_text(error))

@@ -638,7 +638,21 @@ class RuntimeTests(unittest.TestCase):
         headers = self.requests.post.call_args.kwargs["headers"]
         self.assertNotIn("Authorization", headers)
         self.assertEqual(headers.get("X-Renpy-Pid"), str(os.getpid()))
+        self.assertEqual(
+            self.requests.post.call_args.kwargs.get("proxies"),
+            {"http": None, "https": None},
+        )
         self.assertEqual(self.scope["_live_translator_runtime_cache"], {"Hello": "你好"})
+
+    def test_ipv6_loopback_and_think_block_stripping(self):
+        self.scope["_live_translator_config"]["base_url"] = "http://[::1]:18321/v1"
+        self.assertEqual(self.scope["_live_translator_api_host"](), "[::1]")
+        self.assertTrue(self.scope["_live_translator_is_loopback"]())
+
+        extracted = self.scope["_live_translator_extract_json"](
+            '<think>考虑一下 {"draft": 1}</think>\n{"translations": ["你好"]}'
+        )
+        self.assertEqual(extracted, {"translations": ["你好"]})
 
 
 if __name__ == "__main__":

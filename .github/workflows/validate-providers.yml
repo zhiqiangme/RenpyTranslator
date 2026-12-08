@@ -1,15 +1,19 @@
-name: Validate providers catalog
+name: Validate catalogs
 on:
   workflow_dispatch:
   push:
     paths:
       - 'providers.json'
+      - 'local-models.json'
       - 'tools/validate_providers.py'
+      - 'tools/validate_local_models.py'
       - '.github/workflows/validate-providers.yml'
   pull_request:
     paths:
       - 'providers.json'
+      - 'local-models.json'
       - 'tools/validate_providers.py'
+      - 'tools/validate_local_models.py'
       - '.github/workflows/validate-providers.yml'
 
 permissions:
@@ -25,3 +29,5 @@ jobs:
           python-version: '3.12'
       - name: Validate providers.json
         run: python tools/validate_providers.py providers.json
+      - name: Validate local-models.json
+        run: python tools/validate_local_models.py local-models.json
