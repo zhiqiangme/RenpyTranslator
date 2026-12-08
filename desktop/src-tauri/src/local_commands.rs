@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use renpy_translator_core::api;
 use renpy_translator_core::config::default_config;
-use renpy_translator_core::fs_guard::is_inside;
+use renpy_translator_core::fs_guard::{is_inside, no_links};
 use renpy_translator_core::local_model::catalog::{
     LOCAL_MODEL_REMOTE_URLS, LocalCatalogRefreshResult, LocalModelCatalog, LocalModelPreset,
     refresh_local_catalog,
@@ -84,6 +84,16 @@ fn to_err(err: CoreError) -> String {
     err.explain()
 }
 
+/// 安全护栏：仅允许删除位于软件模型目录内、非外部工具来源（非 Ollama/LM Studio/llama.cpp）、
+/// 无符号链接且文件头为合法 GGUF 的自定义模型文件。
+fn is_deletable_custom_model(models_root: &Path, m: &CustomLocalModel) -> bool {
+    if matches!(m.source.as_str(), "ollama" | "lmstudio" | "llamacpp") {
+        return false;
+    }
+    let p = PathBuf::from(&m.path);
+    p.is_file() && is_inside(models_root, &p) && no_links(&p).is_ok() && validate_gguf_file(&p).is_ok()
+}
+
 pub fn build_local_snapshot(state: &AppState) -> Result<LocalModelPageSnapshot, String> {
     let (hardware, catalog) = {
         let inner = state.inner.lock().map_err(|_| "内部状态锁定失败。")?;
@@ -124,9 +134,9 @@ pub fn build_local_snapshot(state: &AppState) -> Result<LocalModelPageSnapshot, 
         .iter()
         .map(|m| {
             let p = PathBuf::from(&m.path);
-            let exists = p.is_file();
+            let exists = p.is_file() && no_links(&p).is_ok();
             let fit = evaluate_model_fit(&hardware, m.size_bytes, false);
-            let can_delete_file = exists && is_inside(&models_root, &p);
+            let can_delete_file = is_deletable_custom_model(&models_root, m);
             CustomModelView {
                 model: m.clone(),
                 exists,
@@ -214,20 +224,20 @@ pub async fn local_save_settings(
     state: State<'_, AppState>,
     mut settings: LocalModelSettings,
 ) -> Result<LocalModelPageSnapshot, String> {
+    let _lock = state.local_settings_lock.lock().await;
+    // tray_hint_shown 采用单调锁存，避免前端旧快照在关窗后把已提示标志覆盖回 false。
+    let prev = state.local_manager.current_settings();
+    settings.tray_hint_shown = prev.tray_hint_shown || settings.tray_hint_shown;
     settings.normalize(&state.paths).map_err(to_err)?;
-    save_settings(&state.paths, &settings).map_err(to_err)?;
 
+    // 先应用并校验端口绑定，成功后再落盘，彻底避免“端口冲突但磁盘已写入 enabled=true”的脑裂状态。
     let snap = state
         .local_manager
         .apply_settings(settings.clone())
         .await
         .map_err(to_err)?;
-    tray::sync_tray(
-        &app,
-        settings.enabled,
-        &snap,
-        Arc::clone(&state.local_manager),
-    );
+    save_settings(&state.paths, &settings).map_err(to_err)?;
+    tray::sync_tray(&app, &snap, Arc::clone(&state.local_manager));
     build_local_snapshot(&state)
 }
 
@@ -237,11 +247,16 @@ pub async fn local_download_runtime(
     state: State<'_, AppState>,
     backend: RuntimeBackend,
 ) -> Result<LocalModelPageSnapshot, String> {
-    let mut settings = state.local_manager.current_settings();
-    settings.backend = backend;
-    settings.custom_server_path.clear();
-    settings.custom_server_version.clear();
-    let runtime_root = settings.runtime_root();
+    let runtime_root = state.local_manager.current_settings().runtime_root();
+
+    // 覆盖安装引擎前必须先停止运行中或启动中的 llama-server.exe，避免文件被占用导致新旧 DLL 混杂。
+    let cur_phase = state.local_manager.snapshot().phase;
+    if cur_phase == "running" || cur_phase == "starting" {
+        let _ = state
+            .local_manager
+            .unload_model("正在更新推理引擎，已先停止当前运行的引擎。")
+            .await;
+    }
 
     let (token, cancel_rx) = begin_download_cancel(&state);
     let app_for_emit = app.clone();
@@ -252,8 +267,24 @@ pub async fn local_download_runtime(
     end_download_cancel(&state, token);
 
     let status = result.map_err(to_err)?;
-    save_settings(&state.paths, &settings).map_err(to_err)?;
-    let _ = state.local_manager.apply_settings(settings).await;
+
+    {
+        let _lock = state.local_settings_lock.lock().await;
+        // 在耗时下载完成后重新读取最新配置，防止覆盖下载期间用户的其他修改。
+        let mut settings = state.local_manager.current_settings();
+        settings.backend = backend;
+        settings.custom_server_path.clear();
+        settings.custom_server_version.clear();
+        settings.normalize(&state.paths).map_err(to_err)?;
+        let snap = state
+            .local_manager
+            .apply_settings(settings.clone())
+            .await
+            .map_err(to_err)?;
+        save_settings(&state.paths, &settings).map_err(to_err)?;
+        tray::sync_tray(&app, &snap, Arc::clone(&state.local_manager));
+    }
+
     state.local_manager.push_log(
         "success",
         format!(
@@ -282,9 +313,10 @@ pub async fn local_download_model(
     }
     .ok_or_else(|| "未在本地模型清单中找到指定模型。".to_string())?;
 
-    let mut settings = state.local_manager.current_settings();
-    let models_root = settings.models_root();
-    let source = settings.download_source;
+    let (models_root, source) = {
+        let s = state.local_manager.current_settings();
+        (s.models_root(), s.download_source)
+    };
 
     let (token, cancel_rx) = begin_download_cancel(&state);
     let app_for_emit = app.clone();
@@ -301,10 +333,20 @@ pub async fn local_download_model(
     end_download_cancel(&state, token);
 
     let saved_path = result.map_err(to_err)?;
-    if settings.active_model_id.trim().is_empty() {
-        settings.active_model_id = preset.id.clone();
-        save_settings(&state.paths, &settings).map_err(to_err)?;
-        let _ = state.local_manager.apply_settings(settings).await;
+    {
+        let _lock = state.local_settings_lock.lock().await;
+        let mut settings = state.local_manager.current_settings();
+        if settings.active_model_id.trim().is_empty() {
+            settings.active_model_id = preset.id.clone();
+            settings.normalize(&state.paths).map_err(to_err)?;
+            let snap = state
+                .local_manager
+                .apply_settings(settings.clone())
+                .await
+                .map_err(to_err)?;
+            save_settings(&state.paths, &settings).map_err(to_err)?;
+            tray::sync_tray(&app, &snap, Arc::clone(&state.local_manager));
+        }
     }
     state.local_manager.push_log(
         "success",
@@ -327,26 +369,24 @@ pub async fn local_use_external_llama(
     .map_err(|e| e.to_string())?
     .map_err(to_err)?;
 
-    let mut settings = state.local_manager.current_settings();
-    settings.custom_server_path = info.server_path.clone();
-    settings.custom_server_version = info.version.clone();
-    settings.backend = info.backend;
-    settings.normalize(&state.paths).map_err(to_err)?;
-    // normalize 会清空无路径时的版本；有路径时需重新写回探测到的版本。
-    settings.custom_server_version = info.version.clone();
-    save_settings(&state.paths, &settings).map_err(to_err)?;
+    {
+        let _lock = state.local_settings_lock.lock().await;
+        let mut settings = state.local_manager.current_settings();
+        settings.custom_server_path = info.server_path.clone();
+        settings.custom_server_version = info.version.clone();
+        settings.backend = info.backend;
+        settings.normalize(&state.paths).map_err(to_err)?;
+        // normalize 会清空无路径时的版本；有路径时需重新写回探测到的版本。
+        settings.custom_server_version = info.version.clone();
 
-    let snap = state
-        .local_manager
-        .apply_settings(settings.clone())
-        .await
-        .map_err(to_err)?;
-    tray::sync_tray(
-        &app,
-        settings.enabled,
-        &snap,
-        Arc::clone(&state.local_manager),
-    );
+        let snap = state
+            .local_manager
+            .apply_settings(settings.clone())
+            .await
+            .map_err(to_err)?;
+        save_settings(&state.paths, &settings).map_err(to_err)?;
+        tray::sync_tray(&app, &snap, Arc::clone(&state.local_manager));
+    }
     state.local_manager.push_log(
         "success",
         format!(
@@ -369,22 +409,20 @@ pub async fn local_clear_external_llama(
     app: AppHandle,
     state: State<'_, AppState>,
 ) -> Result<LocalModelPageSnapshot, String> {
-    let mut settings = state.local_manager.current_settings();
-    settings.custom_server_path.clear();
-    settings.custom_server_version.clear();
-    settings.normalize(&state.paths).map_err(to_err)?;
-    save_settings(&state.paths, &settings).map_err(to_err)?;
-    let snap = state
-        .local_manager
-        .apply_settings(settings.clone())
-        .await
-        .map_err(to_err)?;
-    tray::sync_tray(
-        &app,
-        settings.enabled,
-        &snap,
-        Arc::clone(&state.local_manager),
-    );
+    {
+        let _lock = state.local_settings_lock.lock().await;
+        let mut settings = state.local_manager.current_settings();
+        settings.custom_server_path.clear();
+        settings.custom_server_version.clear();
+        settings.normalize(&state.paths).map_err(to_err)?;
+        let snap = state
+            .local_manager
+            .apply_settings(settings.clone())
+            .await
+            .map_err(to_err)?;
+        save_settings(&state.paths, &settings).map_err(to_err)?;
+        tray::sync_tray(&app, &snap, Arc::clone(&state.local_manager));
+    }
     state
         .local_manager
         .push_log("info", "已改用软件托管的推理引擎。".to_string());
@@ -414,49 +452,48 @@ pub async fn local_import_gguf(
         .map_err(|e| e.to_string())?
         .map_err(to_err)?;
 
-    let mut settings = state.local_manager.current_settings();
-    let existing_id = settings
-        .custom_models
-        .iter()
-        .find(|m| m.path.eq_ignore_ascii_case(&info.path))
-        .map(|m| m.id.clone());
+    {
+        let _lock = state.local_settings_lock.lock().await;
+        let mut settings = state.local_manager.current_settings();
+        let existing_id = settings
+            .custom_models
+            .iter()
+            .find(|m| m.path.eq_ignore_ascii_case(&info.path))
+            .map(|m| m.id.clone());
 
-    let target_id = if let Some(id) = existing_id {
-        id
-    } else {
-        let stem = Path::new(&info.path)
-            .file_stem()
-            .and_then(|s| s.to_str())
-            .filter(|s| !s.trim().is_empty())
-            .unwrap_or("自定义 GGUF 模型")
-            .to_string();
-        let id = make_custom_id("manual", &info.path);
-        settings.custom_models.push(CustomLocalModel {
-            id: id.clone(),
-            name: stem.clone(),
-            path: info.path.clone(),
-            size_bytes: info.size_bytes,
-            source: "manual".to_string(),
-            disable_thinking: should_disable_thinking_by_name(&stem),
-        });
-        id
-    };
+        let target_id = if let Some(id) = existing_id {
+            id
+        } else {
+            let stem = Path::new(&info.path)
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .filter(|s| !s.trim().is_empty())
+                .unwrap_or("自定义 GGUF 模型")
+                .to_string();
+            let id = make_custom_id("manual", &info.path);
+            settings.custom_models.push(CustomLocalModel {
+                id: id.clone(),
+                name: stem.clone(),
+                path: info.path.clone(),
+                size_bytes: info.size_bytes,
+                source: "manual".to_string(),
+                disable_thinking: should_disable_thinking_by_name(&stem),
+            });
+            id
+        };
 
-    if set_active || settings.active_model_id.trim().is_empty() {
-        settings.active_model_id = target_id;
+        if set_active || settings.active_model_id.trim().is_empty() {
+            settings.active_model_id = target_id;
+        }
+        settings.normalize(&state.paths).map_err(to_err)?;
+        let snap = state
+            .local_manager
+            .apply_settings(settings.clone())
+            .await
+            .map_err(to_err)?;
+        save_settings(&state.paths, &settings).map_err(to_err)?;
+        tray::sync_tray(&app, &snap, Arc::clone(&state.local_manager));
     }
-    save_settings(&state.paths, &settings).map_err(to_err)?;
-    let snap = state
-        .local_manager
-        .apply_settings(settings.clone())
-        .await
-        .map_err(to_err)?;
-    tray::sync_tray(
-        &app,
-        settings.enabled,
-        &snap,
-        Arc::clone(&state.local_manager),
-    );
     state
         .local_manager
         .push_log("success", format!("已导入本地 GGUF 模型路径：{}", info.path));
@@ -468,8 +505,10 @@ pub async fn local_scan_existing_models(
     app: AppHandle,
     state: State<'_, AppState>,
 ) -> Result<ScanModelsResult, String> {
-    let mut settings = state.local_manager.current_settings();
-    let models_root = settings.models_root();
+    let (models_root, custom_server_path) = {
+        let s = state.local_manager.current_settings();
+        (s.models_root(), s.custom_server_path)
+    };
     let preset_paths: HashSet<String> = {
         let inner = state.inner.lock().map_err(|_| "内部状态锁定失败。")?;
         inner
@@ -485,8 +524,8 @@ pub async fn local_scan_existing_models(
     };
 
     let mut dirs = vec![models_root];
-    if !settings.custom_server_path.trim().is_empty()
-        && let Some(llama_dir) = Path::new(settings.custom_server_path.trim()).parent()
+    if !custom_server_path.trim().is_empty()
+        && let Some(llama_dir) = Path::new(custom_server_path.trim()).parent()
     {
         dirs.push(llama_dir.to_path_buf());
         let sibling_models = llama_dir.parent().map(|p| p.join("models"));
@@ -502,35 +541,35 @@ pub async fn local_scan_existing_models(
 
     let total_found = discovered.len();
     let mut added_count = 0usize;
-    for item in discovered {
-        let lower_path = item.path.to_ascii_lowercase();
-        if preset_paths.contains(&lower_path) {
-            continue;
+    {
+        let _lock = state.local_settings_lock.lock().await;
+        let mut settings = state.local_manager.current_settings();
+        for item in discovered {
+            let lower_path = item.path.to_ascii_lowercase();
+            if preset_paths.contains(&lower_path) {
+                continue;
+            }
+            if settings
+                .custom_models
+                .iter()
+                .any(|m| m.path.eq_ignore_ascii_case(&item.path))
+            {
+                continue;
+            }
+            settings.custom_models.push(item.into());
+            added_count += 1;
         }
-        if settings
-            .custom_models
-            .iter()
-            .any(|m| m.path.eq_ignore_ascii_case(&item.path))
-        {
-            continue;
-        }
-        settings.custom_models.push(item.into());
-        added_count += 1;
-    }
 
-    if added_count > 0 {
-        save_settings(&state.paths, &settings).map_err(to_err)?;
-        let snap = state
-            .local_manager
-            .apply_settings(settings.clone())
-            .await
-            .map_err(to_err)?;
-        tray::sync_tray(
-            &app,
-            settings.enabled,
-            &snap,
-            Arc::clone(&state.local_manager),
-        );
+        if added_count > 0 {
+            settings.normalize(&state.paths).map_err(to_err)?;
+            let snap = state
+                .local_manager
+                .apply_settings(settings.clone())
+                .await
+                .map_err(to_err)?;
+            save_settings(&state.paths, &settings).map_err(to_err)?;
+            tray::sync_tray(&app, &snap, Arc::clone(&state.local_manager));
+        }
     }
     state.local_manager.push_log(
         "info",
@@ -552,14 +591,17 @@ pub async fn local_remove_model(
     model_id: String,
     delete_file: bool,
 ) -> Result<LocalModelPageSnapshot, String> {
+    let _lock = state.local_settings_lock.lock().await;
     let mut settings = state.local_manager.current_settings();
     let models_root = settings.models_root();
 
     let engine_snap = state.local_manager.snapshot();
-    if engine_snap.loaded_model_id == model_id {
+    if engine_snap.loaded_model_id == model_id
+        || (engine_snap.phase == "starting" && settings.active_model_id == model_id)
+    {
         let _ = state
             .local_manager
-            .unload_model("正在移除当前加载的模型，已先释放显存。")
+            .unload_model("正在移除当前加载或启动中的模型，已先释放显存。")
             .await;
     }
 
@@ -577,11 +619,22 @@ pub async fn local_remove_model(
         if delete_file {
             let local = preset_model_path(&models_root, &preset.filename);
             let part = models_root.join(format!("{}.part", preset.filename));
+            let part_meta = models_root.join(format!("{}.part.meta", preset.filename));
             if local.is_file() {
+                if !is_inside(&models_root, &local) {
+                    return Err("模型文件路径越界，已拒绝删除。".to_string());
+                }
+                no_links(&local).map_err(to_err)?;
                 fs::remove_file(&local).map_err(|e| CoreError::Io(e).explain())?;
             }
-            if part.is_file() {
+            if part.is_file() && is_inside(&models_root, &part) && no_links(&part).is_ok() {
                 let _ = fs::remove_file(&part);
+            }
+            if part_meta.is_file()
+                && is_inside(&models_root, &part_meta)
+                && no_links(&part_meta).is_ok()
+            {
+                let _ = fs::remove_file(&part_meta);
             }
             state
                 .local_manager
@@ -592,9 +645,9 @@ pub async fn local_remove_model(
         }
     } else if let Some(idx) = settings.custom_models.iter().position(|m| m.id == model_id) {
         let removed = settings.custom_models.remove(idx);
-        // 安全护栏：仅允许删除位于软件模型目录内的文件，绝不误删 Ollama / LM Studio 等外部目录文件。
-        let path = PathBuf::from(&removed.path);
-        if delete_file && path.is_file() && is_inside(&models_root, &path) {
+        // 安全护栏：仅允许删除非外部工具来源、位于软件模型目录内、无符号链接且为合法 GGUF 的文件。
+        if delete_file && is_deletable_custom_model(&models_root, &removed) {
+            let path = PathBuf::from(&removed.path);
             fs::remove_file(&path).map_err(|e| CoreError::Io(e).explain())?;
         }
         if settings.active_model_id == model_id {
@@ -605,18 +658,14 @@ pub async fn local_remove_model(
             .push_log("info", format!("已移除模型记录：{}", removed.name));
     }
 
-    save_settings(&state.paths, &settings).map_err(to_err)?;
+    settings.normalize(&state.paths).map_err(to_err)?;
     let snap = state
         .local_manager
         .apply_settings(settings.clone())
         .await
         .map_err(to_err)?;
-    tray::sync_tray(
-        &app,
-        settings.enabled,
-        &snap,
-        Arc::clone(&state.local_manager),
-    );
+    save_settings(&state.paths, &settings).map_err(to_err)?;
+    tray::sync_tray(&app, &snap, Arc::clone(&state.local_manager));
     build_local_snapshot(&state)
 }
 
@@ -625,14 +674,8 @@ pub async fn local_start_server(
     app: AppHandle,
     state: State<'_, AppState>,
 ) -> Result<LocalModelPageSnapshot, String> {
-    let settings = state.local_manager.current_settings();
     let snap = state.local_manager.start_model().await.map_err(to_err)?;
-    tray::sync_tray(
-        &app,
-        settings.enabled,
-        &snap,
-        Arc::clone(&state.local_manager),
-    );
+    tray::sync_tray(&app, &snap, Arc::clone(&state.local_manager));
     build_local_snapshot(&state)
 }
 
@@ -641,18 +684,12 @@ pub async fn local_stop_server(
     app: AppHandle,
     state: State<'_, AppState>,
 ) -> Result<LocalModelPageSnapshot, String> {
-    let settings = state.local_manager.current_settings();
     let snap = state
         .local_manager
         .unload_model("已手动停止本地模型并释放显存与内存（磁盘模型保留，下次开游戏自动唤醒）。")
         .await
         .map_err(to_err)?;
-    tray::sync_tray(
-        &app,
-        settings.enabled,
-        &snap,
-        Arc::clone(&state.local_manager),
-    );
+    tray::sync_tray(&app, &snap, Arc::clone(&state.local_manager));
     build_local_snapshot(&state)
 }
 
@@ -717,7 +754,9 @@ pub fn local_open_dir(state: State<'_, AppState>, kind: String) -> Result<(), St
         }
         _ => return Err("未知的本地模型目录类型。".to_string()),
     };
+    no_links(&target).map_err(to_err)?;
     fs::create_dir_all(&target).map_err(|e| CoreError::Io(e).explain())?;
+    no_links(&target).map_err(to_err)?;
     #[cfg(windows)]
     {
         Command::new("explorer.exe")
@@ -730,6 +769,9 @@ pub fn local_open_dir(state: State<'_, AppState>, kind: String) -> Result<(), St
 
 #[tauri::command]
 pub fn local_exit_app(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
+    if state.busy.load(Ordering::SeqCst) {
+        return Err("当前有安装、备份或更新任务正在执行，请等待完成后再退出。".to_string());
+    }
     state.local_manager.shutdown_sync();
     tray::remove_tray(&app);
     app.exit(0);

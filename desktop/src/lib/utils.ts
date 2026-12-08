@@ -1,6 +1,6 @@
 import { clsx, type ClassValue } from 'clsx';
 import { twMerge } from 'tailwind-merge';
-import type { Provider, ProviderCatalog } from './types';
+import type { Provider, ProviderCatalog, QualityWarning } from './types';
 
 export function cn(...inputs: ClassValue[]): string {
   return twMerge(clsx(inputs));
@@ -200,4 +200,240 @@ export function validateSkipPatternClient(pattern: string): string | null {
     return '正则表达式语法无效（请检查括号或转义符）';
   }
   return null;
+}
+
+/** 剪贴板写入（兼容 WebView2 异步 IPC 之后 navigator.clipboard 失焦拒权场景）。 */
+export async function copyTextToClipboard(text: string): Promise<void> {
+  if (navigator.clipboard?.writeText) {
+    try {
+      await navigator.clipboard.writeText(text);
+      return;
+    } catch {
+      // 回退到 DOM execCommand 复制
+    }
+  }
+  const textarea = document.createElement('textarea');
+  textarea.value = text;
+  textarea.setAttribute('readonly', 'true');
+  textarea.style.position = 'fixed';
+  textarea.style.opacity = '0';
+  textarea.style.pointerEvents = 'none';
+  document.body.appendChild(textarea);
+  textarea.select();
+  const ok = document.execCommand('copy');
+  document.body.removeChild(textarea);
+  if (!ok) {
+    throw new Error('写入系统剪贴板失败，请重试。');
+  }
+}
+
+const PAIRED_RENPY_TAGS = new Set([
+  'b', 'i', 'u', 's', 'a', 'k', 'color', 'size', 'font',
+  'alpha', 'outlinecolor', 'cps', 'rt', 'rb', 'plain',
+]);
+const PRINTF_RE = /%(?:\([A-Za-z_]\w*\))?[#0\-+]?(?:\d+|\*)?(?:\.(?:\d+|\*))?[diouxXeEfFgGcrs%]/g;
+const SPEAKER_LEAK_RE = /<\s*说话人\s*[:：][^>\n]+>/;
+
+function inspectRenpyTagsTs(text: string): { tags: string[]; syntaxBad: boolean; nestingBad: boolean } {
+  const tags: string[] = [];
+  const stack: string[] = [];
+  let syntaxBad = false;
+  let nestingBad = false;
+  let i = 0;
+  while (i < text.length) {
+    if (text[i] === '{') {
+      if (text[i + 1] === '{') {
+        i += 2;
+        continue;
+      }
+      const start = i;
+      i += 1;
+      while (i < text.length && text[i] !== '}' && text[i] !== '{') i += 1;
+      if (i < text.length && text[i] === '}') {
+        const tag = text.slice(start, i + 1);
+        const inner = text.slice(start + 1, i).trim();
+        const isClose = inner.startsWith('/');
+        const base = (isClose ? inner.slice(1) : inner).split('=')[0].trim().toLowerCase();
+        if (PAIRED_RENPY_TAGS.has(base)) {
+          if (isClose) {
+            const pos = stack.lastIndexOf(base);
+            if (pos === -1) {
+              nestingBad = true;
+            } else {
+              if (pos + 1 !== stack.length) nestingBad = true;
+              stack.splice(pos, 1);
+            }
+          } else {
+            stack.push(base);
+          }
+        }
+        tags.push(tag);
+        i += 1;
+      } else {
+        syntaxBad = true;
+      }
+    } else if (text[i] === '}') {
+      if (text[i + 1] === '}') {
+        i += 2;
+      } else {
+        syntaxBad = true;
+        i += 1;
+      }
+    } else {
+      i += 1;
+    }
+  }
+  if (stack.length > 0) nestingBad = true;
+  tags.sort();
+  return { tags, syntaxBad, nestingBad };
+}
+
+function inspectRenpyVarsTs(text: string): { vars: string[]; syntaxBad: boolean } {
+  const vars: string[] = [];
+  let syntaxBad = false;
+  let i = 0;
+  while (i < text.length) {
+    if (text[i] === '[') {
+      if (text[i + 1] === '[') {
+        i += 2;
+        continue;
+      }
+      const start = i;
+      i += 1;
+      while (i < text.length && text[i] !== ']' && text[i] !== '[') i += 1;
+      if (i < text.length && text[i] === ']') {
+        vars.push(text.slice(start, i + 1));
+        i += 1;
+      } else {
+        syntaxBad = true;
+      }
+    } else if (text[i] === ']') {
+      if (text[i + 1] === ']') {
+        i += 2;
+      } else {
+        syntaxBad = true;
+        i += 1;
+      }
+    } else {
+      i += 1;
+    }
+  }
+  vars.sort();
+  return { vars, syntaxBad };
+}
+
+function containsAsciiWordCi(haystack: string, needle: string): boolean {
+  if (!needle) return false;
+  const hay = haystack.toLowerCase();
+  const ndl = needle.toLowerCase();
+  let start = 0;
+  const isAlnum = (ch: string) => /^[a-z0-9]$/.test(ch);
+  while (start < hay.length) {
+    const pos = hay.indexOf(ndl, start);
+    if (pos === -1) return false;
+    const end = pos + ndl.length;
+    const leftOk = pos === 0 || !isAlnum(hay[pos - 1]);
+    const rightOk = end === hay.length || !isAlnum(hay[end]);
+    if (leftOk && rightOk) return true;
+    start = pos + 1;
+  }
+  return false;
+}
+
+/** 前端即时复核预览区手动编辑后的译文告警，与后端 parser::validate_entry 规则保持一致。 */
+export function validatePreviewTranslation(
+  source: string,
+  translation: string,
+  protectedNames: string[]
+): QualityWarning[] {
+  const warnings: QualityWarning[] = [];
+  const trimmed = translation.trim();
+  if (!trimmed) {
+    return [{ code: 'empty', severity: 'error', message: '译文为空，无法写入草稿。' }];
+  }
+
+  const srcTags = inspectRenpyTagsTs(source);
+  const trTags = inspectRenpyTagsTs(translation);
+  if (trTags.syntaxBad) {
+    warnings.push({
+      code: 'tag_mismatch',
+      severity: 'warning',
+      message: '译文存在未闭合的 `{` 或孤立的 `}`，在 Ren\'Py 中可能引发渲染报错。',
+    });
+  } else if (srcTags.tags.join('\0') !== trTags.tags.join('\0')) {
+    warnings.push({
+      code: 'tag_mismatch',
+      severity: 'warning',
+      message: `Ren'Py 文本标签不一致：原文 ${srcTags.tags.join(' ') || '无'} vs 译文 ${trTags.tags.join(' ') || '无'}`,
+    });
+  } else if (trTags.nestingBad) {
+    warnings.push({
+      code: 'tag_mismatch',
+      severity: 'warning',
+      message: '译文中的 Ren\'Py 成对标签顺序颠倒或嵌套未闭合（如 {/b}...{b}），可能导致游戏报错。',
+    });
+  }
+
+  const srcVars = inspectRenpyVarsTs(source);
+  const trVars = inspectRenpyVarsTs(translation);
+  if (trVars.syntaxBad) {
+    warnings.push({
+      code: 'var_mismatch',
+      severity: 'warning',
+      message: '译文存在未闭合的 `[` 或孤立的 `]`，在 Ren\'Py 中可能引发插值报错。',
+    });
+  } else if (srcVars.vars.join('\0') !== trVars.vars.join('\0')) {
+    warnings.push({
+      code: 'var_mismatch',
+      severity: 'warning',
+      message: `Ren'Py 变量占位符不一致：原文 ${srcVars.vars.join(' ') || '无'} vs 译文 ${trVars.vars.join(' ') || '无'}`,
+    });
+  }
+
+  const extractPrintf = (s: string) =>
+    (s.match(PRINTF_RE) ?? []).filter((m) => m !== '%%').sort();
+  const srcPrintf = extractPrintf(source);
+  const trPrintf = extractPrintf(translation);
+  if (srcPrintf.join('\0') !== trPrintf.join('\0')) {
+    warnings.push({
+      code: 'printf_mismatch',
+      severity: 'warning',
+      message: `printf 占位符不一致：原文 ${srcPrintf.join(' ') || '无'} vs 译文 ${trPrintf.join(' ') || '无'}`,
+    });
+  }
+
+  const missingNames = protectedNames
+    .map((n) => n.trim())
+    .filter((n) => n && containsAsciiWordCi(source, n) && !containsAsciiWordCi(translation, n));
+  if (missingNames.length > 0) {
+    warnings.push({
+      code: 'protected_name_missing',
+      severity: 'warning',
+      message: `疑似丢失保护人名：${missingNames.join('、')}`,
+    });
+  }
+
+  if (SPEAKER_LEAK_RE.test(trimmed)) {
+    warnings.push({
+      code: 'speaker_tag_leak',
+      severity: 'warning',
+      message: '译文误保留了提示词中的 `<说话人: ...>` 上下文标签，请删除。',
+    });
+  }
+
+  const stripMarkup = (s: string) =>
+    s.replace(/\{\{|\}\}|\[\[|\]\]/g, '').replace(/\{[^}]*\}|\[[^\]]*\]/g, '').trim();
+  const plainSrc = stripMarkup(source);
+  const plainTr = stripMarkup(trimmed);
+  const asciiCount = (plainSrc.match(/[A-Za-z]/g) ?? []).length;
+  const isPureName = protectedNames.some((n) => n.trim().toLowerCase() === plainSrc.toLowerCase());
+  if (plainTr === plainSrc && asciiCount >= 4 && !isPureName) {
+    warnings.push({
+      code: 'echo',
+      severity: 'warning',
+      message: '译文与英文原文完全一致（疑似未翻译或原样复读）。',
+    });
+  }
+
+  return warnings;
 }

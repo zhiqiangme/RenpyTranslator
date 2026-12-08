@@ -41,10 +41,12 @@ import {
   type UpdateProgress,
 } from '@/lib/types';
 import {
+  copyTextToClipboard,
   findProviderByUrl,
   formatTimeStamp,
   isLocalGatewayUrl,
   samePathIgnoreCase,
+  validatePreviewTranslation,
 } from '@/lib/utils';
 import { BackupRestoreDialog } from '@/components/dialogs/BackupRestoreDialog';
 import { NoticeDialog, type NoticeModalSpec } from '@/components/dialogs/NoticeDialog';
@@ -275,21 +277,19 @@ export function App() {
     []
   );
 
-  const syncFormToLocalModel = React.useCallback(
-    (port: number) => {
-      const targetUrl = `http://127.0.0.1:${port}/v1`;
-      setSelectedProviderId(LOCAL_PROVIDER_ID);
-      setBaseUrl(targetUrl);
-      setModel(LOCAL_MODEL_ID);
-      setModelOptions([{ id: LOCAL_MODEL_ID, label: '本机托管' }]);
-      setLiveModelsLoaded(false);
-      setModelFetchStatus('');
-      setDraftKey(EMPTY_KEY);
-      setClearKey(hasEncryptedKey);
-      setLastTestResult(null);
-    },
-    [hasEncryptedKey]
-  );
+  const syncFormToLocalModel = React.useCallback((port: number) => {
+    const targetUrl = `http://127.0.0.1:${port}/v1`;
+    setSelectedProviderId(LOCAL_PROVIDER_ID);
+    setBaseUrl(targetUrl);
+    setModel(LOCAL_MODEL_ID);
+    setModelOptions([{ id: LOCAL_MODEL_ID, label: '本机托管' }]);
+    setLiveModelsLoaded(false);
+    setModelFetchStatus('');
+    setDraftKey(EMPTY_KEY);
+    // 后端保存本机网关地址时会自动忽略密钥；这里绝不能把 clearKey 置 true，否则用户切回云端 API 保存时会永久删除已加密的云端 Key。
+    setClearKey(false);
+    setLastTestResult(null);
+  }, []);
 
   // 仅当已加载具体游戏目录时才将表单改动视为“未保存配置”
   const apiDirty = React.useMemo(() => {
@@ -397,27 +397,47 @@ export function App() {
 
     void init();
 
+    let snapshotInFlight = false;
+    let snapshotPending = false;
+    const scheduleLocalSnapshotRefresh = () => {
+      if (snapshotInFlight) {
+        snapshotPending = true;
+        return;
+      }
+      snapshotInFlight = true;
+      void api
+        .localGetSnapshot()
+        .then((snap) => {
+          if (mounted) setLocalSnapshot(snap);
+        })
+        .catch(() => {})
+        .finally(() => {
+          snapshotInFlight = false;
+          if (mounted && snapshotPending) {
+            snapshotPending = false;
+            scheduleLocalSnapshotRefresh();
+          }
+        });
+    };
+
     listen<UpdateProgress>('update-progress', (event) => {
       if (mounted) setUpdateProgress(event.payload);
     })
       .then((fn) => {
-        unlistenProgress = fn;
+        if (!mounted) fn();
+        else unlistenProgress = fn;
       })
       .catch(() => {});
 
     listen<LocalRuntimeSnapshot>('local-status', (event) => {
       if (!mounted) return;
       setLocalSnapshot((prev) => (prev ? { ...prev, engine: event.payload } : prev));
-      // 同步拉取最新日志与状态，保证引擎报错与倒计时实时可见。
-      void api
-        .localGetSnapshot()
-        .then((snap) => {
-          if (mounted) setLocalSnapshot(snap);
-        })
-        .catch(() => {});
+      // 串行节流拉取最新日志与状态，避免高频事件堆积无序磁盘 I/O。
+      scheduleLocalSnapshotRefresh();
     })
       .then((fn) => {
-        unlistenLocalStatus = fn;
+        if (!mounted) fn();
+        else unlistenLocalStatus = fn;
       })
       .catch(() => {});
 
@@ -425,7 +445,8 @@ export function App() {
       if (mounted) setLocalDownloadProgress(event.payload);
     })
       .then((fn) => {
-        unlistenLocalDownload = fn;
+        if (!mounted) fn();
+        else unlistenLocalDownload = fn;
       })
       .catch(() => {});
 
@@ -433,7 +454,8 @@ export function App() {
       if (mounted) setPretranslateBatchProgress(event.payload);
     })
       .then((fn) => {
-        unlistenPretranslateBatch = fn;
+        if (!mounted) fn();
+        else unlistenPretranslateBatch = fn;
       })
       .catch(() => {});
 
@@ -486,6 +508,9 @@ export function App() {
       const res = await api.finishWindowClose();
       if (res.minimized_to_tray) {
         if (res.show_tray_hint) {
+          setLocalSnapshot((prev) =>
+            prev ? { ...prev, settings: { ...prev.settings, tray_hint_shown: true } } : prev
+          );
           appendLog('本地模型已开启，管理器已隐藏至系统托盘（右键托盘图标可完全退出）。');
         }
         return;
@@ -522,18 +547,22 @@ export function App() {
     };
   }, []);
 
+  // 同步互斥锁：避免同帧双击或重复拖放事件在 React 状态刷新前并发启动两个任务。
+  const busyRef = React.useRef(false);
+
   const runTask = React.useCallback(
     async (task: BusyTask, work: () => Promise<void>) => {
-      if (busyTask !== null || closePendingRef.current) return;
+      if (busyRef.current || closePendingRef.current) return;
+      busyRef.current = true;
       setBusyTask(task);
       try {
         await api.setBusy(true);
         await work();
       } catch (err) {
         const message = errorMessage(err);
-        if (message === CANCELLED_ERR_MSG) {
+        if (message === CANCELLED_ERR_MSG || message.startsWith('已取消下载')) {
           appendLog(message, 'info');
-          pushToast('已取消请求', 'info');
+          pushToast(message.startsWith('已取消下载') ? '已取消下载（保留续传进度）' : '已取消请求', 'info');
           return;
         }
         appendLog(message, 'error');
@@ -544,27 +573,31 @@ export function App() {
           body: message,
         });
       } finally {
+        busyRef.current = false;
         setBusyTask(null);
         setUpdateProgress(null);
         setLocalDownloadProgress(null);
         void api.setBusy(false);
       }
     },
-    [appendLog, busyTask, pushToast, showNotice]
+    [appendLog, pushToast, showNotice]
   );
 
   const handleCancelNetwork = React.useCallback(() => {
     void api.cancelNetworkTask();
   }, []);
 
-  const buildFormInput = React.useCallback((): ConfigFormInput => ({
-    root: gameRoot,
-    base_url: baseUrl,
-    model,
-    new_api_key: draftKey,
-    clear_key: clearKey,
-    ...params,
-  }), [baseUrl, clearKey, draftKey, gameRoot, model, params]);
+  const buildFormInput = React.useCallback(
+    (overrideRoot?: string): ConfigFormInput => ({
+      root: overrideRoot ?? (loadedRoot || gameRoot),
+      base_url: baseUrl,
+      model,
+      new_api_key: draftKey,
+      clear_key: clearKey,
+      ...params,
+    }),
+    [baseUrl, clearKey, draftKey, gameRoot, loadedRoot, model, params]
+  );
 
   const applyLoadedGame = React.useCallback(
     (loaded: Awaited<ReturnType<typeof api.loadGame>>, { refreshConfig = true, refreshPack = true } = {}) => {
@@ -671,8 +704,12 @@ export function App() {
       .catch((err) => appendLog(errorMessage(err), 'error'));
   };
 
+  const chunkDetailSeqRef = React.useRef(0);
+  const chunkSizeSeqRef = React.useRef(0);
+
   const refreshPretranslateChunkDetail = React.useCallback(
     async (root: string, chunkIdx: number, session: PretranslateSessionView | null) => {
+      const seq = ++chunkDetailSeqRef.current;
       if (!root || !session?.exists || session.chunks.length === 0) {
         setPretranslateChunkDetail(null);
         return;
@@ -683,10 +720,27 @@ export function App() {
       }
       try {
         const detail = await api.pretranslateGetChunkDetail(root, safeIdx);
-        setPretranslateChunkDetail(detail);
+        if (chunkDetailSeqRef.current === seq) {
+          setPretranslateChunkDetail(detail);
+        }
       } catch {
-        setPretranslateChunkDetail(null);
+        if (chunkDetailSeqRef.current === seq) {
+          setPretranslateChunkDetail(null);
+        }
       }
+    },
+    []
+  );
+
+  const refreshPretranslateSessionForCurrentGame = React.useCallback(
+    (root: string) => {
+      if (!root) return;
+      void api
+        .pretranslateGetSession(root)
+        .then((session) => {
+          setPretranslateSession(session);
+        })
+        .catch(() => {});
     },
     []
   );
@@ -727,31 +781,51 @@ export function App() {
 
   const handleDroppedPaths = React.useCallback(
     (paths: string[]) => {
-      if (paths.length === 0 || busyTask !== null) return;
+      if (paths.length === 0 || busyRef.current) return;
       const firstPath = paths[0];
-      // 在「预译文」页直接拖入 .json / .txt / .jsonl 文件时，按当前分片解析译文结果，避免打扰其他页面的拖放规则。
+      // 在「预译文」页直接拖入 .json / .txt / .jsonl 文件时：
+      // 若已有待译队列则解析为译文结果；若为纯 .rpyc 空队列则导入为外部原文清单，避免静默无界面展示。
       if (
         activePage === 'pretranslate' &&
         loadedRoot &&
         pretranslateSession?.exists &&
         /\.(?:json|txt|jsonl)$/i.test(firstPath)
       ) {
-        void runTask('pretranslate-parse', async () => {
-          const preview = await api.pretranslatePreviewImportFile(
-            loadedRoot,
-            pretranslateChunkIndex,
-            firstPath
-          );
-          setPretranslatePreview(preview);
-          const msg = `已解析拖入文件（${preview.detected_format}）：有效 ${preview.valid_count} 条${
-            preview.missing_indices.length > 0
-              ? `，缺失 ${preview.missing_indices.length} 条`
-              : ''
-          }。`;
-          appendLog(msg, 'success');
-          pushToast(msg, preview.warning_count > 0 ? 'warning' : 'success');
-        });
-        return;
+        if (pretranslateSession.total_items > 0) {
+          void runTask('pretranslate-parse', async () => {
+            const preview = await api.pretranslatePreviewImportFile(
+              loadedRoot,
+              pretranslateChunkIndex,
+              firstPath
+            );
+            setPretranslatePreview(preview);
+            const msg = `已解析拖入文件（${preview.detected_format}）：有效 ${preview.valid_count} 条${
+              preview.missing_indices.length > 0
+                ? `，缺失 ${preview.missing_indices.length} 条`
+                : ''
+            }。`;
+            appendLog(msg, 'success');
+            pushToast(msg, preview.warning_count > 0 ? 'warning' : 'success');
+          });
+          return;
+        }
+        if (/\.(?:txt|jsonl)$/i.test(firstPath)) {
+          void runTask('pretranslate-import-queue', async () => {
+            const session = await api.pretranslateImportQueueFile(
+              loadedRoot,
+              firstPath,
+              pretranslateSession.chunk_size || 120
+            );
+            setPretranslateSession(session);
+            setPretranslateChunkIndex(0);
+            setPretranslatePreview(null);
+            await refreshPretranslateChunkDetail(loadedRoot, 0, session);
+            const msg = `已将拖入文件导入为待译队列（${session.total_items} 条，共 ${session.chunks.length} 片）。`;
+            appendLog(msg, 'success');
+            pushToast(msg, 'success');
+          });
+          return;
+        }
       }
 
       void runTask('inspect-drop', async () => {
@@ -789,12 +863,14 @@ export function App() {
     [
       activePage,
       appendLog,
-      busyTask,
       handleLoadGame,
       loadedRoot,
       pretranslateChunkIndex,
+      pretranslateSession?.chunk_size,
       pretranslateSession?.exists,
+      pretranslateSession?.total_items,
       pushToast,
+      refreshPretranslateChunkDetail,
       runTask,
       syncFormToLocalModel,
     ]
@@ -805,9 +881,11 @@ export function App() {
 
   React.useEffect(() => {
     const win = getCurrentWindow();
+    let disposed = false;
     let unlisten: (() => void) | undefined;
     win
       .onDragDropEvent((event) => {
+        if (disposed) return;
         const payload = event.payload;
         if (payload.type === 'enter') {
           setIsDraggingFile(true);
@@ -819,11 +897,13 @@ export function App() {
         }
       })
       .then((fn) => {
-        unlisten = fn;
+        if (disposed) fn();
+        else unlisten = fn;
       })
       .catch(() => {});
 
     return () => {
+      disposed = true;
       unlisten?.();
     };
   }, []);
@@ -885,6 +965,7 @@ export function App() {
       }
 
       applyLoadedGame(result.loaded);
+      refreshPretranslateSessionForCurrentGame(result.loaded.root);
       const imported =
         result.imported_count > 0
           ? `已导入 ${result.imported_count} 条译文。`
@@ -945,6 +1026,7 @@ export function App() {
           .getCacheStats(loadedRoot)
           .then(setCacheStats)
           .catch(() => {});
+        refreshPretranslateSessionForCurrentGame(loadedRoot);
       }
       appendLog('配置已保存，请重新启动游戏生效。', 'success');
       pushToast('配置已保存，重启游戏后生效', 'success');
@@ -964,6 +1046,7 @@ export function App() {
       return;
     }
     setSelectedProviderId(providerId);
+    setClearKey(false);
     const provider = catalog.items.find((p) => p.id === providerId);
     setLiveModelsLoaded(false);
     setModelFetchStatus('');
@@ -981,10 +1064,15 @@ export function App() {
 
   const handleSaveLocalSettings = (next: LocalModelSettings, syncGameMode = false) => {
     void runTask('local-save', async () => {
+      const prevPort = localPort;
       const snap = await api.localSaveSettings(next);
       setLocalSnapshot(snap);
+      const currentlyUsingLocal =
+        selectedProviderId === LOCAL_PROVIDER_ID || isLocalGatewayUrl(baseUrl, prevPort);
       if (syncGameMode) {
         syncFormToLocalModel(snap.settings.port);
+      } else if (currentlyUsingLocal && snap.settings.port !== prevPort) {
+        setBaseUrl(`http://127.0.0.1:${snap.settings.port}/v1`);
       }
       const msg = next.enabled
         ? '本地模型设置已保存（关闭窗口将自动进入托盘）。'
@@ -1007,7 +1095,7 @@ export function App() {
       }
       const localUrl = `http://127.0.0.1:${currentSnap.settings.port}/v1`;
       const updated = await api.saveConfig({
-        ...buildFormInput(),
+        ...buildFormInput(loadedRoot),
         base_url: localUrl,
         model: LOCAL_MODEL_ID,
         new_api_key: EMPTY_KEY,
@@ -1041,10 +1129,16 @@ export function App() {
   const handleLocalDownloadRuntime = (backend: RuntimeBackend) => {
     void runTask('local-download-runtime', async () => {
       appendLog(`开始下载 llama.cpp 推理引擎（${backend}）…`);
-      const snap = await api.localDownloadRuntime(backend);
-      setLocalSnapshot(snap);
-      appendLog(`推理引擎已就绪（${snap.runtime.version}）。`, 'success');
-      pushToast('推理引擎下载完成', 'success');
+      try {
+        const snap = await api.localDownloadRuntime(backend);
+        setLocalSnapshot(snap);
+        appendLog(`推理引擎已就绪（${snap.runtime.version}）。`, 'success');
+        pushToast('推理引擎下载完成', 'success');
+      } catch (err) {
+        // 取消或失败后仍刷新快照，确保已下载的 .part 续传状态立即同步到界面。
+        void api.localGetSnapshot().then(setLocalSnapshot).catch(() => {});
+        throw err;
+      }
     });
   };
 
@@ -1122,13 +1216,19 @@ export function App() {
   const handleLocalDownloadModel = (modelId: string) => {
     void runTask('local-download-model', async () => {
       appendLog(`开始下载本地模型（${modelId}）…`);
-      const snap = await api.localDownloadModel(modelId);
-      setLocalSnapshot(snap);
-      if (snap.settings.active_model_id === modelId) {
-        syncFormToLocalModel(snap.settings.port);
+      try {
+        const snap = await api.localDownloadModel(modelId);
+        setLocalSnapshot(snap);
+        if (snap.settings.active_model_id === modelId) {
+          syncFormToLocalModel(snap.settings.port);
+        }
+        appendLog('本地模型下载并校验完成。', 'success');
+        pushToast('模型下载完成', 'success');
+      } catch (err) {
+        // 取消或中断时立即刷新快照以显示 .part 体积与「继续下载」按钮。
+        void api.localGetSnapshot().then(setLocalSnapshot).catch(() => {});
+        throw err;
       }
-      appendLog('本地模型下载并校验完成。', 'success');
-      pushToast('模型下载完成', 'success');
     });
   };
 
@@ -1307,19 +1407,38 @@ export function App() {
     });
   };
 
+  const confirmDiscardPreviewIfAny = React.useCallback(async (): Promise<boolean> => {
+    if (!pretranslatePreview) return true;
+    const { confirmed } = await showNotice({
+      mode: 'confirm',
+      tone: 'info',
+      title: '放弃尚未写入草稿的解析结果？',
+      body: `当前解析预览中还有 ${pretranslatePreview.entries.length} 条尚未写入草稿的译文，继续操作将清空当前预览与输入框。`,
+      confirmText: '放弃并继续',
+      cancelText: '留在当前分片',
+    });
+    return confirmed;
+  }, [pretranslatePreview, showNotice]);
+
   const handlePretranslateChangeChunkSize = (chunkSize: number) => {
     if (!loadedRoot) return;
-    void api
-      .pretranslateSetChunkSize(loadedRoot, chunkSize)
-      .then(async (session) => {
+    void (async () => {
+      if (!(await confirmDiscardPreviewIfAny())) return;
+      const seq = ++chunkSizeSeqRef.current;
+      try {
+        const session = await api.pretranslateSetChunkSize(loadedRoot, chunkSize);
+        if (chunkSizeSeqRef.current !== seq) return;
         setPretranslateSession(session);
         const safeIdx = Math.min(pretranslateChunkIndex, Math.max(0, session.chunks.length - 1));
         setPretranslateChunkIndex(safeIdx);
         setPretranslatePreview(null);
+        setPretranslateImportText('');
         await refreshPretranslateChunkDetail(loadedRoot, safeIdx, session);
         pushToast(`已切换为每片 ${session.chunk_size} 条（共 ${session.chunks.length} 片）`, 'info');
-      })
-      .catch((err) => appendLog(errorMessage(err), 'error'));
+      } catch (err) {
+        appendLog(errorMessage(err), 'error');
+      }
+    })();
   };
 
   const handlePretranslateResetSession = () => {
@@ -1347,11 +1466,16 @@ export function App() {
   };
 
   const handlePretranslateSelectChunk = (chunkIdx: number) => {
-    setPretranslateChunkIndex(chunkIdx);
-    setPretranslatePreview(null);
-    if (loadedRoot) {
-      void refreshPretranslateChunkDetail(loadedRoot, chunkIdx, pretranslateSession);
-    }
+    if (chunkIdx === pretranslateChunkIndex) return;
+    void (async () => {
+      if (!(await confirmDiscardPreviewIfAny())) return;
+      setPretranslateChunkIndex(chunkIdx);
+      setPretranslatePreview(null);
+      setPretranslateImportText('');
+      if (loadedRoot) {
+        void refreshPretranslateChunkDetail(loadedRoot, chunkIdx, pretranslateSession);
+      }
+    })();
   };
 
   const handlePretranslateCopyPrompt = (
@@ -1362,7 +1486,7 @@ export function App() {
     void api
       .pretranslateBuildPrompt(loadedRoot, pretranslateChunkIndex, onlyIndices, onlyUntranslated)
       .then(async (promptText) => {
-        await navigator.clipboard.writeText(promptText);
+        await copyTextToClipboard(promptText);
         const msg = onlyIndices
           ? `已复制 ${onlyIndices.length} 条缺失条目的补翻提示词到剪贴板！`
           : onlyUntranslated
@@ -1440,26 +1564,28 @@ export function App() {
   };
 
   const handlePretranslateEditPreview = (entryIdx: number, nextTranslation: string) => {
+    const protectedNames = pretranslateSession?.protected_names ?? [];
     setPretranslatePreview((prev) => {
       if (!prev) return prev;
       const nextEntries = prev.entries.map((entry, idx) => {
         if (idx !== entryIdx) return entry;
-        const trimmed = nextTranslation.trim();
-        const nextWarnings = entry.warnings.filter((w) => w.code !== 'empty');
-        if (!trimmed) {
-          nextWarnings.unshift({
-            code: 'empty',
-            severity: 'error',
-            message: '译文为空，无法写入草稿。',
-          });
-        }
+        const nextWarnings = validatePreviewTranslation(
+          entry.source,
+          nextTranslation,
+          protectedNames
+        );
         return { ...entry, translation: nextTranslation, warnings: nextWarnings };
       });
       const error_count = nextEntries.filter((e) =>
         e.warnings.some((w) => w.severity === 'error')
       ).length;
+      const warning_count = nextEntries.filter(
+        (e) =>
+          !e.warnings.some((w) => w.severity === 'error') &&
+          e.warnings.some((w) => w.severity === 'warning')
+      ).length;
       const valid_count = nextEntries.length - error_count;
-      return { ...prev, entries: nextEntries, error_count, valid_count };
+      return { ...prev, entries: nextEntries, error_count, warning_count, valid_count };
     });
   };
 
@@ -1513,20 +1639,24 @@ export function App() {
 
       setPretranslateBatchProgress(null);
       appendLog(`正在使用当前模型自动批翻${scopeDesc}…`);
-      const res = await api.pretranslateAutoBatch(
-        loadedRoot,
-        buildFormInput(),
-        onlyCurrentChunk ? pretranslateChunkIndex : null
-      );
-      setPretranslateSession(res.session);
-      await refreshPretranslateChunkDetail(loadedRoot, pretranslateChunkIndex, res.session);
-      const msg = res.cancelled
-        ? `已暂停自动批翻，本次安全保存 ${res.translated_in_run} 条草稿。`
-        : res.last_error
-          ? `自动批翻结束：成功 ${res.translated_in_run} 条，失败 ${res.failed_in_run} 条（${res.last_error}）。`
-          : `自动批翻完成：新增 ${res.translated_in_run} 条草稿！`;
-      appendLog(msg, res.last_error ? 'error' : 'success');
-      pushToast(msg, res.last_error ? 'warning' : 'success');
+      try {
+        const res = await api.pretranslateAutoBatch(
+          loadedRoot,
+          buildFormInput(loadedRoot),
+          onlyCurrentChunk ? pretranslateChunkIndex : null
+        );
+        setPretranslateSession(res.session);
+        await refreshPretranslateChunkDetail(loadedRoot, pretranslateChunkIndex, res.session);
+        const msg = res.cancelled
+          ? `已暂停自动批翻，本次安全保存 ${res.translated_in_run} 条草稿。`
+          : res.last_error
+            ? `自动批翻结束：成功 ${res.translated_in_run} 条，失败 ${res.failed_in_run} 条（${res.last_error}）。`
+            : `自动批翻完成：新增 ${res.translated_in_run} 条草稿！`;
+        appendLog(msg, res.last_error ? 'error' : 'success');
+        pushToast(msg, res.last_error ? 'warning' : 'success');
+      } finally {
+        setPretranslateBatchProgress(null);
+      }
     });
   };
 
@@ -1537,7 +1667,7 @@ export function App() {
   const handlePretranslateCopySkill = () => {
     void runTask('pretranslate-skill', async () => {
       const content = await api.pretranslateReadSkill();
-      await navigator.clipboard.writeText(content);
+      await copyTextToClipboard(content);
       appendLog('已复制外置 AI Agent 预译文 Skill（SKILL.md）内容到剪贴板。', 'success');
       pushToast('已复制 Agent Skill 内容，可粘贴或保存为 SKILL.md 交给外部 AI Agent', 'success');
     });
@@ -1586,6 +1716,9 @@ export function App() {
   };
 
   const handlePretranslateApplyPackToInstall = (packDir: string) => {
+    if (loadedRoot) {
+      setGameRoot(loadedRoot);
+    }
     setPackIndex(2);
     setCustomPackDir(packDir);
     setActivePage('games');
@@ -1600,9 +1733,10 @@ export function App() {
       if (result.catalog) {
         const nextCat = result.catalog;
         setCatalog(nextCat);
-        const matched = findProviderByUrl(nextCat, baseUrl);
-        setSelectedProviderId(matched ? matched.id : 'custom');
-        if (!liveModelsLoaded) {
+        const usesLocal = isLocalGatewayUrl(baseUrl, localPort);
+        const matched = usesLocal ? null : findProviderByUrl(nextCat, baseUrl);
+        setSelectedProviderId(usesLocal ? LOCAL_PROVIDER_ID : matched ? matched.id : 'custom');
+        if (!liveModelsLoaded && !usesLocal) {
           setModelOptions(matched ? matched.models : []);
         }
       }
@@ -1759,6 +1893,7 @@ export function App() {
 
       const nextStats = await api.clearCache(loadedRoot);
       setCacheStats(nextStats);
+      refreshPretranslateSessionForCurrentGame(loadedRoot);
       appendLog('缓存已备份并清空。', 'success');
       pushToast('运行时缓存已备份并清空', 'success');
     });
@@ -1793,6 +1928,7 @@ export function App() {
       try {
         const res = await api.restoreBackup(loadedRoot, entry.id);
         applyLoadedGame(res.loaded, { refreshConfig, refreshPack });
+        refreshPretranslateSessionForCurrentGame(loadedRoot);
         setRestoreDialogOpen(false);
         const msg = `已从快照（${entry.created_at}）恢复 ${res.restored_files} 个文件的状态。`;
         appendLog(msg, 'success');
@@ -1868,8 +2004,8 @@ export function App() {
           disabled={busyTask === 'apply-update'}
         />
 
-        {/* 右侧 DSH 风格左上圆角独立工作区 */}
-        <main className="flex-1 min-w-0 bg-[var(--canvas)] rounded-tl-xl border-t border-l border-[var(--border)] overflow-y-auto">
+        {/* 右侧 DSH 风格左上圆角独立工作区；scroll-pb-20 防止高级页粘性底栏遮挡 Tab 聚焦控件 */}
+        <main className="flex-1 min-w-0 bg-[var(--canvas)] rounded-tl-xl border-t border-l border-[var(--border)] overflow-y-auto scroll-pb-20">
           {activePage === 'advanced' ? (
             <AdvancedPage
               busy={busy}
@@ -1961,6 +2097,9 @@ export function App() {
                   const usesLocal = isLocalGatewayUrl(v, localPort);
                   const matched = usesLocal ? null : findProviderByUrl(catalog, v);
                   setSelectedProviderId(usesLocal ? LOCAL_PROVIDER_ID : matched ? matched.id : 'custom');
+                  if (!usesLocal) {
+                    setClearKey(false);
+                  }
                   if (!liveModelsLoaded) {
                     setModelOptions(
                       usesLocal

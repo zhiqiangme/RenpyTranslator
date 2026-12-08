@@ -12,13 +12,15 @@ use std::sync::{Arc, Mutex};
 
 use chrono::Local;
 use renpy_translator_core::config::{AppPaths, AppThemeMode, THEME_SETTING_KEY, read_setting};
-use renpy_translator_core::local_model::catalog::load_local_catalog;
+use renpy_translator_core::local_model::catalog::{
+    load_bundled_local_catalog_strict, load_local_catalog,
+};
 use renpy_translator_core::local_model::gateway::LocalModelManager;
 use renpy_translator_core::local_model::hardware::detect_hardware;
 use renpy_translator_core::local_model::load_settings as load_local_settings;
 use renpy_translator_core::providers;
 use renpy_translator_core::updates::prune_updates;
-use tauri::{Emitter, Manager, WindowEvent};
+use tauri::{Emitter, Manager, RunEvent, WindowEvent};
 
 use commands::{AppState, BackendState};
 
@@ -48,11 +50,11 @@ fn install_panic_hook(paths: AppPaths) {
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let paths = AppPaths::detect();
-    install_panic_hook(paths.clone());
 
+    // --self-test 与 --check-webview2 为无头 CLI 探测入口，先于 GUI panic 弹窗钩子执行，避免 CI 挂起。
     if args.iter().any(|a| a == "--self-test") {
-        let ok = run_smoke_self_test(&paths);
+        let strict_paths = AppPaths::detect_strict_bundled();
+        let ok = run_smoke_self_test(&strict_paths);
         std::process::exit(if ok { 0 } else { 1 });
     }
 
@@ -70,6 +72,9 @@ fn main() {
             return;
         }
     }
+
+    let paths = AppPaths::detect();
+    install_panic_hook(paths.clone());
 
     // 与 Inno Setup installer.iss 中的 AppMutex=RenpyTranslator.Desktop 对齐
     let _single_instance = match window_chrome::acquire_single_instance_mutex() {
@@ -101,9 +106,12 @@ fn main() {
         paths: paths.clone(),
         theme_override,
         busy: std::sync::atomic::AtomicBool::new(false),
+        window_shown_once: std::sync::atomic::AtomicBool::new(false),
         net_cancel: Mutex::new(None),
         local_download_cancel: Mutex::new(None),
         pretranslate_batch_cancel: Mutex::new(None),
+        local_settings_lock: tokio::sync::Mutex::new(()),
+        pretranslate_batch_lock: tokio::sync::Mutex::new(()),
         local_manager: Arc::clone(&local_manager),
         inner: Mutex::new(BackendState {
             theme_mode: initial_mode,
@@ -119,27 +127,24 @@ fn main() {
     let startup_local_settings = local_settings;
     let startup_local_manager = Arc::clone(&local_manager);
 
-    tauri::Builder::default()
+    let app = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .manage(state)
+        .on_menu_event(|app_handle, event| {
+            tray::handle_menu_event(app_handle, event.id().as_ref());
+        })
         .setup(move |app| {
             let app_handle = app.handle().clone();
             let cb_manager = Arc::clone(&startup_local_manager);
             startup_local_manager.set_status_callback(Arc::new(move |snap| {
                 let _ = app_handle.emit("local-status", &snap);
-                let enabled = cb_manager.current_settings().enabled;
-                tray::sync_tray(&app_handle, enabled, &snap, Arc::clone(&cb_manager));
+                tray::sync_tray(&app_handle, &snap, Arc::clone(&cb_manager));
             }));
 
             if startup_local_settings.enabled {
                 let snap = startup_local_manager.snapshot();
-                tray::sync_tray(
-                    app.handle(),
-                    true,
-                    &snap,
-                    Arc::clone(&startup_local_manager),
-                );
+                tray::sync_tray(app.handle(), &snap, Arc::clone(&startup_local_manager));
                 let mgr = Arc::clone(&startup_local_manager);
                 let settings = startup_local_settings.clone();
                 tauri::async_runtime::spawn(async move {
@@ -149,11 +154,15 @@ fn main() {
 
             if let Some(window) = app.get_webview_window("main") {
                 window_chrome::apply_dwm_chrome(&window, initial_dark);
-                // 兜底防隐藏：即使前端初始化异常，最多 2 秒后仍显示窗口，避免进程无界面挂起。
+                // 兜底防隐藏：仅当首屏 2 秒内既未 window_ready 也未主动收进托盘时才强制显示，避免把刚关进托盘的窗口弹回。
                 let fallback = window.clone();
+                let fallback_app = app.handle().clone();
                 tauri::async_runtime::spawn(async move {
                     tokio::time::sleep(std::time::Duration::from_millis(2000)).await;
-                    let _ = fallback.show();
+                    let st = fallback_app.state::<AppState>();
+                    if !st.window_shown_once.swap(true, Ordering::SeqCst) {
+                        let _ = fallback.show();
+                    }
                 });
             }
             Ok(())
@@ -234,11 +243,19 @@ fn main() {
             pretranslate_commands::pretranslate_export_skill,
             pretranslate_commands::pretranslate_open_dir,
         ])
-        .run(tauri::generate_context!())
+        .build(tauri::generate_context!())
         .expect("启动 Ren'Py 汉化管理器失败");
+
+    app.run(|app_handle, event| {
+        if let RunEvent::Exit = event {
+            let state = app_handle.state::<AppState>();
+            state.local_manager.shutdown_sync();
+            tray::remove_tray(app_handle);
+        }
+    });
 }
 
-/// 供 Publish.ps1 发布产物执行快速烟雾自检（验证内置资源、DPAPI、配置与模型清单）。
+/// 供 Publish.ps1 发布产物执行快速烟雾自检（严格验证同级 Resources 内置资源、DPAPI、配置与模型清单）。
 fn run_smoke_self_test(paths: &AppPaths) -> bool {
     let mut log = Vec::new();
     let res: Result<(), String> = (|| {
@@ -253,7 +270,9 @@ fn run_smoke_self_test(paths: &AppPaths) -> bool {
         }
         log.push(format!("PASS Manager and resource versions match ({ver})"));
 
-        let catalog = providers::load_catalog(&paths.home, &paths.bundled_providers_path());
+        // 严格读取内置清单，禁止回退 %LOCALAPPDATA% 缓存或硬编码兜底表。
+        let catalog = providers::load_bundled_catalog_strict(&paths.bundled_providers_path())
+            .map_err(|e| e.explain())?;
         if catalog.items.len() < 4 {
             return Err("Bundled providers catalog is unexpectedly small".into());
         }
@@ -283,7 +302,9 @@ fn run_smoke_self_test(paths: &AppPaths) -> bool {
         }
         log.push("PASS Bundled Ren'Py translator script present".into());
 
-        let local_catalog = load_local_catalog(&paths.home, &paths.bundled_local_models_path());
+        let local_catalog =
+            load_bundled_local_catalog_strict(&paths.bundled_local_models_path())
+                .map_err(|e| e.explain())?;
         if local_catalog.models.is_empty() {
             return Err("Bundled local models catalog is empty".into());
         }

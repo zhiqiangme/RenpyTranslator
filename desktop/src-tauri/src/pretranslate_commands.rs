@@ -1,11 +1,12 @@
 use std::fs;
-use std::path::Path;
+use std::path::{Component, Path, Prefix};
 use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Duration;
 
 use renpy_translator_core::api::translate_texts_batch;
 use renpy_translator_core::config::{game_data_dir, read_string, validate_game_root};
-use renpy_translator_core::fs_guard::{no_links, normalize_absolute};
+use renpy_translator_core::fs_guard::{is_inside, no_links, normalize_absolute, read_json_object};
 use renpy_translator_core::local_model::is_local_gateway_url;
 use renpy_translator_core::pretranslate::export::{ExportPackOptions, ExportPackResult};
 use renpy_translator_core::pretranslate::parser::ParsePreview;
@@ -26,6 +27,8 @@ use tauri::{AppHandle, Emitter, State};
 use crate::commands::{AppState, ConfigFormInput, build_validated_config};
 
 static NEXT_BATCH_CANCEL_ID: AtomicU64 = AtomicU64::new(1);
+const MAX_IMPORT_RESULT_FILE_BYTES: u64 = 32 * 1024 * 1024;
+const MAX_CONSECUTIVE_BATCH_FAILURES: usize = 3;
 
 #[derive(Debug, Clone, Serialize)]
 pub struct PretranslateBatchProgress {
@@ -51,9 +54,78 @@ fn to_err(err: CoreError) -> String {
     err.explain()
 }
 
-fn current_game_config(state: &AppState) -> Result<Map<String, Value>, String> {
-    let inner = state.inner.lock().map_err(|_| "内部状态锁定失败。")?;
-    Ok(inner.config.clone())
+/// 读取与 `root` 对应的游戏配置：若 `root` 与当前已加载游戏一致则复用内存配置，
+/// 否则从该游戏目录读取 `config.json`（避免跨游戏借用错误的人名保护列表）。
+fn game_config_for_root(state: &AppState, root: &str) -> Result<Map<String, Value>, String> {
+    let norm_req = normalize_absolute(Path::new(root.trim().trim_matches('"')))
+        .ok()
+        .map(|p| p.to_string_lossy().to_ascii_lowercase());
+    {
+        let inner = state.inner.lock().map_err(|_| "内部状态锁定失败。")?;
+        let norm_loaded = normalize_absolute(Path::new(&inner.loaded_root))
+            .ok()
+            .map(|p| p.to_string_lossy().to_ascii_lowercase());
+        if norm_req.is_some() && norm_req == norm_loaded {
+            return Ok(inner.config.clone());
+        }
+    }
+    if let Ok(valid) = validate_game_root(root)
+        && let Ok(data_dir) = game_data_dir(&valid)
+    {
+        let cfg_path = data_dir.join("config.json");
+        if cfg_path.is_file()
+            && no_links(&cfg_path).is_ok()
+            && let Ok(obj) = read_json_object(&cfg_path)
+        {
+            return Ok(obj);
+        }
+    }
+    Ok(Map::new())
+}
+
+fn is_fatal_batch_error(err_msg: &str) -> bool {
+    let lower = err_msg.to_ascii_lowercase();
+    err_msg.contains("401")
+        || err_msg.contains("402")
+        || err_msg.contains("403")
+        || err_msg.contains("404")
+        || err_msg.contains("429")
+        || err_msg.contains("500")
+        || err_msg.contains("502")
+        || err_msg.contains("503")
+        || err_msg.contains("504")
+        || err_msg.contains("API Key")
+        || err_msg.contains("超时")
+        || err_msg.contains("限流")
+        || err_msg.contains("配额")
+        || err_msg.contains("余额")
+        || err_msg.contains("连接")
+        || lower.contains("timed out")
+        || lower.contains("timeout")
+        || lower.contains("connection")
+        || lower.contains("dns")
+}
+
+async fn run_cancellable_batch<F, T>(
+    cancel_rx: &mut tokio::sync::watch::Receiver<bool>,
+    fut: F,
+) -> Option<T>
+where
+    F: std::future::Future<Output = T>,
+{
+    if *cancel_rx.borrow_and_update() {
+        return None;
+    }
+    tokio::select! {
+        res = fut => Some(res),
+        _ = async {
+            while !*cancel_rx.borrow_and_update() {
+                if cancel_rx.changed().await.is_err() {
+                    std::future::pending::<()>().await;
+                }
+            }
+        } => None,
+    }
 }
 
 fn begin_batch_cancel(state: &AppState) -> (u64, tokio::sync::watch::Receiver<bool>) {
@@ -79,7 +151,7 @@ pub async fn pretranslate_get_session(
     root: String,
 ) -> Result<PretranslateSessionView, String> {
     let paths = state.paths.clone();
-    let cfg = current_game_config(&state)?;
+    let cfg = game_config_for_root(&state, &root)?;
     tauri::async_runtime::spawn_blocking(move || load_session_view(&paths, Path::new(&root), &cfg))
         .await
         .map_err(|e| e.to_string())?
@@ -94,7 +166,7 @@ pub async fn pretranslate_extract(
     chunk_size: usize,
 ) -> Result<PretranslateSessionView, String> {
     let paths = state.paths.clone();
-    let cfg = current_game_config(&state)?;
+    let cfg = game_config_for_root(&state, &root)?;
     tauri::async_runtime::spawn_blocking(move || {
         extract_and_save_session(
             &paths,
@@ -117,7 +189,7 @@ pub async fn pretranslate_import_queue_file(
     chunk_size: usize,
 ) -> Result<PretranslateSessionView, String> {
     let paths = state.paths.clone();
-    let cfg = current_game_config(&state)?;
+    let cfg = game_config_for_root(&state, &root)?;
     tauri::async_runtime::spawn_blocking(move || {
         import_queue_file_into_session(
             &paths,
@@ -139,7 +211,7 @@ pub async fn pretranslate_import_game_cache_queue(
     chunk_size: usize,
 ) -> Result<PretranslateSessionView, String> {
     let paths = state.paths.clone();
-    let cfg = current_game_config(&state)?;
+    let cfg = game_config_for_root(&state, &root)?;
     tauri::async_runtime::spawn_blocking(move || {
         let valid_root = validate_game_root(&root)?;
         let cache = game_data_dir(&valid_root)?.join("cache.jsonl");
@@ -162,7 +234,7 @@ pub async fn pretranslate_set_chunk_size(
     chunk_size: usize,
 ) -> Result<PretranslateSessionView, String> {
     let paths = state.paths.clone();
-    let cfg = current_game_config(&state)?;
+    let cfg = game_config_for_root(&state, &root)?;
     tauri::async_runtime::spawn_blocking(move || {
         update_chunk_size(&paths, Path::new(&root), &cfg, chunk_size)
     })
@@ -178,7 +250,7 @@ pub async fn pretranslate_reset_session(
     clear_draft: bool,
 ) -> Result<PretranslateSessionView, String> {
     let paths = state.paths.clone();
-    let cfg = current_game_config(&state)?;
+    let cfg = game_config_for_root(&state, &root)?;
     tauri::async_runtime::spawn_blocking(move || {
         reset_session(&paths, Path::new(&root), clear_draft)?;
         load_session_view(&paths, Path::new(&root), &cfg)
@@ -195,7 +267,7 @@ pub async fn pretranslate_get_chunk_detail(
     chunk_index: usize,
 ) -> Result<ChunkDetail, String> {
     let paths = state.paths.clone();
-    let cfg = current_game_config(&state)?;
+    let cfg = game_config_for_root(&state, &root)?;
     tauri::async_runtime::spawn_blocking(move || {
         get_chunk_detail(&paths, Path::new(&root), &cfg, chunk_index)
     })
@@ -213,7 +285,7 @@ pub async fn pretranslate_build_prompt(
     only_untranslated: bool,
 ) -> Result<String, String> {
     let paths = state.paths.clone();
-    let cfg = current_game_config(&state)?;
+    let cfg = game_config_for_root(&state, &root)?;
     tauri::async_runtime::spawn_blocking(move || {
         build_prompt_for_chunk(
             &paths,
@@ -238,7 +310,7 @@ pub async fn pretranslate_export_chunks(
     format: String,
 ) -> Result<ExportChunksResult, String> {
     let paths = state.paths.clone();
-    let cfg = current_game_config(&state)?;
+    let cfg = game_config_for_root(&state, &root)?;
     tauri::async_runtime::spawn_blocking(move || {
         export_chunks(
             &paths,
@@ -262,7 +334,7 @@ pub async fn pretranslate_preview_import(
     raw_text: String,
 ) -> Result<ParsePreview, String> {
     let paths = state.paths.clone();
-    let cfg = current_game_config(&state)?;
+    let cfg = game_config_for_root(&state, &root)?;
     tauri::async_runtime::spawn_blocking(move || {
         preview_import_text(&paths, Path::new(&root), &cfg, chunk_index, &raw_text)
     })
@@ -279,12 +351,16 @@ pub async fn pretranslate_preview_import_file(
     file_path: String,
 ) -> Result<ParsePreview, String> {
     let paths = state.paths.clone();
-    let cfg = current_game_config(&state)?;
+    let cfg = game_config_for_root(&state, &root)?;
     tauri::async_runtime::spawn_blocking(move || {
         let full = normalize_absolute(Path::new(file_path.trim().trim_matches('"')))?;
         no_links(&full)?;
         if !full.is_file() {
             return Err(CoreError::user("所选译文结果文件不存在。"));
+        }
+        let meta = fs::metadata(&full)?;
+        if meta.len() > MAX_IMPORT_RESULT_FILE_BYTES {
+            return Err(CoreError::user("所选结果文件体积超过 32 MB 上限，请拆分后导入。"));
         }
         let raw_text = fs::read_to_string(&full)?;
         preview_import_text(&paths, Path::new(&root), &cfg, chunk_index, &raw_text)
@@ -300,8 +376,12 @@ pub async fn pretranslate_commit_draft(
     root: String,
     entries: Vec<DraftEntryInput>,
 ) -> Result<CommitDraftResult, String> {
+    let _batch_guard = state
+        .pretranslate_batch_lock
+        .try_lock()
+        .map_err(|_| "自动批翻正在运行中，请先暂停后再手动提交草稿。".to_string())?;
     let paths = state.paths.clone();
-    let cfg = current_game_config(&state)?;
+    let cfg = game_config_for_root(&state, &root)?;
     tauri::async_runtime::spawn_blocking(move || {
         commit_draft_entries(&paths, Path::new(&root), &cfg, &entries)
     })
@@ -331,13 +411,23 @@ pub async fn pretranslate_auto_batch(
     app: AppHandle,
     state: State<'_, AppState>,
     root: String,
-    form: ConfigFormInput,
+    mut form: ConfigFormInput,
     only_chunk_index: Option<usize>,
 ) -> Result<AutoBatchResult, String> {
+    // 单飞锁：防止并发启动两个自动批翻任务导致取消通道失效与草稿文件互相覆写。
+    let _batch_guard = state
+        .pretranslate_batch_lock
+        .try_lock()
+        .map_err(|_| "已有自动批翻任务正在运行，请先等待完成或点击暂停。".to_string())?;
+
     let (loaded_root, base_cfg) = {
         let inner = state.inner.lock().map_err(|_| "内部状态锁定失败。")?;
         (inner.loaded_root.clone(), inner.config.clone())
     };
+    // 严格以传入的已加载游戏目录 `root` 为准，避免用户改了输入框未加载导致串目录。
+    let target_root = validate_game_root(&root).map_err(to_err)?;
+    form.root = target_root.to_string_lossy().to_string();
+
     let local_settings = state.local_manager.current_settings();
     let (valid_root_str, mut batch_cfg) =
         build_validated_config(&loaded_root, &base_cfg, &form, local_settings.port)
@@ -418,6 +508,7 @@ pub async fn pretranslate_auto_batch(
     let mut completed_items = 0usize;
     let mut translated_in_run = 0usize;
     let mut failed_in_run = 0usize;
+    let mut consecutive_failures = 0usize;
     let mut last_error = String::new();
     let mut cancelled = false;
 
@@ -445,77 +536,136 @@ pub async fn pretranslate_auto_batch(
             },
         );
 
-        let batch_res = tokio::select! {
-            res = translate_texts_batch(&batch_cfg, chunk) => Some(res),
-            _ = async {
-                while !*cancel_rx.borrow_and_update() {
-                    if cancel_rx.changed().await.is_err() {
-                        std::future::pending::<()>().await;
-                    }
-                }
-            } => None,
-        };
-
-        let Some(res) = batch_res else {
+        let Some(res) =
+            run_cancellable_batch(&mut cancel_rx, translate_texts_batch(&batch_cfg, chunk)).await
+        else {
             cancelled = true;
             break;
         };
 
         match res {
             Ok(translations) => {
+                let mut added_in_batch = 0usize;
                 for (src, tr) in chunk.iter().zip(translations.into_iter()) {
                     if !tr.trim().is_empty() {
                         draft.insert(src.clone(), tr);
-                        translated_in_run += 1;
+                        added_in_batch += 1;
                     } else {
                         failed_in_run += 1;
                     }
                 }
-                if let Err(err) = save_draft_map(&ws, &draft, &queue) {
-                    last_error = err.explain();
-                    break;
+                if added_in_batch > 0 {
+                    let ws_c = ws.clone();
+                    let draft_c = draft.clone();
+                    let queue_c = queue.clone();
+                    match tauri::async_runtime::spawn_blocking(move || {
+                        save_draft_map(&ws_c, &draft_c, &queue_c)
+                    })
+                    .await
+                    {
+                        Ok(Ok(())) => {
+                            translated_in_run += added_in_batch;
+                            consecutive_failures = 0;
+                        }
+                        Ok(Err(err)) => {
+                            last_error = err.explain();
+                            break;
+                        }
+                        Err(err) => {
+                            last_error = format!("保存草稿失败：{err}");
+                            break;
+                        }
+                    }
                 }
             }
             Err(err) => {
                 let err_msg = err.explain();
-                // 若整批失败且批次大于 1 条且不是明显鉴权错误，尝试逐条兜底以尽量减少整批丢失。
-                let is_auth_or_net = err_msg.contains("401")
-                    || err_msg.contains("403")
-                    || err_msg.contains("404")
-                    || err_msg.contains("API Key");
-                if chunk.len() > 1 && !is_auth_or_net {
-                    let mut batch_saved = false;
+                if is_fatal_batch_error(&err_msg) {
+                    failed_in_run += chunk.len();
+                    last_error = err_msg;
+                    break;
+                }
+
+                if chunk.len() > 1 {
+                    let mut added_in_fallback = 0usize;
+                    let mut fatal_hit = false;
                     for item in *chunk {
-                        if *cancel_rx.borrow_and_update() {
+                        let single_slice = [item.clone()];
+                        let Some(single_res) = run_cancellable_batch(
+                            &mut cancel_rx,
+                            translate_texts_batch(&batch_cfg, &single_slice),
+                        )
+                        .await
+                        else {
                             cancelled = true;
                             break;
-                        }
-                        let single_slice = [item.clone()];
-                        match translate_texts_batch(&batch_cfg, &single_slice).await {
-                            Ok(mut out) if !out.is_empty() => {
+                        };
+                        match single_res {
+                            Ok(mut out) if !out.is_empty() && !out[0].trim().is_empty() => {
                                 draft.insert(item.clone(), out.remove(0));
-                                translated_in_run += 1;
-                                batch_saved = true;
+                                added_in_fallback += 1;
                             }
                             Err(e) => {
+                                let em = e.explain();
                                 failed_in_run += 1;
-                                last_error = e.explain();
+                                last_error = em.clone();
+                                if is_fatal_batch_error(&em) {
+                                    fatal_hit = true;
+                                    break;
+                                }
+                                // 单条失败后做短暂退避，防止接口抖动时无间隔猛击服务商。
+                                if run_cancellable_batch(
+                                    &mut cancel_rx,
+                                    tokio::time::sleep(Duration::from_millis(300)),
+                                )
+                                .await
+                                .is_none()
+                                {
+                                    cancelled = true;
+                                    break;
+                                }
                             }
                             Ok(_) => {
                                 failed_in_run += 1;
                             }
                         }
                     }
-                    if batch_saved {
-                        let _ = save_draft_map(&ws, &draft, &queue);
+                    if added_in_fallback > 0 {
+                        let ws_c = ws.clone();
+                        let draft_c = draft.clone();
+                        let queue_c = queue.clone();
+                        match tauri::async_runtime::spawn_blocking(move || {
+                            save_draft_map(&ws_c, &draft_c, &queue_c)
+                        })
+                        .await
+                        {
+                            Ok(Ok(())) => {
+                                translated_in_run += added_in_fallback;
+                                consecutive_failures = 0;
+                            }
+                            Ok(Err(err)) => {
+                                last_error = err.explain();
+                                break;
+                            }
+                            Err(err) => {
+                                last_error = format!("保存草稿失败：{err}");
+                                break;
+                            }
+                        }
+                    } else {
+                        consecutive_failures += 1;
                     }
-                    if cancelled {
+                    if cancelled || fatal_hit || consecutive_failures >= MAX_CONSECUTIVE_BATCH_FAILURES {
                         break;
                     }
                 } else {
-                    failed_in_run += chunk.len();
+                    // batch_size == 1 时单条非致命异常只跳过本条，连续失败满 3 次才熔断中止。
+                    failed_in_run += 1;
                     last_error = err_msg;
-                    break;
+                    consecutive_failures += 1;
+                    if consecutive_failures >= MAX_CONSECUTIVE_BATCH_FAILURES {
+                        break;
+                    }
                 }
             }
         }
@@ -543,7 +693,6 @@ pub async fn pretranslate_auto_batch(
         },
     );
 
-    let _ = root;
     Ok(AutoBatchResult {
         cancelled,
         translated_in_run,
@@ -584,12 +733,33 @@ pub async fn pretranslate_export_skill(
 }
 
 #[tauri::command]
-pub fn pretranslate_open_dir(path: String) -> Result<(), String> {
-    let full = normalize_absolute(Path::new(path.trim().trim_matches('"'))).map_err(to_err)?;
-    if !full.exists() {
-        fs::create_dir_all(&full).map_err(|e| CoreError::Io(e).explain())?;
+pub fn pretranslate_open_dir(state: State<'_, AppState>, path: String) -> Result<(), String> {
+    let trimmed = path.trim().trim_matches('"');
+    // 阻断 UNC 网络路径与设备命名空间路径，避免触发 SMB/NTLM 外部认证或非本地路径访问。
+    if trimmed.starts_with(r"\\") || trimmed.starts_with("//") {
+        return Err("不支持打开网络共享或设备路径，请选择本机文件夹。".to_string());
+    }
+    let full = normalize_absolute(Path::new(trimmed)).map_err(to_err)?;
+    if matches!(
+        full.components().next(),
+        Some(Component::Prefix(p))
+            if matches!(
+                p.kind(),
+                Prefix::UNC(_, _) | Prefix::VerbatimUNC(_, _) | Prefix::DeviceNS(_)
+            )
+    ) {
+        return Err("不支持打开网络共享或设备路径，请选择本机文件夹。".to_string());
     }
     no_links(&full).map_err(to_err)?;
+    if !full.exists() {
+        // 仅允许自动补建软件数据目录（工作区 / 默认成品包目录）下的子目录，拒绝向任意外部路径建目录。
+        if is_inside(&state.paths.home, &full) {
+            fs::create_dir_all(&full).map_err(|e| CoreError::Io(e).explain())?;
+            no_links(&full).map_err(to_err)?;
+        } else {
+            return Err("目标文件夹不存在。".to_string());
+        }
+    }
     if !full.is_dir() {
         return Err("目标路径不是文件夹。".to_string());
     }

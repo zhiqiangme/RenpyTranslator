@@ -189,22 +189,27 @@ export function LocalModelPage({
   const [ctxText, setCtxText] = React.useState(String(settings.ctx_size));
   const [gpuLayersText, setGpuLayersText] = React.useState(String(settings.gpu_layers));
   const [llamaPathDraft, setLlamaPathDraft] = React.useState(settings.custom_server_path);
+  const [pendingDownloadModelId, setPendingDownloadModelId] = React.useState<string | null>(null);
 
+  // 拆分各草稿同步依赖，避免外部 llama 路径或某一字段更新时冲掉用户正在编辑的其他输入框。
   React.useEffect(() => {
     setPortText(String(settings.port));
+  }, [settings.port]);
+  React.useEffect(() => {
     setExitSecsText(String(settings.unload_after_game_exit_secs));
+  }, [settings.unload_after_game_exit_secs]);
+  React.useEffect(() => {
     setIdleMinsText(String(settings.idle_unload_minutes));
+  }, [settings.idle_unload_minutes]);
+  React.useEffect(() => {
     setCtxText(String(settings.ctx_size));
+  }, [settings.ctx_size]);
+  React.useEffect(() => {
     setGpuLayersText(String(settings.gpu_layers));
+  }, [settings.gpu_layers]);
+  React.useEffect(() => {
     setLlamaPathDraft(settings.custom_server_path);
-  }, [
-    settings.ctx_size,
-    settings.custom_server_path,
-    settings.gpu_layers,
-    settings.idle_unload_minutes,
-    settings.port,
-    settings.unload_after_game_exit_secs,
-  ]);
+  }, [settings.custom_server_path]);
 
   const numericDirty =
     portText.trim() !== String(settings.port) ||
@@ -217,6 +222,12 @@ export function LocalModelPage({
   const isDownloadingModel = busyTask === 'local-download-model';
   const isRunning = engine.phase === 'running';
   const isStarting = engine.phase === 'starting';
+
+  React.useEffect(() => {
+    if (!isDownloadingModel) {
+      setPendingDownloadModelId(null);
+    }
+  }, [isDownloadingModel]);
 
   const activeModelDisplay = React.useMemo(() => {
     if (!settings.active_model_id) return '未选择模型';
@@ -243,28 +254,43 @@ export function LocalModelPage({
   }, [engine.phase]);
 
   const handleSaveNumericParams = () => {
-    const port = Number.parseInt(portText.trim(), 10);
-    const exitSecs = Number.parseInt(exitSecsText.trim(), 10);
-    const idleMins = Number.parseInt(idleMinsText.trim(), 10);
-    const ctxSize = Number.parseInt(ctxText.trim(), 10);
-    const gpuLayers = Number.parseInt(gpuLayersText.trim(), 10);
+    const rawPort = Number.parseInt(portText.trim(), 10);
+    const rawExitSecs = Number.parseInt(exitSecsText.trim(), 10);
+    const rawIdleMins = Number.parseInt(idleMinsText.trim(), 10);
+    const rawCtxSize = Number.parseInt(ctxText.trim(), 10);
+    const rawGpuLayers = Number.parseInt(gpuLayersText.trim(), 10);
+
+    // 端口必须钳制在合法非特权端口 1024..=65535，避免负数或超界值触发 Rust u16 原生英文 serde 报错。
+    const port = Number.isFinite(rawPort)
+      ? Math.max(1024, Math.min(65535, rawPort))
+      : settings.port;
+    const exitSecs = Number.isFinite(rawExitSecs)
+      ? Math.max(10, Math.min(3600, rawExitSecs))
+      : settings.unload_after_game_exit_secs;
+    const idleMins = Number.isFinite(rawIdleMins)
+      ? Math.max(1, Math.min(720, rawIdleMins))
+      : settings.idle_unload_minutes;
+    const ctxSize = Number.isFinite(rawCtxSize)
+      ? Math.max(1024, Math.min(32768, rawCtxSize))
+      : settings.ctx_size;
+    const gpuLayers = Number.isFinite(rawGpuLayers)
+      ? Math.max(-1, Math.min(200, rawGpuLayers))
+      : settings.gpu_layers;
+
+    setPortText(String(port));
+    setExitSecsText(String(exitSecs));
+    setIdleMinsText(String(idleMins));
+    setCtxText(String(ctxSize));
+    setGpuLayersText(String(gpuLayers));
 
     onSaveSettings(
       {
         ...settings,
-        port: Number.isFinite(port) ? port : settings.port,
-        unload_after_game_exit_secs: Number.isFinite(exitSecs)
-          ? Math.max(10, Math.min(3600, exitSecs))
-          : settings.unload_after_game_exit_secs,
-        idle_unload_minutes: Number.isFinite(idleMins)
-          ? Math.max(1, Math.min(720, idleMins))
-          : settings.idle_unload_minutes,
-        ctx_size: Number.isFinite(ctxSize)
-          ? Math.max(1024, Math.min(32768, ctxSize))
-          : settings.ctx_size,
-        gpu_layers: Number.isFinite(gpuLayers)
-          ? Math.max(-1, Math.min(200, gpuLayers))
-          : settings.gpu_layers,
+        port,
+        unload_after_game_exit_secs: exitSecs,
+        idle_unload_minutes: idleMins,
+        ctx_size: ctxSize,
+        gpu_layers: gpuLayers,
       },
       false
     );
@@ -704,7 +730,8 @@ export function LocalModelPage({
           {presets.map((item) => {
             const isActive = settings.active_model_id === item.id;
             const downloadingThis =
-              isDownloadingModel && downloadProgress?.target_id === item.id;
+              isDownloadingModel &&
+              (downloadProgress?.target_id === item.id || pendingDownloadModelId === item.id);
             const itemPct =
               downloadingThis && downloadProgress?.total && downloadProgress.total > 0
                 ? Math.min(100, Math.round((downloadProgress.downloaded / downloadProgress.total) * 100))
@@ -776,7 +803,10 @@ export function LocalModelPage({
                         size="sm"
                         variant={item.is_recommended ? 'primary' : 'default'}
                         disabled={busy}
-                        onClick={() => onDownloadModel(item.id)}
+                        onClick={() => {
+                          setPendingDownloadModelId(item.id);
+                          onDownloadModel(item.id);
+                        }}
                       >
                         <Download className="h-3.5 w-3.5" />
                         {hasPartial ? '继续下载' : '下载'}

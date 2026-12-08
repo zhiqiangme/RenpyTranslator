@@ -167,6 +167,17 @@ export function PretranslatePage({
   const [mergeCache, setMergeCache] = React.useState(true);
   const [customOutputDir, setCustomOutputDir] = React.useState('');
 
+  // 切换游戏时重置页面局部编辑态与自定义导出路径，防止把 A 游戏的导出目录或编辑态泄漏到 B 游戏。
+  React.useEffect(() => {
+    setIncludeAlreadyTranslated(false);
+    setChunkSize(120);
+    setShowChunkItems(false);
+    setPreviewFilter('all');
+    setEditingDraftSource(null);
+    setEditingDraftValue('');
+    setCustomOutputDir('');
+  }, [loadedRoot]);
+
   React.useEffect(() => {
     if (session?.exists && session.chunk_size) {
       setChunkSize(session.chunk_size);

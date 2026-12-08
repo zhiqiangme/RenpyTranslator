@@ -59,9 +59,14 @@ pub struct AppState {
     pub paths: AppPaths,
     pub theme_override: Option<AppThemeMode>,
     pub busy: AtomicBool,
+    pub window_shown_once: AtomicBool,
     pub net_cancel: Mutex<Option<(u64, tokio::sync::watch::Sender<bool>)>>,
     pub local_download_cancel: Mutex<Option<(u64, tokio::sync::watch::Sender<bool>)>>,
     pub pretranslate_batch_cancel: Mutex<Option<(u64, tokio::sync::watch::Sender<bool>)>>,
+    /// 串行化本地模型配置的读写与生效，避免跨 `.await` 写回过期设置或并发修改互相覆盖。
+    pub local_settings_lock: tokio::sync::Mutex<()>,
+    /// 保证同一时间只运行一个离线自动批翻任务，防止并发覆写 `draft.jsonl` 或孤立取消通道。
+    pub pretranslate_batch_lock: tokio::sync::Mutex<()>,
     pub local_manager: Arc<LocalModelManager>,
     pub inner: Mutex<BackendState>,
 }
@@ -398,14 +403,15 @@ pub fn bootstrap(state: State<'_, AppState>) -> Result<BootstrapPayload, String>
 }
 
 #[tauri::command]
-pub fn window_ready(window: WebviewWindow) -> Result<(), String> {
+pub fn window_ready(window: WebviewWindow, state: State<'_, AppState>) -> Result<(), String> {
+    state.window_shown_once.store(true, Ordering::SeqCst);
     window.show().map_err(|e| e.to_string())?;
     let _ = window.set_focus();
     Ok(())
 }
 
 #[tauri::command]
-pub fn finish_window_close(
+pub async fn finish_window_close(
     app: AppHandle,
     window: WebviewWindow,
     state: State<'_, AppState>,
@@ -417,21 +423,20 @@ pub fn finish_window_close(
             show_tray_hint: false,
         });
     }
+    state.window_shown_once.store(true, Ordering::SeqCst);
 
-    let mut local_settings = state.local_manager.current_settings();
+    let local_settings = state.local_manager.current_settings();
     if local_settings.enabled {
         // 开启本地模型托管后，点击关闭按钮自动缩入系统托盘，方便后台继续托管服务及随时打开排查日志。
         let snap = state.local_manager.snapshot();
-        tray::sync_tray(&app, true, &snap, Arc::clone(&state.local_manager));
+        tray::sync_tray(&app, &snap, Arc::clone(&state.local_manager));
         let show_tray_hint = !local_settings.tray_hint_shown;
         if show_tray_hint {
-            local_settings.tray_hint_shown = true;
-            let _ = save_local_settings(&state.paths, &local_settings);
-            let mgr = Arc::clone(&state.local_manager);
-            let s = local_settings.clone();
-            tauri::async_runtime::spawn(async move {
-                let _ = mgr.apply_settings(s).await;
-            });
+            let _lock = state.local_settings_lock.lock().await;
+            let mut latest = state.local_manager.current_settings();
+            latest.tray_hint_shown = true;
+            let _ = state.local_manager.apply_settings(latest.clone()).await;
+            let _ = save_local_settings(&state.paths, &latest);
         }
         window.hide().map_err(|e| e.to_string())?;
         return Ok(CloseWindowResult {

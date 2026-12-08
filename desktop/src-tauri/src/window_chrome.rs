@@ -46,33 +46,78 @@ pub fn acquire_single_instance_mutex() -> Option<SingleInstanceGuard> {
     Some(SingleInstanceGuard)
 }
 
-/// 二次启动时尝试把已有主窗口置前；找不到窗口则弹出中文提示。
+/// 二次启动时尝试把已有主窗口置前；排除对话框/资源管理器同名窗口，UIPI 拦截或找不到窗口时弹出中文提示。
 #[cfg(windows)]
 pub fn focus_existing_window() {
     use std::ffi::OsStr;
     use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Foundation::{BOOL, HWND, LPARAM};
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        FindWindowW, IsIconic, MB_ICONINFORMATION, MB_OK, MessageBoxW, SW_RESTORE, SW_SHOW,
-        SetForegroundWindow, ShowWindow,
+        EnumWindows, GetClassNameW, GetWindowTextW, IsIconic, MB_ICONINFORMATION, MB_OK,
+        MessageBoxW, SW_RESTORE, SW_SHOW, SetForegroundWindow, ShowWindow,
     };
+
+    struct SearchCtx {
+        target_title: String,
+        found: HWND,
+    }
+
+    unsafe extern "system" fn enum_proc(hwnd: HWND, lparam: LPARAM) -> BOOL {
+        let ctx = unsafe { &mut *(lparam as *mut SearchCtx) };
+        let mut title_buf = [0u16; 256];
+        let title_len = unsafe { GetWindowTextW(hwnd, title_buf.as_mut_ptr(), title_buf.len() as i32) };
+        if title_len <= 0 {
+            return 1;
+        }
+        let title = String::from_utf16_lossy(&title_buf[..title_len as usize]);
+        if title != ctx.target_title {
+            return 1;
+        }
+        let mut class_buf = [0u16; 128];
+        let class_len = unsafe { GetClassNameW(hwnd, class_buf.as_mut_ptr(), class_buf.len() as i32) };
+        let class_name = if class_len > 0 {
+            String::from_utf16_lossy(&class_buf[..class_len as usize])
+        } else {
+            String::new()
+        };
+        // 跳过系统对话框（如 MessageBoxW `#32770`）与资源管理器文件夹窗口，避免误操作同名窗口。
+        if matches!(
+            class_name.as_str(),
+            "#32770" | "CabinetWClass" | "ExplorerWClass"
+        ) {
+            return 1;
+        }
+        ctx.found = hwnd;
+        0
+    }
+
+    let mut ctx = SearchCtx {
+        target_title: "Ren'Py 汉化管理器".to_string(),
+        found: std::ptr::null_mut(),
+    };
+    unsafe {
+        EnumWindows(Some(enum_proc), (&mut ctx as *mut SearchCtx) as LPARAM);
+    }
+
+    if !ctx.found.is_null() {
+        let fg_ok = unsafe {
+            // 窗口开启本地模型进入托盘后处于隐藏态（WS_VISIBLE == 0），必须先 SW_SHOW 再置前。
+            let _ = ShowWindow(ctx.found, SW_SHOW);
+            if IsIconic(ctx.found) != 0 {
+                let _ = ShowWindow(ctx.found, SW_RESTORE);
+            }
+            SetForegroundWindow(ctx.found) != 0
+        };
+        if fg_ok {
+            return;
+        }
+    }
 
     let title: Vec<u16> = OsStr::new("Ren'Py 汉化管理器")
         .encode_wide()
         .chain(std::iter::once(0))
         .collect();
-    let hwnd = unsafe { FindWindowW(std::ptr::null(), title.as_ptr()) };
-    if !hwnd.is_null() {
-        unsafe {
-            // 窗口开启本地模型进入托盘后处于隐藏态（WS_VISIBLE == 0），必须先 SW_SHOW 再置前。
-            ShowWindow(hwnd, SW_SHOW);
-            if IsIconic(hwnd) != 0 {
-                ShowWindow(hwnd, SW_RESTORE);
-            }
-            SetForegroundWindow(hwnd);
-        }
-        return;
-    }
-    let msg: Vec<u16> = OsStr::new("汉化管理器已经运行，请使用已有窗口。")
+    let msg: Vec<u16> = OsStr::new("汉化管理器已经运行，请使用已有窗口（或点击右下角系统托盘图标）。")
         .encode_wide()
         .chain(std::iter::once(0))
         .collect();

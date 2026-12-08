@@ -1,11 +1,26 @@
-use std::sync::Arc;
+use std::sync::atomic::Ordering;
+use std::sync::{Arc, Mutex};
 
 use renpy_translator_core::local_model::gateway::{LocalModelManager, LocalRuntimeSnapshot};
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Manager};
 
+use crate::commands::AppState;
+
 pub const TRAY_ID: &str = "renpy-local-model-tray";
+
+#[derive(Default)]
+struct TraySyncCache {
+    summary: String,
+    is_loaded: bool,
+}
+
+/// 串行化所有托盘创建/更新/移除操作，防止并发 TOCTOU 生成重影图标，并避免无关事件频繁重建原生 Win32 菜单。
+static TRAY_SYNC_LOCK: Mutex<TraySyncCache> = Mutex::new(TraySyncCache {
+    summary: String::new(),
+    is_loaded: false,
+});
 
 fn status_summary(snap: &LocalRuntimeSnapshot) -> String {
     match snap.phase.as_str() {
@@ -30,18 +45,12 @@ fn status_summary(snap: &LocalRuntimeSnapshot) -> String {
 
 fn build_tray_menu(
     app: &AppHandle,
-    snap: &LocalRuntimeSnapshot,
+    summary: &str,
+    is_loaded: bool,
 ) -> tauri::Result<Menu<tauri::Wry>> {
     let open_item = MenuItem::with_id(app, "tray-open", "打开主窗口", true, None::<&str>)?;
-    let status_item = MenuItem::with_id(
-        app,
-        "tray-status",
-        status_summary(snap),
-        false,
-        None::<&str>,
-    )?;
+    let status_item = MenuItem::with_id(app, "tray-status", summary, false, None::<&str>)?;
     let sep1 = PredefinedMenuItem::separator(app)?;
-    let is_loaded = snap.phase == "running" || snap.phase == "starting";
     let start_item = MenuItem::with_id(
         app,
         "tray-start",
@@ -81,28 +90,73 @@ pub fn show_main_window(app: &AppHandle) {
     }
 }
 
+/// 全局托盘菜单事件处理器：仅在 `tauri::Builder::on_menu_event` 注册一次，
+/// 彻底避免每次开关本地模型重建托盘时向 Tauri 全局监听器表重复追加闭包导致泄漏与重复触发。
+pub fn handle_menu_event(app_handle: &AppHandle, event_id: &str) {
+    let state = app_handle.state::<AppState>();
+    let mgr = Arc::clone(&state.local_manager);
+    match event_id {
+        "tray-open" => show_main_window(app_handle),
+        "tray-start" => {
+            tauri::async_runtime::spawn(async move {
+                let _ = mgr.start_model().await;
+            });
+        }
+        "tray-stop" => {
+            tauri::async_runtime::spawn(async move {
+                let _ = mgr
+                    .unload_model("已从系统托盘手动释放显存与内存（下次开游戏将自动唤醒）。")
+                    .await;
+            });
+        }
+        "tray-quit" => {
+            // 遵守与窗口关闭一致的事务保护：安装/卸载/备份恢复/更新进行中禁止强退。
+            if state.busy.load(Ordering::SeqCst) {
+                show_main_window(app_handle);
+                return;
+            }
+            mgr.shutdown_sync();
+            remove_tray(app_handle);
+            app_handle.exit(0);
+        }
+        _ => {}
+    }
+}
+
 /// 仅当本地模型功能开启时才在系统托盘常驻图标；关闭时自动移除。
+/// 每次同步均以 manager 当前最新的 `enabled` 为准，防止过期异步快照复活已禁用的托盘图标。
 pub fn sync_tray(
     app: &AppHandle,
-    enabled: bool,
     snap: &LocalRuntimeSnapshot,
     manager: Arc<LocalModelManager>,
 ) {
+    let mut cache = TRAY_SYNC_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let enabled = manager.current_settings().enabled;
     if !enabled {
-        remove_tray(app);
+        let _ = app.remove_tray_by_id(TRAY_ID);
+        cache.summary.clear();
+        cache.is_loaded = false;
         return;
     }
 
-    let tooltip = format!("Ren'Py 汉化管理器\n{}", status_summary(snap));
+    let summary = status_summary(snap);
+    let is_loaded = snap.phase == "running" || snap.phase == "starting";
+    let tooltip = format!("Ren'Py 汉化管理器\n{summary}");
+
     if let Some(existing) = app.tray_by_id(TRAY_ID) {
-        if let Ok(menu) = build_tray_menu(app, snap) {
+        if cache.summary == summary && cache.is_loaded == is_loaded {
+            return;
+        }
+        if let Ok(menu) = build_tray_menu(app, &summary, is_loaded) {
             let _ = existing.set_menu(Some(menu));
         }
         let _ = existing.set_tooltip(Some(tooltip));
+        cache.summary = summary;
+        cache.is_loaded = is_loaded;
         return;
     }
 
-    let Ok(menu) = build_tray_menu(app, snap) else {
+    let Ok(menu) = build_tray_menu(app, &summary, is_loaded) else {
         return;
     };
     let mut builder = TrayIconBuilder::with_id(TRAY_ID)
@@ -118,38 +172,20 @@ pub fn sync_tray(
             {
                 show_main_window(tray.app_handle());
             }
-        })
-        .on_menu_event(move |app_handle, event| {
-            let mgr = Arc::clone(&manager);
-            match event.id().as_ref() {
-                "tray-open" => show_main_window(app_handle),
-                "tray-start" => {
-                    tauri::async_runtime::spawn(async move {
-                        let _ = mgr.start_model().await;
-                    });
-                }
-                "tray-stop" => {
-                    tauri::async_runtime::spawn(async move {
-                        let _ = mgr
-                            .unload_model("已从系统托盘手动释放显存与内存（下次开游戏将自动唤醒）。")
-                            .await;
-                    });
-                }
-                "tray-quit" => {
-                    mgr.shutdown_sync();
-                    remove_tray(app_handle);
-                    app_handle.exit(0);
-                }
-                _ => {}
-            }
         });
 
     if let Some(icon) = app.default_window_icon().cloned() {
         builder = builder.icon(icon);
     }
-    let _ = builder.build(app);
+    if builder.build(app).is_ok() {
+        cache.summary = summary;
+        cache.is_loaded = is_loaded;
+    }
 }
 
 pub fn remove_tray(app: &AppHandle) {
+    let mut cache = TRAY_SYNC_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let _ = app.remove_tray_by_id(TRAY_ID);
+    cache.summary.clear();
+    cache.is_loaded = false;
 }
