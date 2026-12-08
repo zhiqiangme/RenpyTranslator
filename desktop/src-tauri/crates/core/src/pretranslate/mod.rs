@@ -124,15 +124,19 @@ pub fn extract_game_display_name(game_root: &Path) -> String {
 }
 
 pub fn protected_names_from_config(config: &Map<String, Value>) -> Vec<String> {
-    let Some(Value::Array(arr)) = config.get("protected_names") else {
-        return Vec::new();
-    };
-    arr.iter()
-        .filter_map(Value::as_str)
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(ToOwned::to_owned)
-        .collect()
+    configured_protected_names(config).unwrap_or_default()
+}
+
+fn configured_protected_names(config: &Map<String, Value>) -> Option<Vec<String>> {
+    let arr = config.get("protected_names")?.as_array()?;
+    Some(
+        arr.iter()
+            .filter_map(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(ToOwned::to_owned)
+            .collect(),
+    )
 }
 
 /// 根据游戏根目录的规范化小写哈希定位持久化的预译文工作区目录。
@@ -338,7 +342,7 @@ fn build_session_view_inner(
         .map(|m| m.len())
         .unwrap_or(0);
 
-    let cfg_protected = protected_names_from_config(game_config);
+    let cfg_protected = configured_protected_names(game_config);
     let game_name = extract_game_display_name(valid_root);
 
     let Some(meta) = meta else {
@@ -352,7 +356,7 @@ fn build_session_view_inner(
             extracted_at: String::new(),
             stats: ExtractStats::default(),
             detected_characters: Vec::new(),
-            protected_names: cfg_protected,
+            protected_names: cfg_protected.unwrap_or_default(),
             total_items: 0,
             translated_count: 0,
             draft_total_count: draft.len(),
@@ -363,11 +367,7 @@ fn build_session_view_inner(
         });
     };
 
-    let effective_protected = if !cfg_protected.is_empty() {
-        cfg_protected
-    } else {
-        meta.protected_names.clone()
-    };
+    let effective_protected = cfg_protected.unwrap_or(meta.protected_names);
 
     let translated_count = queue
         .iter()
@@ -568,12 +568,7 @@ pub fn get_chunk_detail(
     let draft = load_draft_map(&ws)?;
     let slice = slice_chunk(&queue, meta.chunk_size, chunk_index)?;
 
-    let cfg_protected = protected_names_from_config(game_config);
-    let protected = if !cfg_protected.is_empty() {
-        cfg_protected
-    } else {
-        meta.protected_names
-    };
+    let protected = configured_protected_names(game_config).unwrap_or(meta.protected_names);
 
     let items = slice
         .iter()
@@ -616,12 +611,7 @@ pub fn build_prompt_for_chunk(
     let draft = load_draft_map(&ws)?;
     let slice = slice_chunk(&queue, meta.chunk_size, chunk_index)?;
 
-    let cfg_protected = protected_names_from_config(game_config);
-    let protected = if !cfg_protected.is_empty() {
-        cfg_protected
-    } else {
-        meta.protected_names
-    };
+    let protected = configured_protected_names(game_config).unwrap_or(meta.protected_names);
 
     let mut is_retry = false;
     let selected: Vec<&QueueItem> = if let Some(indices) = only_indices
@@ -671,12 +661,7 @@ pub fn export_chunks(
     let draft = load_draft_map(&ws)?;
     let size = clamp_chunk_size(meta.chunk_size);
 
-    let cfg_protected = protected_names_from_config(game_config);
-    let protected = if !cfg_protected.is_empty() {
-        cfg_protected
-    } else {
-        meta.protected_names
-    };
+    let protected = configured_protected_names(game_config).unwrap_or(meta.protected_names);
 
     let mut chunks_to_export: Vec<(usize, Vec<&QueueItem>)> = Vec::new();
     if let Some(idx) = chunk_index {
@@ -729,12 +714,7 @@ pub fn preview_import_text(
             .collect()
     };
 
-    let cfg_protected = protected_names_from_config(game_config);
-    let protected = if !cfg_protected.is_empty() {
-        cfg_protected
-    } else {
-        meta.protected_names
-    };
+    let protected = configured_protected_names(game_config).unwrap_or(meta.protected_names);
 
     parse_and_validate(raw_text, &expected, &queue, &protected)
 }

@@ -940,8 +940,10 @@ pub fn parse_and_validate(
             )
         })?;
 
-    let queue_by_index: HashMap<usize, &QueueItem> =
-        all_queue.iter().map(|item| (item.index, item)).collect();
+    let queue_by_index: HashMap<usize, &QueueItem> = expected_items
+        .iter()
+        .map(|&item| (item.index, item))
+        .collect();
     let queue_by_source: HashMap<&str, &QueueItem> = all_queue
         .iter()
         .map(|item| (item.source.as_str(), item))
@@ -997,9 +999,7 @@ pub fn parse_and_validate(
                 } else {
                     raw_tr
                 };
-                if expected_set.contains(&idx) {
-                    matched_expected.insert(idx);
-                }
+                matched_expected.insert(idx);
                 let warnings = validate_entry(&q.source, &translation, protected_names);
                 entries.push(ParsedEntry {
                     index: q.index,

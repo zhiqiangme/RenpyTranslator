@@ -7,8 +7,8 @@ use std::thread;
 
 use renpy_translator_core::api::{
     anthropic_payload, anthropic_text, apply_provider_options, endpoint, extract_error_detail,
-    fetch_models, models_endpoint, openai_text, parse_models_response, test_connection,
-    resolve_api_key_for_url, set_api_credentials, validate_api_base_url,
+    fetch_models, is_fatal_batch_error, models_endpoint, openai_text, parse_models_response,
+    resolve_api_key_for_url, set_api_credentials, test_connection, validate_api_base_url,
 };
 use renpy_translator_core::config::{
     AppPaths, AppThemeMode, CUSTOM_FONT_PRESET, INSTALL_SUCCESS_HINT, LEGACY_BUNDLED_FONT,
@@ -989,6 +989,9 @@ fn api_protocol_models_and_mock_server() {
             "",
         ),
         (401, r#"{"error":"invalid key"}"#, false, "invalid key"),
+        (429, r#"{"error":"rate limited"}"#, false, "HTTP 429"),
+        (503, r#"{"error":"offline"}"#, false, "HTTP 503"),
+        (200, "not JSON", false, "translations"),
         (
             400,
             r#"{"error":{"message":"Content Exists Risk"}}"#,
@@ -1044,6 +1047,12 @@ fn api_protocol_models_and_mock_server() {
                 outcome.unwrap_or_else(|e| panic!("expected pass for HTTP {status}: {e:?}"));
             assert_eq!(text, "你好");
         } else {
+            let err = outcome.as_ref().unwrap_err();
+            assert_eq!(
+                is_fatal_batch_error(err),
+                matches!(status, 401 | 429 | 503),
+                "{err:?}"
+            );
             assert_user_err(outcome, expected_err);
         }
     }
@@ -1697,7 +1706,7 @@ fn pretranslate_rpa_extract_prompt_parse_guardrails_and_pack_export() {
     use renpy_translator_core::pretranslate::{
         DraftEntryInput, build_prompt_for_chunk, commit_draft_entries, export_chunks,
         export_standalone_pack, extract_and_save_session, get_chunk_detail,
-        import_queue_file_into_session, load_session_view,
+        import_queue_file_into_session, load_session_view, preview_import_text,
     };
     use std::io::Write;
 
@@ -1847,6 +1856,46 @@ label start:
     .unwrap();
     assert_eq!(export_json.exported_chunks, 1);
 
+    let mut cleared = cfg.clone();
+    cleared.insert("protected_names".into(), json!([]));
+    let cleared_view = load_session_view(&paths, &game_root, &cleared).unwrap();
+    assert!(cleared_view.protected_names.is_empty());
+    let names_absent = load_session_view(&paths, &game_root, &Map::new()).unwrap();
+    assert_eq!(names_absent.protected_names, ["Keitaro"]);
+    let cleared_prompt =
+        build_prompt_for_chunk(&paths, &game_root, &cleared, 0, None, false).unwrap();
+    assert!(prompt_text.contains("以下专有英文人名"));
+    assert!(!cleared_prompt.contains("以下专有英文人名"));
+
+    let cleared_export = export_chunks(
+        &paths,
+        &game_root,
+        &cleared,
+        &tmp.path().join("cleared_export"),
+        None,
+        "json",
+    )
+    .unwrap();
+    let exported = fs::read_to_string(&cleared_export.files[0]).unwrap();
+    assert_eq!(
+        serde_json::from_str::<Value>(&exported).unwrap()["protected_names"],
+        json!([])
+    );
+    let cleared_preview = preview_import_text(
+        &paths,
+        &game_root,
+        &cleared,
+        0,
+        r#"{"2":"欢迎回来，[player]！"}"#,
+    )
+    .unwrap();
+    assert!(
+        cleared_preview.entries[0]
+            .warnings
+            .iter()
+            .all(|w| w.code != "protected_name_missing")
+    );
+
     // 4. 多格式高容错回填解析 + 护栏校验
     let queue_items: Vec<_> = detail.items.iter().map(|i| i.item.clone()).collect();
     let expected_refs: Vec<_> = queue_items.iter().collect();
@@ -1886,6 +1935,17 @@ label start:
     assert_eq!(p_plain.entries.len(), 1);
     assert_eq!(p_plain.entries[0].index, 4);
     assert!(p_plain.entries[0].warnings.is_empty());
+
+    let mixed = parse_and_validate(
+        r#"{"1":"片外编号","3":"本片编号"}"#,
+        &[&queue_items[2]],
+        &queue_items,
+        &protected,
+    )
+    .unwrap();
+    assert_eq!(mixed.out_of_range_indices, [1]);
+    assert_eq!(mixed.entries.len(), 1);
+    assert_eq!(mixed.entries[0].index, 3);
 
     let jsonl_reply = "{\"source\":\"Start Adventure\",\"translation\":\"开始冒险\"}\n{\"source\":\"Stay here\",\"translation\":\"留在这里（新精翻）\"}\n";
     let p_jsonl = parse_and_validate(jsonl_reply, &expected_refs, &queue_items, &protected).unwrap();
@@ -1967,6 +2027,112 @@ label start:
     assert_eq!(imported.total_items, 2);
     let reloaded = load_session_view(&paths, &rpyc_root, &cfg).unwrap();
     assert_eq!(reloaded.total_items, 2);
+}
+
+#[test]
+fn extract_patched_scripts_and_monologues() {
+    use renpy_translator_core::pretranslate::extractor::extract_game_queue;
+
+    let tmp = TempDirGuard::new("rpy-dialogue");
+    let game_dir = tmp.path().join("game");
+    fs::create_dir(&game_dir).unwrap();
+    fs::create_dir(tmp.path().join("renpy")).unwrap();
+    for (name, dialogue) in [("archive", "Old dialogue."), ("patch", "Patched dialogue.")] {
+        let script = format!("label bonus:\n    \"{dialogue}\"\n");
+        let archive = build_test_rpa3(&[("bonus.rpy", b"", script.as_bytes())], 0);
+        fs::write(game_dir.join(format!("{name}.rpa")), archive).unwrap();
+    }
+    fs::write(
+        game_dir.join("script.rpy"),
+        r#"
+define e = Character("Eileen")
+define voice = Character(
+    kind=e,
+)
+label start:
+    e @ happy "Temporary attributes."
+    voice "Inherited speaker."
+    voice @ sad """
+        A wrapped line
+        stays in the first paragraph.
+
+        This is the next \n paragraph.
+    """
+    "Stranger" """An inline monologue."""
+"#,
+    )
+    .unwrap();
+    fs::write(
+        game_dir.join("single.rpy"),
+        r#"
+rpy monologue single
+label single:
+    """
+    One line.
+    Another line.
+    """
+"#,
+    )
+    .unwrap();
+    fs::write(
+        game_dir.join("none.rpy"),
+        r#"
+rpy monologue none
+label unsplit:
+    """
+    This keeps newlines.
+
+    This remains in the same source.
+    """
+"#,
+    )
+    .unwrap();
+
+    let output = extract_game_queue(tmp.path(), true).unwrap();
+    let find = |source| output.items.iter().find(|item| item.source == source);
+    assert!(find("Old dialogue.").is_none());
+    assert!(find("Patched dialogue.").is_some());
+    for source in [
+        "Temporary attributes.",
+        "Inherited speaker.",
+        "A wrapped line stays in the first paragraph.",
+        "This is the next \n paragraph.",
+    ] {
+        assert_eq!(find(source).unwrap().speaker_name, "Eileen");
+    }
+    assert_eq!(
+        find("A wrapped line stays in the first paragraph.")
+            .unwrap()
+            .line,
+        10
+    );
+    assert_eq!(find("This is the next \n paragraph.").unwrap().line, 13);
+    assert_eq!(
+        find("An inline monologue.").unwrap().speaker_name,
+        "Stranger"
+    );
+    assert!(find("One line.").is_some());
+    assert!(find("Another line.").is_some());
+    assert!(find("This keeps newlines.\n\nThis remains in the same source.").is_some());
+
+    fs::write(
+        game_dir.join("bonus.rpy"),
+        "label bonus:\n    \"Loose dialogue.\"\n",
+    )
+    .unwrap();
+    let loose = extract_game_queue(tmp.path(), true).unwrap();
+    assert!(
+        loose
+            .items
+            .iter()
+            .any(|item| item.source == "Loose dialogue.")
+    );
+    assert!(
+        loose
+            .items
+            .iter()
+            .all(|item| item.source != "Patched dialogue.")
+    );
 }
 
 #[test]
@@ -2256,7 +2422,7 @@ translate chinese start_abc:
     assert!(srcs.contains(&"You won the round!"));
     assert!(srcs.contains(&"Welcome home, friend!"));
     assert!(srcs.contains(&"Who goes there?"));
-    assert!(srcs.contains(&"Line one\nLine two"));
+    assert!(srcs.contains(&"Line one Line two"));
     assert!(!srcs.iter().any(|s| s.contains("Comment string")));
     assert!(!srcs.iter().any(|s| s.contains("Must not be extracted")));
 

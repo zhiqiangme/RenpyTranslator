@@ -15,6 +15,15 @@ pub enum CoreError {
     #[error(transparent)]
     Http(#[from] reqwest::Error),
 
+    #[error("{message}")]
+    TranslationHttp {
+        status: reqwest::StatusCode,
+        message: String,
+    },
+
+    #[error("{0}")]
+    TranslationResponse(String),
+
     #[error("{0}")]
     Other(String),
 }
@@ -27,7 +36,8 @@ impl CoreError {
     /// 面向用户的中文提示：自带中文诊断原样返回，系统英文异常按类型转换为中文说明。
     pub fn explain(&self) -> String {
         match self {
-            CoreError::User(msg) => msg.clone(),
+            CoreError::User(msg) | CoreError::TranslationResponse(msg) => msg.clone(),
+            CoreError::TranslationHttp { message, .. } => message.clone(),
             CoreError::Http(err) => {
                 if err.is_timeout() {
                     "请求超时，请稍后重试。".to_string()

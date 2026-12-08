@@ -563,32 +563,40 @@ pub async fn translate_texts_batch(
 
     let resp = req.json(&Value::Object(payload)).send().await?;
     let status = resp.status();
-    let raw_body = read_bounded_utf8(
+    let body_result = read_bounded_utf8(
         resp,
         MAX_CHAT_RESPONSE_BYTES,
         "接口返回响应体积过大，无法解析。",
     )
-    .await?;
+    .await;
     if !status.is_success() {
         let code = status.as_u16();
-        let (detail, blocked) = extract_error_detail(&raw_body, &api_key);
+        let (detail, blocked) = extract_error_detail(&body_result.unwrap_or_default(), &api_key);
         let detail_suffix = if detail.is_empty() {
             String::new()
         } else {
             format!("（服务商返回：{detail}）")
         };
-        if matches!(code, 400 | 422) && blocked {
-            return Err(CoreError::user(format!(
-                "API 返回 HTTP {code}，触发服务商内容审查{detail_suffix}。"
-            )));
-        }
-        return Err(CoreError::user(format!(
-            "API 返回 HTTP {code}{detail_suffix}。400：参数或内容被拒；401/403：鉴权或权限；404：地址或模型；429：配额或限流。请核对服务商控制台。"
-        )));
+        let message = if matches!(code, 400 | 422) && blocked {
+            format!("API 返回 HTTP {code}，触发服务商内容审查{detail_suffix}。")
+        } else {
+            format!(
+                "API 返回 HTTP {code}{detail_suffix}。400：参数或内容被拒；401/403：鉴权或权限；404：地址或模型；429：配额或限流。请核对服务商控制台。"
+            )
+        };
+        return Err(CoreError::TranslationHttp { status, message });
     }
 
-    let body: Value = serde_json::from_str(&raw_body)
-        .map_err(|_| CoreError::user("连接成功，但响应不是模组要求的 translations JSON 数组。"))?;
+    let raw_body = body_result.map_err(|err| match err {
+        CoreError::User(msg) => CoreError::TranslationResponse(msg),
+        other => other,
+    })?;
+    let format_err = || {
+        CoreError::TranslationResponse(
+            "连接成功，但响应不是模组要求的 translations JSON 数组。".into(),
+        )
+    };
+    let body: Value = serde_json::from_str(&raw_body).map_err(|_| format_err())?;
 
     let content = match if anthropic {
         anthropic_text(&body)
@@ -596,15 +604,10 @@ pub async fn translate_texts_batch(
         openai_text(&body)
     } {
         Ok(text) => text,
-        Err(err @ CoreError::User(_)) => return Err(err),
-        Err(_) => {
-            return Err(CoreError::user(
-                "连接成功，但响应不是模组要求的 translations JSON 数组。",
-            ));
-        }
+        Err(CoreError::User(msg)) => return Err(CoreError::TranslationResponse(msg)),
+        Err(_) => return Err(format_err()),
     };
 
-    let format_err = || CoreError::user("连接成功，但响应不是模组要求的 translations JSON 数组。");
     let stripped = strip_think_blocks(&content);
     let start = stripped.find('{').ok_or_else(format_err)?;
     let end = stripped.rfind('}').ok_or_else(format_err)?;
@@ -631,6 +634,15 @@ pub async fn translate_texts_batch(
         out.push(s.to_string());
     }
     Ok(out)
+}
+
+pub fn is_fatal_batch_error(err: &CoreError) -> bool {
+    match err {
+        CoreError::TranslationResponse(_) => false,
+        // 400/422 也可能只拒绝批次中的个别文本，允许逐条重试。
+        CoreError::TranslationHttp { status, .. } => !matches!(status.as_u16(), 400 | 422),
+        _ => true,
+    }
 }
 
 /// 剥离推理模型可能附带的 `<think>...</think>` 思考段，防止其中的 `{}` 干扰 JSON 提取。

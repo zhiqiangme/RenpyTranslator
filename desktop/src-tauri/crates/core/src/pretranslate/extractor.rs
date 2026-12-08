@@ -55,11 +55,12 @@ struct ScriptSource {
 
 struct Patterns {
     character_named: Regex,
-    character_none: Regex,
+    character_definition: Regex,
+    character_inherited: Regex,
     dialogue: Regex,
     quoted_dialogue: Regex,
-    triple_dialogue_start: Regex,
-    triple_narration_start: Regex,
+    triple_say_start: Regex,
+    monologue_directive: Regex,
     narration: Regex,
     menu: Regex,
     screen_text: Regex,
@@ -86,20 +87,22 @@ fn patterns() -> &'static Patterns {
     PATS.get_or_init(|| {
         let lit = r#"(?:[uU]?[rR]?|[rR][uU]?)(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')"#;
         let quoted = format!(r"(?P<quoted>{lit})");
+        let character_def = r"^\s*(?:(?:\$|define(?:\s+-?\d+)?)\s+)?(?P<var>[A-Za-z_][\w.]*)\s*=\s*(?:Dynamic|ADV|NVL)?Character\(";
+        let speaker_attrs = r"(?P<speaker>[A-Za-z_][\w.]*)(?:\s+(?:@|[@-]?[A-Za-z_]\w*))*";
         let say_tail = r#"(?:\s+(?:with\s+[A-Za-z_][\w.]*(?:\([^)]*\))?|\([^)]*\)|nointeract|multiple\s+\d+))*\s*(?:#.*)?$"#;
         Patterns {
             // 支持 define / $ / init python 内直接赋值，兼容 Character / DynamicCharacter / ADVCharacter / NVLCharacter 及 name= 关键字参数。
             character_named: Regex::new(&format!(
-                r"^\s*(?:(?:\$|define(?:\s+-?\d+)?)\s+)?(?P<var>[A-Za-z_]\w*)\s*=\s*(?:Dynamic|ADV|NVL)?Character\(\s*(?:name\s*=\s*)?(?:_\(\s*)?{quoted}"
+                r"{character_def}\s*(?:name\s*=\s*)?(?:_\(\s*)?{quoted}"
             ))
             .unwrap(),
-            character_none: Regex::new(
-                r"^\s*(?:(?:\$|define(?:\s+-?\d+)?)\s+)?(?P<var>[A-Za-z_]\w*)\s*=\s*(?:Dynamic|ADV|NVL)?Character\(\s*(?:name\s*=\s*)?None\b",
-            )
-            .unwrap(),
+            character_definition: Regex::new(character_def).unwrap(),
+            character_inherited: Regex::new(&format!(
+                r"(?m){character_def}\s*kind\s*=\s*(?P<kind>[A-Za-z_][\w.]*)\s*[,)]"
+            )).unwrap(),
             // 允许立绘属性带 `-` / `@` 修饰符（如 `e -happy "Hi"`、`e @ smile "Hi"`）及常见 say 尾随从句。
             dialogue: Regex::new(&format!(
-                r"^\s*(?P<prefix>[A-Za-z_]\w*(?:\s+[@-]?[A-Za-z_]\w*)*)\s+{quoted}{say_tail}"
+                r"^\s*{speaker_attrs}\s+{quoted}{say_tail}"
             ))
             .unwrap(),
             // 支持字符串说话人（如 `"Stranger" "Who are you?"`）。
@@ -107,12 +110,11 @@ fn patterns() -> &'static Patterns {
                 r"^\s*(?P<speaker_q>{lit})\s+{quoted}{say_tail}"
             ))
             .unwrap(),
-            triple_dialogue_start: Regex::new(
-                r#"^\s*(?P<prefix>[A-Za-z_]\w*(?:\s+[@-]?[A-Za-z_]\w*)*)\s+(?:[uU]?[rR]?|[rR][uU]?)(?P<delim>"""|''')(?P<rest>.*)$"#,
-            )
-            .unwrap(),
-            triple_narration_start: Regex::new(
-                r#"^\s*(?:[uU]?[rR]?|[rR][uU]?)(?P<delim>"""|''')(?P<rest>.*)$"#,
+            triple_say_start: Regex::new(&format!(
+                r#"^\s*(?:(?:{speaker_attrs}|(?P<speaker_q>{lit}))\s+)?(?P<raw>[uU]?[rR]?|[rR][uU]?)(?P<delim>"""|''')(?P<rest>.*)$"#,
+            )).unwrap(),
+            monologue_directive: Regex::new(
+                r"^rpy\s+monologue\s+(single|double|none)\s*(?:#.*)?$",
             )
             .unwrap(),
             narration: Regex::new(&format!(r"^\s*{quoted}{say_tail}")).unwrap(),
@@ -194,6 +196,88 @@ fn bracket_delta_outside_strings(line: &str, open: u8, close: u8) -> i32 {
         }
     }
     delta
+}
+
+fn is_say_speaker(characters: &HashMap<String, String>, speaker: &str) -> bool {
+    characters.contains_key(speaker)
+        || matches!(speaker, "extend" | "centered" | "narrator" | "nvl_narrator")
+}
+
+fn read_triple_body<'a>(
+    mut line: &'a str,
+    delim: &str,
+    lines: &mut impl Iterator<Item = (usize, &'a str)>,
+) -> Option<String> {
+    let mut body = String::new();
+    loop {
+        let mut escaped = false;
+        for (offset, ch) in line.char_indices() {
+            if escaped {
+                escaped = false;
+            } else if ch == '\\' {
+                escaped = true;
+            } else if line[offset..].starts_with(delim) {
+                body.push_str(&line[..offset]);
+                return Some(body);
+            }
+        }
+        body.push_str(line);
+        body.push('\n');
+        line = lines.next()?.1;
+    }
+}
+
+fn monologue_sources(body: &str, raw: bool, separator: &str) -> Vec<(usize, String)> {
+    if raw {
+        return vec![(0, body.to_string())];
+    }
+    static RULES: OnceLock<(Regex, Regex, Regex, Regex)> = OnceLock::new();
+    let (indent, wrapped, spaces, escapes) = RULES.get_or_init(|| {
+        (
+            Regex::new(r"[ \t]*\n[ \t]*").unwrap(),
+            Regex::new(r"[ \n]+").unwrap(),
+            Regex::new(r" +").unwrap(),
+            Regex::new(r"\\(u([0-9a-fA-F]{1,4})|.)").unwrap(),
+        )
+    });
+    // Ren'Py 先按实际空行分段，再压缩段内折行、处理转义；字面量 \n 不参与分段。
+    let body = indent.replace_all(body, "\n");
+    let mut line_offset = 0;
+    let paragraphs = if separator.is_empty() {
+        vec![body.as_ref()]
+    } else {
+        body.split(separator).collect()
+    };
+    paragraphs
+        .into_iter()
+        .filter_map(|part| {
+            let trimmed = part.trim_start();
+            let offset = line_offset + part[..part.len() - trimmed.len()].matches('\n').count();
+            line_offset += part.matches('\n').count() + separator.len();
+            let trimmed = trimmed.trim_end();
+            if trimmed.is_empty() {
+                return None;
+            }
+            let whitespace = if separator.is_empty() {
+                spaces
+            } else {
+                wrapped
+            };
+            let text = whitespace.replace_all(trimmed, " ");
+            let decoded = escapes.replace_all(&text, |caps: &regex::Captures<'_>| match &caps[1] {
+                "{" => "{{".into(),
+                "[" => "[[".into(),
+                "%" => "%%".into(),
+                "n" => "\n".into(),
+                value => caps
+                    .get(2)
+                    .and_then(|hex| u32::from_str_radix(hex.as_str(), 16).ok())
+                    .and_then(char::from_u32)
+                    .map_or_else(|| value.to_string(), |ch| ch.to_string()),
+            });
+            Some((offset, decoded.into_owned()))
+        })
+        .collect()
 }
 
 /// 纯 Rust 解码 Python 字符串字面量（保留 Ren'Py `{tag}` / `[var]` / `%%` 语法）。
@@ -505,7 +589,8 @@ pub fn extract_game_queue(
         &mut walk_warnings,
     )?;
     disk_rpy_paths.sort();
-    rpa_paths.sort();
+    // Ren'Py 默认按归档名逆序加载，补丁归档里的同名脚本优先。
+    rpa_paths.sort_by(|a, b| b.cmp(a));
 
     let mut stats = ExtractStats {
         disk_rpy_files: disk_rpy_paths.len(),
@@ -609,6 +694,7 @@ pub fn extract_game_queue(
 
     // 第一遍：收集所有 Character(...) / DynamicCharacter / ADVCharacter / NVLCharacter 定义。
     let mut characters: HashMap<String, String> = HashMap::new();
+    let mut inherited = HashMap::new();
     for script in &scripts {
         for line in script.content.lines() {
             if let Some(caps) = p.character_named.captures(line)
@@ -619,14 +705,46 @@ pub fn extract_game_queue(
                 if !trimmed.is_empty() {
                     characters.insert(var.as_str().to_string(), trimmed.to_string());
                 }
-            } else if let Some(caps) = p.character_none.captures(line)
+            } else if let Some(caps) = p.character_definition.captures(line)
                 && let Some(var) = caps.name("var")
             {
                 characters.entry(var.as_str().to_string()).or_default();
             }
         }
+        for caps in p.character_inherited.captures_iter(&script.content) {
+            inherited.insert(caps["var"].to_string(), caps["kind"].to_string());
+        }
+    }
+    // kind= 可以跨文件、跨行并形成多级继承；显式给出的名称优先。
+    for (speaker, parent) in &inherited {
+        if characters.get(speaker).is_some_and(|name| !name.is_empty()) {
+            continue;
+        }
+        let mut ancestors = HashSet::new();
+        let mut ancestor = parent;
+        while ancestors.insert(ancestor) {
+            if let Some(name) = characters.get(ancestor).filter(|name| !name.is_empty()) {
+                characters.insert(speaker.clone(), name.clone());
+                break;
+            }
+            let Some(next) = inherited.get(ancestor) else {
+                break;
+            };
+            ancestor = next;
+        }
     }
     stats.characters_found = characters.len();
+    // character 命名空间的定义可以在 say 中直接使用短名。
+    let namespaced_aliases: Vec<_> = characters
+        .iter()
+        .filter_map(|(name, display)| {
+            Some((
+                name.strip_prefix("character.")?.to_string(),
+                display.clone(),
+            ))
+        })
+        .collect();
+    characters.extend(namespaced_aliases);
 
     let mut detected_characters: Vec<String> = characters
         .values()
@@ -649,55 +767,18 @@ pub fn extract_game_queue(
         let mut reaction_map_depth = 0i32;
         let mut python_block_indent: Option<usize> = None;
         let mut translate_block_indent: Option<usize> = None;
-        // 多行三引号台词状态：(kind, speaker, speaker_display_override, delim, start_line, buffer)
-        let mut pending_triple: Option<(&'static str, String, String, &'static str, usize, String)> =
-            None;
-
-        for (idx, line) in script.content.lines().enumerate() {
+        let mut monologue_separator = "\n\n";
+        let mut lines = script.content.lines().enumerate();
+        while let Some((idx, line)) = lines.next() {
             let line_no = idx + 1;
             let stripped = line.trim_start();
             let line_indent = line.len().saturating_sub(stripped.len());
-
-            // 续接多行三引号台词/旁白
-            if let Some((kind, speaker, speaker_override, delim, start_line, mut buf)) =
-                pending_triple.take()
-            {
-                if let Some(end_pos) = line.find(delim) {
-                    if !buf.is_empty() {
-                        buf.push('\n');
-                    }
-                    buf.push_str(&line[..end_pos]);
-                    let source = buf.trim_matches('\r').to_string();
-                    if should_keep_source(&source) && seen_candidates.insert(source.clone()) {
-                        stats.total_candidates += 1;
-                        if existing_sources.contains(&source) {
-                            stats.skipped_existing += 1;
-                        } else {
-                            let speaker_name = if !speaker_override.is_empty() {
-                                speaker_override
-                            } else {
-                                characters.get(&speaker).cloned().unwrap_or_default()
-                            };
-                            items.push(QueueItem {
-                                index: items.len() + 1,
-                                source,
-                                kind: kind.to_string(),
-                                speaker,
-                                speaker_name,
-                                file: script.rel_path.clone(),
-                                line: start_line,
-                                label: label.clone(),
-                            });
-                        }
-                    }
-                } else {
-                    if !buf.is_empty() {
-                        buf.push('\n');
-                    }
-                    buf.push_str(line);
-                    pending_triple =
-                        Some((kind, speaker, speaker_override, delim, start_line, buf));
-                }
+            if let Some(caps) = p.monologue_directive.captures(line) {
+                monologue_separator = match &caps[1] {
+                    "single" => "\n",
+                    "none" => "",
+                    _ => "\n\n",
+                };
                 continue;
             }
 
@@ -735,7 +816,7 @@ pub fn extract_game_queue(
                 label = m.as_str().to_string();
             }
 
-            let mut extracted: Vec<(&'static str, String, String, String)> = Vec::new();
+            let mut extracted: Vec<(&'static str, String, String, String, usize)> = Vec::new();
 
             if let Some(caps) = p.dynamic_list_start.captures(line)
                 && let Some(m) = caps.name("name")
@@ -747,7 +828,13 @@ pub fn extract_game_queue(
                         if dynamic_list_name == "details_info" && p.error_id.is_match(&decoded) {
                             continue;
                         }
-                        extracted.push(("minigame", String::new(), String::new(), decoded));
+                        extracted.push((
+                            "minigame",
+                            String::new(),
+                            String::new(),
+                            decoded,
+                            line_no,
+                        ));
                     }
                 }
                 // 单行列表（如 `default success_msg = ["You won!"]`）同行立即闭合，防止泄漏到后续行。
@@ -763,7 +850,13 @@ pub fn extract_game_queue(
                             {
                                 continue;
                             }
-                            extracted.push(("minigame", String::new(), String::new(), decoded));
+                            extracted.push((
+                                "minigame",
+                                String::new(),
+                                String::new(),
+                                decoded,
+                                line_no,
+                            ));
                         }
                     }
                     dynamic_list_depth += bracket_delta_outside_strings(line, b'[', b']');
@@ -782,7 +875,7 @@ pub fn extract_game_queue(
                     && let Some(q) = caps.name("quoted")
                     && let Some(decoded) = decode_python_string_literal(q.as_str())
                 {
-                    extracted.push(("minigame", String::new(), String::new(), decoded));
+                    extracted.push(("minigame", String::new(), String::new(), decoded, line_no));
                 }
                 if reaction_map_depth <= 0 {
                     reaction_map_active = false;
@@ -794,7 +887,13 @@ pub fn extract_game_queue(
                         && let Some(q) = caps.name("quoted")
                         && let Some(decoded) = decode_python_string_literal(q.as_str())
                     {
-                        extracted.push(("minigame", String::new(), String::new(), decoded));
+                        extracted.push((
+                            "minigame",
+                            String::new(),
+                            String::new(),
+                            decoded,
+                            line_no,
+                        ));
                     }
                     reaction_map_depth += bracket_delta_outside_strings(line, b'{', b'}');
                     if reaction_map_depth <= 0 {
@@ -809,113 +908,98 @@ pub fn extract_game_queue(
                 && let Some(q) = caps.name("quoted")
                 && let Some(decoded) = decode_python_string_literal(q.as_str())
             {
-                extracted.push(("minigame", String::new(), String::new(), decoded));
+                extracted.push(("minigame", String::new(), String::new(), decoded, line_no));
             }
 
             if !in_python_block && !stripped.starts_with('#') {
-                // 处理三引号多行台词/旁白
-                if let Some(caps) = p.triple_dialogue_start.captures(line)
-                    && let (Some(prefix), Some(delim_m), Some(rest_m)) =
-                        (caps.name("prefix"), caps.name("delim"), caps.name("rest"))
+                if let Some(caps) = p.triple_say_start.captures(line)
+                    && caps
+                        .name("speaker")
+                        .is_none_or(|m| is_say_speaker(&characters, m.as_str()))
                 {
-                    let speaker = prefix.as_str().split_whitespace().next().unwrap_or("");
-                    if characters.contains_key(speaker)
-                        || matches!(speaker, "extend" | "centered" | "narrator" | "nvl_narrator")
-                    {
-                        let delim = if delim_m.as_str() == "\"\"\"" {
-                            "\"\"\""
-                        } else {
-                            "'''"
-                        };
-                        let rest = rest_m.as_str();
-                        if let Some(end_pos) = rest.find(delim) {
-                            extracted.push((
-                                "dialogue",
-                                speaker.to_string(),
-                                String::new(),
-                                rest[..end_pos].to_string(),
-                            ));
-                        } else {
-                            pending_triple = Some((
-                                "dialogue",
-                                speaker.to_string(),
-                                String::new(),
-                                delim,
-                                line_no,
-                                rest.to_string(),
-                            ));
-                            continue;
-                        }
-                    }
-                } else if let Some(caps) = p.triple_narration_start.captures(line)
-                    && let (Some(delim_m), Some(rest_m)) = (caps.name("delim"), caps.name("rest"))
-                {
-                    let delim = if delim_m.as_str() == "\"\"\"" {
-                        "\"\"\""
+                    let speaker = caps.name("speaker").map_or("", |m| m.as_str());
+                    let speaker_override = caps
+                        .name("speaker_q")
+                        .and_then(|m| decode_python_string_literal(m.as_str()))
+                        .unwrap_or_default();
+                    let kind = if speaker.is_empty() && speaker_override.is_empty() {
+                        "narration"
                     } else {
-                        "'''"
+                        "dialogue"
                     };
-                    let rest = rest_m.as_str();
-                    if let Some(end_pos) = rest.find(delim) {
-                        extracted.push((
-                            "narration",
-                            String::new(),
-                            String::new(),
-                            rest[..end_pos].to_string(),
-                        ));
-                    } else {
-                        pending_triple = Some((
-                            "narration",
-                            String::new(),
-                            String::new(),
-                            delim,
-                            line_no,
-                            rest.to_string(),
-                        ));
-                        continue;
-                    }
+                    let raw = caps["raw"].contains(['r', 'R']);
+                    let rest = caps
+                        .name("rest")
+                        .expect("triple_say_start captures the body");
+                    let Some(body) = read_triple_body(rest.as_str(), &caps["delim"], &mut lines)
+                    else {
+                        break;
+                    };
+                    extracted.extend(
+                        monologue_sources(&body, raw, monologue_separator)
+                            .into_iter()
+                            .map(|(offset, source)| {
+                                (
+                                    kind,
+                                    speaker.to_string(),
+                                    speaker_override.clone(),
+                                    source,
+                                    line_no + offset,
+                                )
+                            }),
+                    );
                 } else {
-                    let dialogue_hit = p.dialogue.captures(line).and_then(|caps| {
-                        let prefix = caps.name("prefix")?.as_str();
-                        let speaker = prefix.split_whitespace().next()?;
-                        if characters.contains_key(speaker)
-                            || matches!(
-                                speaker,
-                                "extend" | "centered" | "narrator" | "nvl_narrator"
-                            )
-                        {
-                            let decoded = decode_python_string_literal(caps.name("quoted")?.as_str())?;
-                            Some((speaker.to_string(), String::new(), decoded))
-                        } else {
-                            None
-                        }
-                    }).or_else(|| {
-                        p.quoted_dialogue.captures(line).and_then(|caps| {
-                            let spk = decode_python_string_literal(caps.name("speaker_q")?.as_str())?;
-                            let decoded = decode_python_string_literal(caps.name("quoted")?.as_str())?;
-                            Some((String::new(), spk.trim().to_string(), decoded))
+                    let dialogue_hit = p
+                        .dialogue
+                        .captures(line)
+                        .and_then(|caps| {
+                            let speaker = caps.name("speaker")?.as_str();
+                            if is_say_speaker(&characters, speaker) {
+                                let decoded =
+                                    decode_python_string_literal(caps.name("quoted")?.as_str())?;
+                                Some((speaker.to_string(), String::new(), decoded))
+                            } else {
+                                None
+                            }
                         })
-                    });
+                        .or_else(|| {
+                            let caps = p.quoted_dialogue.captures(line)?;
+                            let speaker = decode_python_string_literal(caps.name("speaker_q")?.as_str())?;
+                            let decoded = decode_python_string_literal(caps.name("quoted")?.as_str())?;
+                            Some((String::new(), speaker.trim().to_string(), decoded))
+                        });
 
                     if let Some((speaker, speaker_override, decoded)) = dialogue_hit {
-                        extracted.push(("dialogue", speaker, speaker_override, decoded));
+                        extracted.push(("dialogue", speaker, speaker_override, decoded, line_no));
                     } else if let Some(caps) = p.menu.captures(line) {
                         if let Some(q) = caps.name("quoted")
                             && let Some(decoded) = decode_python_string_literal(q.as_str())
                         {
-                            extracted.push(("menu", String::new(), String::new(), decoded));
+                            extracted.push((
+                                "menu",
+                                String::new(),
+                                String::new(),
+                                decoded,
+                                line_no,
+                            ));
                         }
                     } else if let Some(caps) = p.narration.captures(line) {
                         if let Some(q) = caps.name("quoted")
                             && let Some(decoded) = decode_python_string_literal(q.as_str())
                         {
-                            extracted.push(("narration", String::new(), String::new(), decoded));
+                            extracted.push((
+                                "narration",
+                                String::new(),
+                                String::new(),
+                                decoded,
+                                line_no,
+                            ));
                         }
                     } else if let Some(caps) = p.screen_text.captures(line)
                         && let Some(q) = caps.name("quoted")
                         && let Some(decoded) = decode_python_string_literal(q.as_str())
                     {
-                        extracted.push(("ui", String::new(), String::new(), decoded));
+                        extracted.push(("ui", String::new(), String::new(), decoded, line_no));
                     }
                 }
             }
@@ -925,12 +1009,12 @@ pub fn extract_game_queue(
                     if let Some(q) = caps.name("quoted")
                         && let Some(decoded) = decode_python_string_literal(q.as_str())
                     {
-                        extracted.push(("ui", String::new(), String::new(), decoded));
+                        extracted.push(("ui", String::new(), String::new(), decoded, line_no));
                     }
                 }
             }
 
-            for (kind, speaker, speaker_override, source) in extracted {
+            for (kind, speaker, speaker_override, source, source_line) in extracted {
                 if !should_keep_source(&source) || !seen_candidates.insert(source.clone()) {
                     continue;
                 }
@@ -951,7 +1035,7 @@ pub fn extract_game_queue(
                     speaker,
                     speaker_name,
                     file: script.rel_path.clone(),
-                    line: line_no,
+                    line: source_line,
                     label: label.clone(),
                 });
             }
