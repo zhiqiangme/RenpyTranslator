@@ -46,6 +46,10 @@ Windows x64 桌面程序：用图形界面安装、升级和卸载汉化，配�
 - 通过 Windows DXGI 检测真实独立显存与系统内存，按硬件余量自动推荐适合本机的英译中无审查 GGUF 小模型（默认采用轻量的 Vulkan 后端 `llama-server`，可选 CUDA 或纯 CPU）。
 - 支持应用内按需下载引擎与推荐模型（支持国内镜像 `hf-mirror.com`、断点续传与自定义存储目录），也支持直接选择已有 `.gguf` 文件或一键扫描 Ollama / LM Studio 已下载模型（仅引用路径，不复制大文件）。
 - 已有 llama.cpp（官方便携包或自行编译）可直接接入：在“推理引擎”中选择或粘贴 llama.cpp 文件夹（如 `D:\Tools\llama.cpp`，会自动查找 `build/bin` 等常见子目录）或 `llama-server.exe`，也可把文件夹拖入窗口。软件按同目录的 `ggml-cuda.dll` / `ggml-vulkan.dll` 自动识别 CUDA / Vulkan / CPU 并读取版本，仅引用路径、不复制不修改；点击“一键扫描已有模型”时也会一并扫描 `%LOCALAPPDATA%\llama.cpp` 与该目录旁的 GGUF 模型；点击“改用托管引擎”即可切回软件下载的版本。
+- 支持接入本机已有 **Basalt**（`jesdga95/basalt`）与 **Strata**（`Niko1221/Strata`）推理引擎（仅探测本机已有安装，不主动下载或安装）：
+  - **Basalt**：选择或拖入 Basalt 文件夹（含 `bin\basalt.exe` 与 `serve\server.py`，默认自动复用同目录 `.venv` Python），支持直接加载 `.basalt` 模型包（界面提供上下文长度与 KV 缓存精度精简设置）或导入自行编写的 v2 `basalt_config.json`（深度调优参数完全保留原配置，仅接管监听端口）；一键扫描自动覆盖相邻 `models` 目录。
+  - **Strata**：选择或自动探测本机 Strata 目录（含 `terminal\serve\server.py`），以托管已有 `strata-*.json` Profile 为主（裸 `.gguf` 建议走 `llama.cpp`），一键扫描自动覆盖 `%LOCALAPPDATA%\Strata` 等常见目录。
+  - 三个引擎共用同一个本地网关（`127.0.0.1:18321/v1`），游戏模组无需任何改动；网关按引擎自动适配模型名路由、关闭思考输出、`repetition_penalty` 与 JSON Schema 约束，并在退出游戏或长时空闲后通过 Windows Job Object 终止整棵进程树彻底释放显存。
 - 开启本机模型托管后，本地网关在 `127.0.0.1:18321` 待机（待机不占显存），游戏发出翻译请求时自动唤醒加载；默认开启“退出游戏 1 分钟后自动释放显存与内存”以及可自定义时间的“长时无请求自动休眠”，均不删除磁盘模型文件。
 
 ## 预译文工作台（离线强 AI 协作）
