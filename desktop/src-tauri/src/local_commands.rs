@@ -15,7 +15,7 @@ use renpy_translator_core::local_model::catalog::{
 use renpy_translator_core::local_model::external::describe_external_llama;
 use renpy_translator_core::local_model::download::{
     LocalDownloadProgress, RuntimeStatus, download_model_file, download_runtime, inspect_runtime,
-    validate_preset_model,
+    resumable_preset_part, validate_preset_model,
 };
 use renpy_translator_core::local_model::gateway::{LocalLogEntry, LocalRuntimeSnapshot};
 use renpy_translator_core::local_model::hardware::{
@@ -24,8 +24,8 @@ use renpy_translator_core::local_model::hardware::{
 };
 use renpy_translator_core::local_model::scanner::{make_custom_id, scan_existing_models};
 use renpy_translator_core::local_model::{
-    CustomLocalModel, LOCAL_MODEL_ID, LocalModelSettings, ModelFit, RuntimeBackend,
-    disk_free_bytes, preset_model_path, save_settings, should_disable_thinking_by_name,
+    CustomLocalModel, LOCAL_MODEL_ID, LocalModelSettings, ModelFit, PresetModelPaths, RuntimeBackend,
+    disk_free_bytes, save_settings, should_disable_thinking_by_name,
     validate_gguf_file,
 };
 use renpy_translator_core::CoreError;
@@ -43,6 +43,7 @@ pub struct PresetModelView {
     #[serde(flatten)]
     pub preset: LocalModelPreset,
     pub downloaded: bool,
+    pub can_delete_file: bool,
     pub part_bytes: u64,
     pub local_path: String,
     pub fit: ModelFit,
@@ -96,21 +97,24 @@ pub fn build_local_snapshot(state: &AppState) -> Result<LocalModelPageSnapshot, 
     let logs = state.local_manager.recent_logs();
     let recommendation = recommend_for_hardware(&hardware, &catalog.models);
     let models_root = settings.models_root();
+    let default_dir = state.paths.default_local_models_dir();
     let models_dir_free_bytes = disk_free_bytes(&models_root);
 
     let presets: Vec<PresetModelView> = catalog
         .models
         .iter()
         .map(|preset| {
-            let local = preset_model_path(&models_root, &preset.filename);
-            let downloaded = validate_preset_model(&local, preset).is_ok();
-            let part_path = models_root.join(format!("{}.part", preset.filename));
+            let files = PresetModelPaths::new(&models_root, &default_dir, &preset.filename);
+            let local = files.model_path();
+            let downloaded = validate_preset_model(local, preset).is_ok();
+            let part_path = resumable_preset_part(&files, preset);
             let part_bytes = fs::metadata(&part_path).map(|m| m.len()).unwrap_or(0);
             let is_recommended = preset.id == recommendation.recommended_model_id;
             let fit = evaluate_model_fit(&hardware, preset.size_bytes, is_recommended);
             PresetModelView {
                 preset: preset.clone(),
                 downloaded,
+                can_delete_file: downloaded && files.ensure_can_delete().is_ok(),
                 part_bytes,
                 local_path: local.to_string_lossy().to_string(),
                 fit,
@@ -321,8 +325,9 @@ pub async fn local_download_model(
 
     let (token, cancel_rx) = begin_download_cancel(&state)?;
     let app_for_emit = app.clone();
+    let files = PresetModelPaths::new(&models_root, &state.paths.default_local_models_dir(), &preset.filename);
     let result = download_model_file(
-        &models_root,
+        &files,
         &preset,
         source,
         cancel_rx,
@@ -510,6 +515,7 @@ pub async fn local_scan_existing_models(
         let s = state.local_manager.current_settings();
         (s.models_root(), s.custom_server_path)
     };
+    let default_dir = state.paths.default_local_models_dir();
     let preset_paths: HashSet<String> = {
         let inner = state.inner.lock().map_err(|_| "内部状态锁定失败。")?;
         inner
@@ -517,7 +523,8 @@ pub async fn local_scan_existing_models(
             .models
             .iter()
             .map(|m| {
-                preset_model_path(&models_root, &m.filename)
+                PresetModelPaths::new(&models_root, &default_dir, &m.filename)
+                    .model_path()
                     .to_string_lossy()
                     .to_ascii_lowercase()
             })
@@ -596,16 +603,6 @@ pub async fn local_remove_model(
     let mut settings = state.local_manager.current_settings();
     let models_root = settings.models_root();
 
-    let engine_snap = state.local_manager.snapshot();
-    if engine_snap.loaded_model_id == model_id
-        || (engine_snap.phase == "starting" && settings.active_model_id == model_id)
-    {
-        let _ = state
-            .local_manager
-            .unload_model("正在移除当前加载或启动中的模型，已先释放显存。")
-            .await;
-    }
-
     let preset_match = {
         let inner = state.inner.lock().map_err(|_| "内部状态锁定失败。")?;
         inner
@@ -616,11 +613,28 @@ pub async fn local_remove_model(
             .cloned()
     };
 
+    let preset_files = preset_match.as_ref().map(|p| {
+        PresetModelPaths::new(&models_root, &state.paths.default_local_models_dir(), &p.filename)
+    });
+    if delete_file && let Some(files) = &preset_files {
+        files.ensure_can_delete().map_err(to_err)?;
+    }
+
+    let engine_snap = state.local_manager.snapshot();
+    if engine_snap.loaded_model_id == model_id
+        || (engine_snap.phase == "starting" && settings.active_model_id == model_id)
+    {
+        let _ = state
+            .local_manager
+            .unload_model("正在移除当前加载或启动中的模型，已先释放显存。")
+            .await;
+    }
+
     if let Some(preset) = preset_match {
-        if delete_file {
-            let local = preset_model_path(&models_root, &preset.filename);
-            let part = models_root.join(format!("{}.part", preset.filename));
-            let part_meta = models_root.join(format!("{}.part.meta", preset.filename));
+        if delete_file && let Some(files) = preset_files {
+            let local = files.managed;
+            let part = files.managed_dir.join(format!("{}.part", preset.filename));
+            let part_meta = files.managed_dir.join(format!("{}.part.meta", preset.filename));
             if local.is_file() {
                 if !is_inside(&models_root, &local) {
                     return Err("模型文件路径越界，已拒绝删除。".to_string());

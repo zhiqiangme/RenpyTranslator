@@ -1563,7 +1563,7 @@ fn local_model_catalog_hardware_scanner_and_gateway_contracts() {
         let mut gw_settings = LocalModelSettings::with_defaults(&paths);
         gw_settings.enabled = true;
         gw_settings.port = free_port;
-        let mgr = LocalModelManager::new(gw_settings.clone(), catalog.clone());
+        let mgr = LocalModelManager::new(gw_settings.clone(), catalog.clone(), paths.default_local_models_dir());
         let snap = mgr.apply_settings(gw_settings.clone()).await.unwrap();
         assert_eq!(snap.phase, "standby");
         assert!(snap.gateway_listening);
@@ -2477,7 +2477,7 @@ translate chinese start_abc:
         let mut gw = LocalModelSettings::with_defaults(&paths);
         gw.enabled = true;
         gw.port = port;
-        let mgr = LocalModelManager::new(gw.clone(), catalog.clone());
+        let mgr = LocalModelManager::new(gw.clone(), catalog.clone(), paths.default_local_models_dir());
         mgr.apply_settings(gw).await.unwrap();
 
         let client = reqwest::Client::builder().no_proxy().build().unwrap();

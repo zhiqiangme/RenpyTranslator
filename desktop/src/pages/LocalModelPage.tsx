@@ -783,15 +783,19 @@ export function LocalModelPage({
                             设为当前
                           </Button>
                         )}
-                        <Button
-                          size="icon"
-                          variant="ghost"
-                          disabled={busy}
-                          title="删除已下载的模型文件"
-                          onClick={() => onRemoveModel(item.id, item.name, true, true)}
-                        >
-                          <Trash2 className="h-3.5 w-3.5 text-[var(--danger)]" />
-                        </Button>
+                        {item.can_delete_file ? (
+                          <Button
+                            size="icon"
+                            variant="ghost"
+                            disabled={busy}
+                            title="删除已下载的模型文件"
+                            onClick={() => onRemoveModel(item.id, item.name, true, true)}
+                          >
+                            <Trash2 className="h-3.5 w-3.5 text-[var(--danger)]" />
+                          </Button>
+                        ) : (
+                          <Badge tone="neutral">引用已有文件</Badge>
+                        )}
                       </>
                     ) : downloadingThis ? (
                       <Button size="sm" variant="ghost" onClick={onCancelDownload}>

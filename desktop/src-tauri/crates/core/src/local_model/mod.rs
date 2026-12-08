@@ -469,9 +469,42 @@ pub fn is_safe_hf_repo(repo: &str) -> bool {
     valid_seg(owner) && valid_seg(name)
 }
 
-/// 解析预设模型下载后的预期本地落盘路径。
-pub fn preset_model_path(models_dir: &Path, filename: &str) -> PathBuf {
-    models_dir.join(filename)
+pub struct PresetModelPaths {
+    pub managed_dir: PathBuf,
+    existing: PathBuf,
+    pub managed: PathBuf,
+}
+
+impl PresetModelPaths {
+    pub fn new(root: &Path, default_dir: &Path, filename: &str) -> Self {
+        // 默认目录由本应用管理。用户选择的目录可能是其他工具的模型库，
+        // 其中已有的平铺文件仅供复用，新下载和断点文件放在应用专用子目录。
+        let managed_dir = if root == default_dir {
+            root.to_path_buf()
+        } else {
+            root.join(".renpy-translator")
+        };
+        Self {
+            managed: managed_dir.join(filename),
+            existing: root.join(filename),
+            managed_dir,
+        }
+    }
+
+    pub fn model_path(&self) -> &Path {
+        if !self.managed.exists() && self.existing.is_file() {
+            &self.existing
+        } else {
+            &self.managed
+        }
+    }
+
+    pub fn ensure_can_delete(&self) -> CoreResult<()> {
+        if self.model_path() != self.managed {
+            return Err(CoreError::user("此模型位于共享目录，由原工具管理。"));
+        }
+        no_links(&self.managed)
+    }
 }
 
 /// 根据文件名粗略判断是否为需要关闭思考输出的模型家族（如 Qwen3 / Qwen3.5 / DeepSeek-R1）。

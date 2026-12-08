@@ -100,7 +100,9 @@ fn main() {
     let local_catalog = load_local_catalog(&paths.home, &paths.bundled_local_models_path());
     let local_settings = load_local_settings(&paths);
     let local_hardware = detect_hardware();
-    let local_manager = LocalModelManager::new(local_settings.clone(), local_catalog.clone());
+    let local_manager = LocalModelManager::new(
+        local_settings.clone(), local_catalog.clone(), paths.default_local_models_dir(),
+    );
 
     let state = AppState {
         paths: paths.clone(),

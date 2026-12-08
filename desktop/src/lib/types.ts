@@ -398,6 +398,7 @@ export interface LocalLogEntry {
 
 export interface PresetModelView extends LocalModelPreset {
   downloaded: boolean;
+  can_delete_file: boolean;
   part_bytes: number;
   local_path: string;
   fit: ModelFit;

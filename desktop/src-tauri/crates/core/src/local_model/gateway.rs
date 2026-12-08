@@ -21,7 +21,7 @@ use crate::{CoreError, CoreResult};
 use super::catalog::LocalModelCatalog;
 use super::download::inspect_runtime;
 use super::job_object::{ChildJobObject, is_pid_alive_with_time, process_creation_time};
-use super::{LOCAL_MODEL_ID, LocalModelSettings, RuntimeBackend, preset_model_path, validate_gguf_file};
+use super::{LOCAL_MODEL_ID, LocalModelSettings, PresetModelPaths, RuntimeBackend, validate_gguf_file};
 
 const MAX_LOG_ENTRIES: usize = 400;
 const MAX_HTTP_HEADER_BYTES: usize = 64 * 1024;
@@ -111,6 +111,7 @@ pub type StatusCallback = Arc<dyn Fn(LocalRuntimeSnapshot) + Send + Sync>;
 ///
 /// 全局锁序约定（严禁逆序加锁）：`lifecycle_lock` -> `inner` -> `child`。
 pub struct LocalModelManager {
+    default_models_dir: PathBuf,
     inner: Mutex<GatewayInner>,
     child: Mutex<Option<RunningChild>>,
     lifecycle_lock: AsyncMutex<()>,
@@ -122,9 +123,14 @@ pub struct LocalModelManager {
 }
 
 impl LocalModelManager {
-    pub fn new(settings: LocalModelSettings, catalog: LocalModelCatalog) -> Arc<Self> {
+    pub fn new(
+        settings: LocalModelSettings,
+        catalog: LocalModelCatalog,
+        default_models_dir: PathBuf,
+    ) -> Arc<Self> {
         let port = settings.port;
         Arc::new(Self {
+            default_models_dir,
             inner: Mutex::new(GatewayInner {
                 settings,
                 catalog,
@@ -662,18 +668,21 @@ impl LocalModelManager {
         }
 
         if let Some(preset) = inner.catalog.models.iter().find(|m| m.id == active_id) {
-            let path = preset_model_path(&inner.settings.models_root(), &preset.filename);
+            let files = PresetModelPaths::new(
+                &inner.settings.models_root(), &self.default_models_dir, &preset.filename,
+            );
+            let path = files.model_path();
             if !path.is_file() {
                 return Err(CoreError::user(format!(
                     "所选模型「{}」尚未下载，请先点击下载。",
                     preset.name
                 )));
             }
-            super::download::validate_preset_model(&path, preset)?;
+            super::download::validate_preset_model(path, preset)?;
             return Ok(ActiveModelSpec {
                 id: preset.id.clone(),
                 name: preset.name.clone(),
-                path,
+                path: path.to_path_buf(),
                 disable_thinking: inner.settings.disable_thinking && preset.disable_thinking,
             });
         }

@@ -18,7 +18,7 @@ use crate::{CoreError, CoreResult};
 
 use super::catalog::LocalModelPreset;
 use super::{
-    DownloadSource, LocalModelSettings, RuntimeBackend, disk_free_bytes, preset_model_path,
+    DownloadSource, LocalModelSettings, PresetModelPaths, RuntimeBackend, disk_free_bytes,
     validate_gguf_file,
 };
 
@@ -441,9 +441,24 @@ pub fn validate_preset_model(path: &Path, preset: &LocalModelPreset) -> CoreResu
     Ok(())
 }
 
+pub fn resumable_preset_part(paths: &PresetModelPaths, preset: &LocalModelPreset) -> PathBuf {
+    let part_name = format!("{}.part", preset.filename);
+    let managed = paths.managed_dir.join(&part_name);
+    let legacy = paths.existing.with_file_name(part_name);
+    // 旧版自选目录的断点只读复用，最终必须按清单 SHA 校验。
+    if legacy != managed && !managed.exists() && !preset.sha256.is_empty()
+        && no_links(&legacy).is_ok() && legacy.is_file()
+        && read_part_validator(&part_meta_path(&legacy)).is_some()
+        && fs::metadata(&legacy).is_ok_and(|m| m.len() <= preset.size_bytes)
+    {
+        return legacy;
+    }
+    managed
+}
+
 /// 下载预设 GGUF 模型（支持断点续传、磁盘空间检查、镜像切换、取消、GGUF 魔数与可选 SHA-256 校验）。
 pub async fn download_model_file<F>(
-    models_dir: &Path,
+    paths: &PresetModelPaths,
     preset: &LocalModelPreset,
     source: DownloadSource,
     cancel_rx: watch::Receiver<bool>,
@@ -453,19 +468,21 @@ where
     F: FnMut(LocalDownloadProgress) + Send,
 {
     check_cancelled(&cancel_rx)?;
+    let available = paths.model_path();
+    if validate_preset_model(available, preset).is_ok() {
+        return Ok(available.to_path_buf());
+    }
+    let models_dir = &paths.managed_dir;
     no_links(models_dir)?;
     fs::create_dir_all(models_dir)?;
     no_links(models_dir)?;
 
-    let final_path = preset_model_path(models_dir, &preset.filename);
+    let final_path = paths.managed.clone();
     let part_path = models_dir.join(format!("{}.part", preset.filename));
     no_links(&final_path)?;
     no_links(&part_path)?;
 
-    if validate_preset_model(&final_path, preset).is_ok() {
-        return Ok(final_path);
-    }
-
+    let resume_from = resumable_preset_part(paths, preset);
     let existing_part = fs::metadata(&part_path).map(|m| m.len()).unwrap_or(0);
     let remaining_est = preset.size_bytes.saturating_sub(existing_part);
     if let Some(free) = disk_free_bytes(models_dir)
@@ -478,12 +495,22 @@ where
         )));
     }
 
+    if resume_from != part_path {
+        let mut src = tokio::fs::File::open(&resume_from).await?;
+        let mut dst = tokio::fs::OpenOptions::new().write(true).create_new(true).open(&part_path).await?;
+        if let Some(validator) = read_part_validator(&part_meta_path(&resume_from)) {
+            write_part_validator(&part_meta_path(&part_path), &validator)?;
+        }
+        run_cancellable(&cancel_rx, tokio::io::copy(&mut src, &mut dst)).await??;
+        tokio::io::AsyncWriteExt::flush(&mut dst).await?;
+    }
+
     // 在建立连接前即刻发射初始进度，确保长达 20 秒的握手期前端就能展示进度与取消按钮。
     on_progress(LocalDownloadProgress {
         kind: "model".into(),
         target_id: preset.id.clone(),
         stage: "fetching".into(),
-        downloaded: existing_part,
+        downloaded: fs::metadata(&part_path).map(|m| m.len()).unwrap_or(0),
         total: Some(preset.size_bytes),
         speed_bps: 0,
         message: format!("正在连接下载源（{}）…", preset.name),
@@ -523,17 +550,22 @@ where
     let verify_part = part_path.clone();
     let verify_preset = preset.clone();
     tokio::task::spawn_blocking(move || -> CoreResult<()> {
-        if let Err(err) = validate_preset_model(&verify_part, &verify_preset) {
-            let _ = fs::remove_file(&verify_part);
+        // 保留空断点，下次从零下载，避免再次复制同一份损坏的旧目录断点。
+        let discard_part = || -> CoreResult<()> {
+            no_links(&verify_part)?;
+            OpenOptions::new().write(true).truncate(true).open(&verify_part)?;
             let _ = fs::remove_file(part_meta_path(&verify_part));
+            Ok(())
+        };
+        if let Err(err) = validate_preset_model(&verify_part, &verify_preset) {
+            discard_part()?;
             return Err(err);
         }
         let expected_sha = verify_preset.sha256.trim();
         if !expected_sha.is_empty() {
             let actual = sha256_file(&verify_part)?;
             if !actual.eq_ignore_ascii_case(expected_sha) {
-                let _ = fs::remove_file(&verify_part);
-                let _ = fs::remove_file(part_meta_path(&verify_part));
+                discard_part()?;
                 return Err(CoreError::user(
                     "模型文件 SHA-256 校验未通过，已清理损坏文件。",
                 ));
@@ -729,10 +761,12 @@ fn read_part_validator(meta_path: &Path) -> Option<String> {
     if !meta_path.is_file() || no_links(meta_path).is_err() {
         return None;
     }
-    fs::read_to_string(meta_path)
-        .ok()
-        .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty() && s.len() <= 512)
+    let mut value = String::new();
+    File::open(meta_path).ok()?.take(513).read_to_string(&mut value).ok()?;
+    if value.len() > 512 || value.trim().is_empty() {
+        return None;
+    }
+    Some(value.trim().to_owned())
 }
 
 fn write_part_validator(meta_path: &Path, validator: &str) -> CoreResult<()> {
@@ -994,6 +1028,57 @@ mod tests {
     use serde_json::json;
     use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
     use tokio::net::TcpListener;
+
+    #[tokio::test]
+    async fn existing_shared_preset_is_reused_and_its_files_are_protected() {
+        let root = std::env::temp_dir().join(format!("renpy-preset-{}", uuid::Uuid::new_v4()));
+        let default_dir = root.join("app").join("models");
+        let shared_dir = root.join(".lmstudio").join("models").join("repo");
+        fs::create_dir_all(&shared_dir).unwrap();
+        let mut preset = crate::local_model::catalog::fallback_local_catalog().models.remove(0);
+        let mut bytes = vec![0; 16 * 1024];
+        bytes[..8].copy_from_slice(b"GGUF\x03\0\0\0");
+        preset.size_bytes = bytes.len() as u64;
+        let shared = shared_dir.join(&preset.filename);
+        fs::write(&shared, &bytes).unwrap();
+        let files = PresetModelPaths::new(&shared_dir, &default_dir, &preset.filename);
+        let (_tx, rx) = watch::channel(false);
+        let reused = download_model_file(&files, &preset, DownloadSource::default(), rx, |_| {
+            panic!("已有模型不应触发下载")
+        }).await.unwrap();
+        assert_eq!(reused, shared);
+        assert!(files.ensure_can_delete().is_err());
+        assert!(!files.managed_dir.exists());
+
+        // 共享文件损坏时，修复下载的目标和断点文件也不能覆盖共享目录中的同名文件。
+        fs::write(&shared, b"truncated").unwrap();
+        assert!(validate_preset_model(files.model_path(), &preset).is_err());
+        let part_name = format!("{}.part", preset.filename);
+        let old_part = shared_dir.join(&part_name);
+        fs::write(&old_part, &bytes[..1024]).unwrap();
+        write_part_validator(&part_meta_path(&old_part), "previous-etag").unwrap();
+        let (stop, rx) = watch::channel(false);
+        let error = download_model_file(&files, &preset, DownloadSource::default(), rx, |p| {
+            assert_eq!(p.downloaded, 1024);
+            stop.send(true).unwrap();
+        }).await.unwrap_err();
+        assert_eq!(error.explain(), CANCELLED_DOWNLOAD_MSG);
+        let new_part = files.managed_dir.join(&part_name);
+        assert_eq!(fs::read(&new_part).unwrap(), bytes[..1024]);
+        fs::write(new_part, b"resumed").unwrap();
+        assert_eq!(fs::read(old_part).unwrap(), bytes[..1024]);
+        fs::write(&files.managed, bytes).unwrap();
+        assert_eq!(files.model_path(), files.managed);
+        files.ensure_can_delete().unwrap();
+        fs::remove_file(&files.managed).unwrap();
+        assert!(files.ensure_can_delete().is_err());
+        assert_eq!(fs::read(shared).unwrap(), b"truncated");
+
+        let legacy = PresetModelPaths::new(&default_dir, &default_dir, &preset.filename);
+        assert_eq!(legacy.managed_dir, default_dir);
+        assert_eq!(legacy.model_path(), default_dir.join(&preset.filename));
+        fs::remove_dir_all(root).unwrap();
+    }
 
     #[tokio::test]
     async fn stable_release_resolves_all_windows_backends() {
