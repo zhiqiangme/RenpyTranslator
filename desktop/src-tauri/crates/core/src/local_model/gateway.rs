@@ -376,6 +376,10 @@ impl LocalModelManager {
         }
     }
 
+    pub fn is_shutting_down(&self) -> bool {
+        self.shutting_down.load(Ordering::SeqCst)
+    }
+
     /// 退出管理器或执行应用内更新前调用：置关闭标志并彻底终止 llama-server 与本地网关。
     pub fn shutdown_sync(&self) {
         self.shutting_down.store(true, Ordering::SeqCst);

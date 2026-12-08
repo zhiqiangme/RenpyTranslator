@@ -1,5 +1,6 @@
+use std::cell::RefCell;
+use std::sync::Arc;
 use std::sync::atomic::Ordering;
-use std::sync::{Arc, Mutex};
 
 use renpy_translator_core::local_model::gateway::{LocalModelManager, LocalRuntimeSnapshot};
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
@@ -10,17 +11,9 @@ use crate::commands::AppState;
 
 pub const TRAY_ID: &str = "renpy-local-model-tray";
 
-#[derive(Default)]
-struct TraySyncCache {
-    summary: String,
-    is_loaded: bool,
+thread_local! {
+    static TRAY_CACHE: RefCell<Option<(String, bool)>> = const { RefCell::new(None) };
 }
-
-/// 串行化所有托盘创建/更新/移除操作，防止并发 TOCTOU 生成重影图标，并避免无关事件频繁重建原生 Win32 菜单。
-static TRAY_SYNC_LOCK: Mutex<TraySyncCache> = Mutex::new(TraySyncCache {
-    summary: String::new(),
-    is_loaded: false,
-});
 
 fn status_summary(snap: &LocalRuntimeSnapshot) -> String {
     match snap.phase.as_str() {
@@ -124,39 +117,38 @@ pub fn handle_menu_event(app_handle: &AppHandle, event_id: &str) {
 }
 
 /// 仅当本地模型功能开启时才在系统托盘常驻图标；关闭时自动移除。
-/// 每次同步均以 manager 当前最新的 `enabled` 为准，防止过期异步快照复活已禁用的托盘图标。
-pub fn sync_tray(
-    app: &AppHandle,
-    snap: &LocalRuntimeSnapshot,
-    manager: Arc<LocalModelManager>,
-) {
-    let mut cache = TRAY_SYNC_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let enabled = manager.current_settings().enabled;
-    if !enabled {
-        let _ = app.remove_tray_by_id(TRAY_ID);
-        cache.summary.clear();
-        cache.is_loaded = false;
+pub fn sync_tray(app: &AppHandle, manager: Arc<LocalModelManager>) {
+    let handle = app.clone();
+    // 原生菜单 API 会等候主线程。统一在主线程执行，并在实际执行时读取状态。
+    let _ = app.run_on_main_thread(move || sync_tray_on_main(&handle, &manager));
+}
+
+fn sync_tray_on_main(app: &AppHandle, manager: &LocalModelManager) {
+    if manager.is_shutting_down() || !manager.current_settings().enabled {
+        remove_tray_on_main(app);
         return;
     }
 
-    let summary = status_summary(snap);
+    let snap = manager.snapshot();
+    let summary = status_summary(&snap);
     let is_loaded = snap.phase == "running" || snap.phase == "starting";
     let tooltip = format!("Ren'Py 汉化管理器\n{summary}");
+    let state = (summary, is_loaded);
 
     if let Some(existing) = app.tray_by_id(TRAY_ID) {
-        if cache.summary == summary && cache.is_loaded == is_loaded {
+        if TRAY_CACHE.with_borrow(|cache| cache.as_ref() == Some(&state)) {
             return;
         }
-        if let Ok(menu) = build_tray_menu(app, &summary, is_loaded) {
-            let _ = existing.set_menu(Some(menu));
+        if let Ok(menu) = build_tray_menu(app, &state.0, is_loaded)
+            && existing.set_menu(Some(menu)).is_ok()
+            && existing.set_tooltip(Some(tooltip)).is_ok()
+        {
+            TRAY_CACHE.replace(Some(state));
         }
-        let _ = existing.set_tooltip(Some(tooltip));
-        cache.summary = summary;
-        cache.is_loaded = is_loaded;
         return;
     }
 
-    let Ok(menu) = build_tray_menu(app, &summary, is_loaded) else {
+    let Ok(menu) = build_tray_menu(app, &state.0, is_loaded) else {
         return;
     };
     let mut builder = TrayIconBuilder::with_id(TRAY_ID)
@@ -178,14 +170,16 @@ pub fn sync_tray(
         builder = builder.icon(icon);
     }
     if builder.build(app).is_ok() {
-        cache.summary = summary;
-        cache.is_loaded = is_loaded;
+        TRAY_CACHE.replace(Some(state));
     }
 }
 
 pub fn remove_tray(app: &AppHandle) {
-    let mut cache = TRAY_SYNC_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let handle = app.clone();
+    let _ = app.run_on_main_thread(move || remove_tray_on_main(&handle));
+}
+
+fn remove_tray_on_main(app: &AppHandle) {
     let _ = app.remove_tray_by_id(TRAY_ID);
-    cache.summary.clear();
-    cache.is_loaded = false;
+    TRAY_CACHE.replace(None);
 }

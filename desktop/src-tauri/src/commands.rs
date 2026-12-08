@@ -428,8 +428,7 @@ pub async fn finish_window_close(
     let local_settings = state.local_manager.current_settings();
     if local_settings.enabled {
         // 开启本地模型托管后，点击关闭按钮自动缩入系统托盘，方便后台继续托管服务及随时打开排查日志。
-        let snap = state.local_manager.snapshot();
-        tray::sync_tray(&app, &snap, Arc::clone(&state.local_manager));
+        tray::sync_tray(&app, Arc::clone(&state.local_manager));
         let show_tray_hint = !local_settings.tray_hint_shown;
         if show_tray_hint {
             let _lock = state.local_settings_lock.lock().await;

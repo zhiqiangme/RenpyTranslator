@@ -227,13 +227,13 @@ pub async fn local_save_settings(
     settings.normalize(&state.paths).map_err(to_err)?;
 
     // 先应用并校验端口绑定，成功后再落盘，彻底避免“端口冲突但磁盘已写入 enabled=true”的脑裂状态。
-    let snap = state
+    state
         .local_manager
         .apply_settings(settings.clone())
         .await
         .map_err(to_err)?;
     save_settings(&state.paths, &settings).map_err(to_err)?;
-    tray::sync_tray(&app, &snap, Arc::clone(&state.local_manager));
+    tray::sync_tray(&app, Arc::clone(&state.local_manager));
     build_local_snapshot(&state)
 }
 
@@ -277,13 +277,13 @@ pub async fn local_download_runtime(
         settings.custom_server_path.clear();
         settings.custom_server_version.clear();
         settings.normalize(&state.paths).map_err(to_err)?;
-        let snap = state
+        state
             .local_manager
             .apply_settings(settings.clone())
             .await
             .map_err(to_err)?;
         save_settings(&state.paths, &settings).map_err(to_err)?;
-        tray::sync_tray(&app, &snap, Arc::clone(&state.local_manager));
+        tray::sync_tray(&app, Arc::clone(&state.local_manager));
     }
 
     state.local_manager.push_log(
@@ -340,13 +340,13 @@ pub async fn local_download_model(
         if settings.active_model_id.trim().is_empty() {
             settings.active_model_id = preset.id.clone();
             settings.normalize(&state.paths).map_err(to_err)?;
-            let snap = state
+            state
                 .local_manager
                 .apply_settings(settings.clone())
                 .await
                 .map_err(to_err)?;
             save_settings(&state.paths, &settings).map_err(to_err)?;
-            tray::sync_tray(&app, &snap, Arc::clone(&state.local_manager));
+            tray::sync_tray(&app, Arc::clone(&state.local_manager));
         }
     }
     state.local_manager.push_log(
@@ -380,13 +380,13 @@ pub async fn local_use_external_llama(
         // normalize 会清空无路径时的版本；有路径时需重新写回探测到的版本。
         settings.custom_server_version = info.version.clone();
 
-        let snap = state
+        state
             .local_manager
             .apply_settings(settings.clone())
             .await
             .map_err(to_err)?;
         save_settings(&state.paths, &settings).map_err(to_err)?;
-        tray::sync_tray(&app, &snap, Arc::clone(&state.local_manager));
+        tray::sync_tray(&app, Arc::clone(&state.local_manager));
     }
     state.local_manager.push_log(
         "success",
@@ -416,13 +416,13 @@ pub async fn local_clear_external_llama(
         settings.custom_server_path.clear();
         settings.custom_server_version.clear();
         settings.normalize(&state.paths).map_err(to_err)?;
-        let snap = state
+        state
             .local_manager
             .apply_settings(settings.clone())
             .await
             .map_err(to_err)?;
         save_settings(&state.paths, &settings).map_err(to_err)?;
-        tray::sync_tray(&app, &snap, Arc::clone(&state.local_manager));
+        tray::sync_tray(&app, Arc::clone(&state.local_manager));
     }
     state
         .local_manager
@@ -487,13 +487,13 @@ pub async fn local_import_gguf(
             settings.active_model_id = target_id;
         }
         settings.normalize(&state.paths).map_err(to_err)?;
-        let snap = state
+        state
             .local_manager
             .apply_settings(settings.clone())
             .await
             .map_err(to_err)?;
         save_settings(&state.paths, &settings).map_err(to_err)?;
-        tray::sync_tray(&app, &snap, Arc::clone(&state.local_manager));
+        tray::sync_tray(&app, Arc::clone(&state.local_manager));
     }
     state
         .local_manager
@@ -563,13 +563,13 @@ pub async fn local_scan_existing_models(
 
         if added_count > 0 {
             settings.normalize(&state.paths).map_err(to_err)?;
-            let snap = state
+            state
                 .local_manager
                 .apply_settings(settings.clone())
                 .await
                 .map_err(to_err)?;
             save_settings(&state.paths, &settings).map_err(to_err)?;
-            tray::sync_tray(&app, &snap, Arc::clone(&state.local_manager));
+            tray::sync_tray(&app, Arc::clone(&state.local_manager));
         }
     }
     state.local_manager.push_log(
@@ -655,13 +655,13 @@ pub async fn local_remove_model(
     }
 
     settings.normalize(&state.paths).map_err(to_err)?;
-    let snap = state
+    state
         .local_manager
         .apply_settings(settings.clone())
         .await
         .map_err(to_err)?;
     save_settings(&state.paths, &settings).map_err(to_err)?;
-    tray::sync_tray(&app, &snap, Arc::clone(&state.local_manager));
+    tray::sync_tray(&app, Arc::clone(&state.local_manager));
     build_local_snapshot(&state)
 }
 
@@ -670,8 +670,8 @@ pub async fn local_start_server(
     app: AppHandle,
     state: State<'_, AppState>,
 ) -> Result<LocalModelPageSnapshot, String> {
-    let snap = state.local_manager.start_model().await.map_err(to_err)?;
-    tray::sync_tray(&app, &snap, Arc::clone(&state.local_manager));
+    state.local_manager.start_model().await.map_err(to_err)?;
+    tray::sync_tray(&app, Arc::clone(&state.local_manager));
     build_local_snapshot(&state)
 }
 
@@ -680,12 +680,12 @@ pub async fn local_stop_server(
     app: AppHandle,
     state: State<'_, AppState>,
 ) -> Result<LocalModelPageSnapshot, String> {
-    let snap = state
+    state
         .local_manager
         .unload_model("已手动停止本地模型并释放显存与内存（磁盘模型保留，下次开游戏自动唤醒）。")
         .await
         .map_err(to_err)?;
-    tray::sync_tray(&app, &snap, Arc::clone(&state.local_manager));
+    tray::sync_tray(&app, Arc::clone(&state.local_manager));
     build_local_snapshot(&state)
 }
 

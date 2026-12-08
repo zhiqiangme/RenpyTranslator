@@ -139,12 +139,11 @@ fn main() {
             let cb_manager = Arc::clone(&startup_local_manager);
             startup_local_manager.set_status_callback(Arc::new(move |snap| {
                 let _ = app_handle.emit("local-status", &snap);
-                tray::sync_tray(&app_handle, &snap, Arc::clone(&cb_manager));
+                tray::sync_tray(&app_handle, Arc::clone(&cb_manager));
             }));
 
             if startup_local_settings.enabled {
-                let snap = startup_local_manager.snapshot();
-                tray::sync_tray(app.handle(), &snap, Arc::clone(&startup_local_manager));
+                tray::sync_tray(app.handle(), Arc::clone(&startup_local_manager));
                 let mgr = Arc::clone(&startup_local_manager);
                 let settings = startup_local_settings.clone();
                 tauri::async_runtime::spawn(async move {
