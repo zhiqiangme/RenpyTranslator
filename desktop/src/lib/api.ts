@@ -96,6 +96,10 @@ export const api = {
   localDownloadModel: (modelId: string) =>
     invoke<LocalModelPageSnapshot>('local_download_model', { modelId }),
   localCancelDownload: () => invoke<boolean>('local_cancel_download'),
+  localUseExternalLlama: (path: string) =>
+    invoke<LocalModelPageSnapshot>('local_use_external_llama', { path }),
+  localClearExternalLlama: () =>
+    invoke<LocalModelPageSnapshot>('local_clear_external_llama'),
   localImportGguf: (path: string, setActive: boolean) =>
     invoke<LocalModelPageSnapshot>('local_import_gguf', { path, setActive }),
   localScanExistingModels: () => invoke<ScanModelsResult>('local_scan_existing_models'),

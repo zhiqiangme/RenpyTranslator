@@ -58,7 +58,10 @@ export interface LocalModelPageProps {
   onDetectHardware: () => void;
   onRefreshCatalog: () => void;
   onDownloadRuntime: (backend: RuntimeBackend) => void;
-  onBrowseCustomServer: () => void;
+  onBrowseLlamaDir: () => void;
+  onBrowseLlamaExe: () => void;
+  onApplyLlamaPath: (path: string) => void;
+  onClearExternalLlama: () => void;
   onBrowseModelsDir: () => void;
   onDownloadModel: (modelId: string) => void;
   onCancelDownload: () => void;
@@ -125,6 +128,8 @@ function sourceLabel(source: string): string {
       return 'Ollama';
     case 'lmstudio':
       return 'LM Studio';
+    case 'llamacpp':
+      return 'llama.cpp';
     case 'folder':
       return '模型目录';
     default:
@@ -156,7 +161,10 @@ export function LocalModelPage({
   onDetectHardware,
   onRefreshCatalog,
   onDownloadRuntime,
-  onBrowseCustomServer,
+  onBrowseLlamaDir,
+  onBrowseLlamaExe,
+  onApplyLlamaPath,
+  onClearExternalLlama,
   onBrowseModelsDir,
   onDownloadModel,
   onCancelDownload,
@@ -180,6 +188,7 @@ export function LocalModelPage({
   const [idleMinsText, setIdleMinsText] = React.useState(String(settings.idle_unload_minutes));
   const [ctxText, setCtxText] = React.useState(String(settings.ctx_size));
   const [gpuLayersText, setGpuLayersText] = React.useState(String(settings.gpu_layers));
+  const [llamaPathDraft, setLlamaPathDraft] = React.useState(settings.custom_server_path);
 
   React.useEffect(() => {
     setPortText(String(settings.port));
@@ -187,8 +196,10 @@ export function LocalModelPage({
     setIdleMinsText(String(settings.idle_unload_minutes));
     setCtxText(String(settings.ctx_size));
     setGpuLayersText(String(settings.gpu_layers));
+    setLlamaPathDraft(settings.custom_server_path);
   }, [
     settings.ctx_size,
+    settings.custom_server_path,
     settings.gpu_layers,
     settings.idle_unload_minutes,
     settings.port,
@@ -489,15 +500,22 @@ export function LocalModelPage({
 
         <div className="grid grid-cols-1 sm:grid-cols-[1fr_auto] gap-2.5 items-end">
           <div>
-            <FieldLabel htmlFor="local-backend-select">加速后端</FieldLabel>
+            <FieldLabel htmlFor="local-backend-select">
+              {runtime.is_custom_path ? '加速模式（外部 llama.cpp 已自动识别，可手动覆盖）' : '加速后端'}
+            </FieldLabel>
             <SelectDropdown
               id="local-backend-select"
               value={settings.backend}
               options={BACKEND_OPTIONS}
               disabled={busy}
               onChange={(val) =>
+                // 使用外部 llama.cpp 时保留其路径，仅调整卸载策略（纯 CPU 会把 -ngl 置 0）。
                 onSaveSettings(
-                  { ...settings, backend: val as RuntimeBackend, custom_server_path: '' },
+                  {
+                    ...settings,
+                    backend: val as RuntimeBackend,
+                    custom_server_path: runtime.is_custom_path ? settings.custom_server_path : '',
+                  },
                   false
                 )
               }
@@ -509,9 +527,10 @@ export function LocalModelPage({
               disabled={busy}
               loading={isDownloadingRuntime}
               onClick={() => onDownloadRuntime(settings.backend)}
+              title={runtime.is_custom_path ? '下载由本软件托管的引擎，并改用它' : undefined}
             >
               <Download className="h-3.5 w-3.5" />
-              {runtime.installed ? '更新引擎' : '下载引擎'}
+              {runtime.is_custom_path ? '下载托管引擎' : runtime.installed ? '更新引擎' : '下载引擎'}
             </Button>
             {isDownloadingRuntime && (
               <Button variant="ghost" size="sm" onClick={onCancelDownload}>
@@ -519,13 +538,68 @@ export function LocalModelPage({
                 取消
               </Button>
             )}
-            <Button disabled={busy} onClick={onBrowseCustomServer}>
-              选择已有程序
-            </Button>
             <Button variant="ghost" size="sm" disabled={busy} onClick={() => onOpenDir('runtime')}>
               <FolderOpen className="h-3.5 w-3.5" />
             </Button>
           </div>
+        </div>
+
+        {/* 已有 llama.cpp：文件夹 / llama-server.exe 均可，自动识别后端与版本 */}
+        <div className="mt-3 rounded-lg bg-[var(--surface-sunken)] border border-[var(--border)] px-3.5 py-3 space-y-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="text-[12.5px] font-medium text-[var(--text-primary)]">
+              使用已有 llama.cpp（便携版 / 自行编译版）
+            </div>
+            {runtime.is_custom_path && (
+              <Badge tone={runtime.installed ? 'success' : 'danger'}>
+                {runtime.installed ? '正在使用' : '路径失效'}
+              </Badge>
+            )}
+          </div>
+          <div className="flex items-center gap-2">
+            <Input
+              value={llamaPathDraft}
+              disabled={busy}
+              onChange={(e) => setLlamaPathDraft(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && llamaPathDraft.trim()) {
+                  e.preventDefault();
+                  onApplyLlamaPath(llamaPathDraft.trim());
+                }
+              }}
+              placeholder="输入或粘贴 llama.cpp 文件夹或 llama-server.exe 路径（如 D:\Tools\llama.cpp）"
+              className="font-mono text-[12px] h-[30px]"
+            />
+            <Button
+              size="sm"
+              disabled={
+                busy ||
+                !llamaPathDraft.trim() ||
+                llamaPathDraft.trim() === settings.custom_server_path
+              }
+              loading={busyTask === 'local-external-llama'}
+              onClick={() => onApplyLlamaPath(llamaPathDraft.trim())}
+            >
+              应用路径
+            </Button>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <Button variant="primary" size="sm" disabled={busy} loading={busyTask === 'local-external-llama'} onClick={onBrowseLlamaDir}>
+              <FolderOpen className="h-3.5 w-3.5" />
+              选择 llama.cpp 文件夹
+            </Button>
+            <Button size="sm" disabled={busy} onClick={onBrowseLlamaExe}>
+              选择 llama-server.exe
+            </Button>
+            {runtime.is_custom_path && (
+              <Button size="sm" variant="ghost" disabled={busy} onClick={onClearExternalLlama}>
+                改用托管引擎
+              </Button>
+            )}
+          </div>
+          <Hint>
+            支持直接粘贴或选择 llama.cpp 文件夹（如 <span className="font-mono">D:\Tools\llama.cpp</span>，自动查找 build/bin 等子目录）或直接拖入窗口；软件会按同目录的 ggml-cuda / ggml-vulkan DLL 自动识别加速后端并读取版本，不复制、不修改原有文件。
+          </Hint>
         </div>
 
         {runtime.server_path && (

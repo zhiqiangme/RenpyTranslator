@@ -66,6 +66,11 @@ pub fn scan_existing_models(extra_dirs: &[PathBuf]) -> Vec<DiscoveredModel> {
         }
     }
 
+    // 扫描 llama.cpp 默认缓存目录（LLAMA_CACHE 或 %LOCALAPPDATA%\llama.cpp）
+    if let Some(llama_cache) = llama_cpp_cache_dir() {
+        collect_gguf_dir(&llama_cache, "llamacpp", 3, &mut seen_paths, &mut found);
+    }
+
     found.sort_by(|a, b| a.name.to_ascii_lowercase().cmp(&b.name.to_ascii_lowercase()));
     found
 }
@@ -122,6 +127,7 @@ fn collect_gguf_dir(
         }
         let display_name = match source {
             "lmstudio" => format!("{stem}（LM Studio）"),
+            "llamacpp" => format!("{stem}（llama.cpp）"),
             _ => stem.to_string(),
         };
         out.push(DiscoveredModel {
@@ -263,4 +269,17 @@ fn user_home_dir() -> Option<PathBuf> {
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty())
         .map(PathBuf::from)
+}
+
+fn llama_cpp_cache_dir() -> Option<PathBuf> {
+    if let Ok(custom) = std::env::var("LLAMA_CACHE")
+        && !custom.trim().is_empty()
+    {
+        return Some(PathBuf::from(custom.trim()));
+    }
+    std::env::var("LOCALAPPDATA")
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .map(|base| PathBuf::from(base).join("llama.cpp"))
 }

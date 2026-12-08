@@ -41,6 +41,7 @@ export type BusyTask =
   | 'local-download-model'
   | 'local-import-gguf'
   | 'local-scan'
+  | 'local-external-llama'
   | 'local-remove-model'
   | 'local-start'
   | 'local-stop'
@@ -165,6 +166,7 @@ export type DroppedItem =
   | { kind: 'game_root'; root: string }
   | { kind: 'font_file'; path: string }
   | { kind: 'gguf_model'; path: string }
+  | { kind: 'llama_cpp'; path: string }
   | { kind: 'translation_pack'; directory: string };
 
 export interface LoadedGamePayload {
@@ -349,6 +351,7 @@ export interface LocalModelSettings {
   models_dir: string;
   runtime_dir: string;
   custom_server_path: string;
+  custom_server_version: string;
   download_source: DownloadSource;
   active_model_id: string;
   custom_models: CustomLocalModel[];

@@ -495,6 +495,7 @@ pub enum DroppedItem {
     GameRoot { root: String },
     FontFile { path: String },
     GgufModel { path: String },
+    LlamaCpp { path: String },
     TranslationPack { directory: String },
 }
 
@@ -525,6 +526,26 @@ pub fn inspect_dropped_path(raw: &str, current_game_root: Option<&Path>) -> Core
     {
         let info = crate::local_model::validate_gguf_file(&full)?;
         return Ok(DroppedItem::GgufModel { path: info.path });
+    }
+
+    // 1.5 已有 llama.cpp：拖入 llama-server.exe，或含 llama-server.exe 的目录（且不是 Ren'Py 游戏目录）
+    if full.is_file()
+        && full
+            .file_name()
+            .and_then(|n| n.to_str())
+            .is_some_and(|n| n.eq_ignore_ascii_case("llama-server.exe"))
+    {
+        return Ok(DroppedItem::LlamaCpp {
+            path: full.to_string_lossy().to_string(),
+        });
+    }
+    if full.is_dir()
+        && !(full.join("game").is_dir() && full.join("renpy").is_dir())
+        && crate::local_model::external::locate_llama_server(&full).is_ok()
+    {
+        return Ok(DroppedItem::LlamaCpp {
+            path: trim_trailing_sep(&full).to_string_lossy().to_string(),
+        });
     }
 
     // 2. 检查本身或其上最多两级父目录是否为包含 game + renpy 的游戏根目录
@@ -562,7 +583,7 @@ pub fn inspect_dropped_path(raw: &str, current_game_root: Option<&Path>) -> Core
     }
 
     Err(CoreError::user(
-        "未能识别拖入的内容：请拖入 Ren'Py 游戏目录（或游戏 .exe）、本地字体文件（.ttf / .otf / .ttc）、本地模型（.gguf）或含 JSONL 的汉化包文件夹。",
+        "未能识别拖入的内容：请拖入 Ren'Py 游戏目录（或游戏 .exe）、本地字体文件（.ttf / .otf / .ttc）、本地模型（.gguf）、llama.cpp 文件夹或含 JSONL 的汉化包文件夹。",
     ))
 }
 

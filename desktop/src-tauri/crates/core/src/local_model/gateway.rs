@@ -1,7 +1,7 @@
 use std::collections::{HashSet, VecDeque};
 use std::io::{BufRead, BufReader};
 use std::net::TcpListener as StdTcpListener;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -576,10 +576,17 @@ impl LocalModelManager {
         };
 
         if !runtime_status.installed {
-            let msg = format!(
-                "尚未安装 {} 推理引擎（llama-server.exe），请先在「本地模型」页点击下载引擎。",
-                settings.backend.display_name()
-            );
+            let msg = if runtime_status.is_custom_path {
+                format!(
+                    "已指定的 llama-server.exe 不存在或不可用：{}。请在「本地模型」页重新选择 llama.cpp 文件夹，或改用软件托管引擎。",
+                    runtime_status.server_path
+                )
+            } else {
+                format!(
+                    "尚未安装 {} 推理引擎（llama-server.exe），请先在「本地模型」页点击下载引擎，或选择已有 llama.cpp 文件夹。",
+                    settings.backend.display_name()
+                )
+            };
             self.record_error(&msg);
             return Err(CoreError::user(msg));
         }
@@ -678,6 +685,10 @@ impl LocalModelManager {
         };
 
         let mut cmd = Command::new(server_exe);
+        // 便携版 / 自编译版的 DLL 与 exe 同目录，显式把工作目录设到该处，避免 DLL 搜索路径差异导致加载失败。
+        if let Some(dir) = Path::new(server_exe).parent() {
+            cmd.current_dir(dir);
+        }
         cmd.arg("-m")
             .arg(&spec.path)
             .arg("--host")

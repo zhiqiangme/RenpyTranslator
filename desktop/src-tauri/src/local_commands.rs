@@ -12,6 +12,7 @@ use renpy_translator_core::local_model::catalog::{
     LOCAL_MODEL_REMOTE_URLS, LocalCatalogRefreshResult, LocalModelCatalog, LocalModelPreset,
     refresh_local_catalog,
 };
+use renpy_translator_core::local_model::external::describe_external_llama;
 use renpy_translator_core::local_model::download::{
     LocalDownloadProgress, RuntimeStatus, download_model_file, download_runtime, inspect_runtime,
 };
@@ -239,6 +240,7 @@ pub async fn local_download_runtime(
     let mut settings = state.local_manager.current_settings();
     settings.backend = backend;
     settings.custom_server_path.clear();
+    settings.custom_server_version.clear();
     let runtime_root = settings.runtime_root();
 
     let (token, cancel_rx) = begin_download_cancel(&state);
@@ -308,6 +310,84 @@ pub async fn local_download_model(
         "success",
         format!("模型已下载并校验通过：{}", saved_path.display()),
     );
+    build_local_snapshot(&state)
+}
+
+/// 接入用户已有的 llama.cpp（文件夹或 llama-server.exe），自动推断加速后端并读取版本。
+#[tauri::command]
+pub async fn local_use_external_llama(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    path: String,
+) -> Result<LocalModelPageSnapshot, String> {
+    let info = tauri::async_runtime::spawn_blocking(move || {
+        describe_external_llama(Path::new(path.trim().trim_matches('"')), true)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+    .map_err(to_err)?;
+
+    let mut settings = state.local_manager.current_settings();
+    settings.custom_server_path = info.server_path.clone();
+    settings.custom_server_version = info.version.clone();
+    settings.backend = info.backend;
+    settings.normalize(&state.paths).map_err(to_err)?;
+    // normalize 会清空无路径时的版本；有路径时需重新写回探测到的版本。
+    settings.custom_server_version = info.version.clone();
+    save_settings(&state.paths, &settings).map_err(to_err)?;
+
+    let snap = state
+        .local_manager
+        .apply_settings(settings.clone())
+        .await
+        .map_err(to_err)?;
+    tray::sync_tray(
+        &app,
+        settings.enabled,
+        &snap,
+        Arc::clone(&state.local_manager),
+    );
+    state.local_manager.push_log(
+        "success",
+        format!(
+            "已接入本机 llama.cpp：{}（{}{}）",
+            info.server_path,
+            info.backend.display_name(),
+            if info.version.is_empty() {
+                String::new()
+            } else {
+                format!("，版本 {}", info.version)
+            }
+        ),
+    );
+    build_local_snapshot(&state)
+}
+
+/// 放弃已有 llama.cpp，回到软件托管下载的引擎。
+#[tauri::command]
+pub async fn local_clear_external_llama(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<LocalModelPageSnapshot, String> {
+    let mut settings = state.local_manager.current_settings();
+    settings.custom_server_path.clear();
+    settings.custom_server_version.clear();
+    settings.normalize(&state.paths).map_err(to_err)?;
+    save_settings(&state.paths, &settings).map_err(to_err)?;
+    let snap = state
+        .local_manager
+        .apply_settings(settings.clone())
+        .await
+        .map_err(to_err)?;
+    tray::sync_tray(
+        &app,
+        settings.enabled,
+        &snap,
+        Arc::clone(&state.local_manager),
+    );
+    state
+        .local_manager
+        .push_log("info", "已改用软件托管的推理引擎。".to_string());
     build_local_snapshot(&state)
 }
 
@@ -404,7 +484,18 @@ pub async fn local_scan_existing_models(
             .collect()
     };
 
-    let dirs = vec![models_root];
+    let mut dirs = vec![models_root];
+    if !settings.custom_server_path.trim().is_empty()
+        && let Some(llama_dir) = Path::new(settings.custom_server_path.trim()).parent()
+    {
+        dirs.push(llama_dir.to_path_buf());
+        let sibling_models = llama_dir.parent().map(|p| p.join("models"));
+        if let Some(m) = sibling_models
+            && m.is_dir()
+        {
+            dirs.push(m);
+        }
+    }
     let discovered = tauri::async_runtime::spawn_blocking(move || scan_existing_models(&dirs))
         .await
         .map_err(|e| e.to_string())?;
@@ -614,7 +705,16 @@ pub fn local_open_dir(state: State<'_, AppState>, kind: String) -> Result<(), St
     let settings = state.local_manager.current_settings();
     let target = match kind.as_str() {
         "models" => settings.models_root(),
-        "runtime" => settings.runtime_root(),
+        "runtime" => {
+            if !settings.custom_server_path.trim().is_empty()
+                && let Some(dir) = Path::new(settings.custom_server_path.trim()).parent()
+                && dir.is_dir()
+            {
+                dir.to_path_buf()
+            } else {
+                settings.runtime_root()
+            }
+        }
         _ => return Err("未知的本地模型目录类型。".to_string()),
     };
     fs::create_dir_all(&target).map_err(|e| CoreError::Io(e).explain())?;

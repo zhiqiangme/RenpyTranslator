@@ -1,5 +1,6 @@
 pub mod catalog;
 pub mod download;
+pub mod external;
 pub mod gateway;
 pub mod hardware;
 pub mod job_object;
@@ -123,6 +124,9 @@ pub struct LocalModelSettings {
     /// 允许用户手动指定已有 llama-server.exe 路径；为空时使用 runtime_dir 下托管版本。
     #[serde(default)]
     pub custom_server_path: String,
+    /// 接入已有 llama.cpp 时读取到的版本说明，仅用于界面展示，不参与运行。
+    #[serde(default)]
+    pub custom_server_version: String,
     #[serde(default)]
     pub download_source: DownloadSource,
     #[serde(default)]
@@ -160,6 +164,7 @@ impl LocalModelSettings {
                 .to_string_lossy()
                 .to_string(),
             custom_server_path: String::new(),
+            custom_server_version: String::new(),
             download_source: DownloadSource::Mirror,
             active_model_id: String::new(),
             custom_models: Vec::new(),
@@ -198,13 +203,12 @@ impl LocalModelSettings {
         }
 
         self.custom_server_path = self.custom_server_path.trim().trim_matches('"').to_string();
-        if !self.custom_server_path.is_empty() {
-            let norm = normalize_absolute(Path::new(&self.custom_server_path))?;
-            no_links(&norm)?;
-            if !norm.is_file() {
-                return Err(CoreError::user("所选自定义 llama-server.exe 文件不存在。"));
-            }
-            self.custom_server_path = norm.to_string_lossy().to_string();
+        if self.custom_server_path.is_empty() {
+            self.custom_server_version.clear();
+        } else {
+            // 允许直接填写 llama.cpp 文件夹，自动解析为其中的 llama-server.exe。
+            let exe = external::locate_llama_server(Path::new(&self.custom_server_path))?;
+            self.custom_server_path = exe.to_string_lossy().to_string();
         }
 
         self.unload_after_game_exit_secs = self.unload_after_game_exit_secs.clamp(10, 3600);

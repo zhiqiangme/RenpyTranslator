@@ -65,7 +65,11 @@ pub fn inspect_runtime(settings: &LocalModelSettings) -> RuntimeStatus {
             backend: settings.backend,
             server_path: settings.custom_server_path.clone(),
             version: if ok {
-                "自定义路径".to_string()
+                if settings.custom_server_version.trim().is_empty() {
+                    "已有 llama.cpp".to_string()
+                } else {
+                    settings.custom_server_version.trim().to_string()
+                }
             } else {
                 String::new()
             },

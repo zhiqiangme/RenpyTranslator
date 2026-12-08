@@ -203,6 +203,8 @@ fn main() {
             local_commands::local_save_settings,
             local_commands::local_download_runtime,
             local_commands::local_download_model,
+            local_commands::local_use_external_llama,
+            local_commands::local_clear_external_llama,
             local_commands::local_cancel_download,
             local_commands::local_import_gguf,
             local_commands::local_scan_existing_models,

@@ -1258,6 +1258,77 @@ fn restore_install_snapshot_removes_files_added_after_backup() {
 }
 
 #[test]
+fn external_llama_cpp_detection_and_settings() {
+    use renpy_translator_core::config::{DroppedItem, inspect_dropped_path};
+    use renpy_translator_core::local_model::external::{describe_external_llama, locate_llama_server};
+    use renpy_translator_core::local_model::{LocalModelSettings, RuntimeBackend};
+
+    let tmp = TempDirGuard::new("external-llama");
+    let paths = test_paths(tmp.path());
+
+    // 1. 便携版：根目录直接含 llama-server.exe 与 CUDA DLL
+    let cuda_root = tmp.path().join("LLM").join("llama.cpp");
+    fs::create_dir_all(&cuda_root).unwrap();
+    fs::write(cuda_root.join("llama-server.exe"), b"MZ").unwrap();
+    fs::write(cuda_root.join("ggml-cuda.dll"), b"dll").unwrap();
+    fs::write(cuda_root.join("ggml-cpu-x64.dll"), b"dll").unwrap();
+    let info = describe_external_llama(&cuda_root, false).unwrap();
+    assert!(info.server_path.ends_with("llama-server.exe"));
+    assert_eq!(info.backend, RuntimeBackend::Cuda);
+    assert_eq!(info.detected_dlls, vec!["ggml-cuda.dll".to_string()]);
+
+    // 2. 自编译：build/bin/Release 嵌套目录 + Vulkan
+    let build_root = tmp.path().join("src-build");
+    let nested = build_root.join("build").join("bin").join("Release");
+    fs::create_dir_all(&nested).unwrap();
+    fs::write(nested.join("llama-server.exe"), b"MZ").unwrap();
+    fs::write(nested.join("ggml-vulkan.dll"), b"dll").unwrap();
+    let nested_info = describe_external_llama(&build_root, false).unwrap();
+    assert_eq!(nested_info.backend, RuntimeBackend::Vulkan);
+    assert!(nested_info.server_path.contains("Release"));
+
+    // 3. 只有 CPU DLL 时识别为纯 CPU；一级子目录兜底；直接给 exe 路径
+    let cpu_root = tmp.path().join("cpu-pack");
+    let cpu_sub = cpu_root.join("llama-b9999-bin-win-cpu-x64");
+    fs::create_dir_all(&cpu_sub).unwrap();
+    fs::write(cpu_sub.join("llama-server.exe"), b"MZ").unwrap();
+    fs::write(cpu_sub.join("ggml-cpu-x64.dll"), b"dll").unwrap();
+    assert_eq!(
+        describe_external_llama(&cpu_root, false).unwrap().backend,
+        RuntimeBackend::Cpu
+    );
+    assert!(locate_llama_server(&cpu_sub.join("llama-server.exe")).is_ok());
+
+    // 4. 无效目录与非 llama-server 文件被拒绝
+    let empty = tmp.path().join("empty");
+    fs::create_dir_all(&empty).unwrap();
+    assert_user_err(locate_llama_server(&empty), "没有找到");
+    let other = tmp.path().join("notepad.exe");
+    fs::write(&other, b"MZ").unwrap();
+    assert_user_err(locate_llama_server(&other), "llama-server.exe");
+
+    // 5. 设置规范化：允许直接填文件夹并解析为 exe；清空路径同时清空版本
+    let mut settings = LocalModelSettings::with_defaults(&paths);
+    settings.custom_server_path = cuda_root.to_string_lossy().to_string();
+    settings.normalize(&paths).unwrap();
+    assert!(settings.custom_server_path.ends_with("llama-server.exe"));
+    settings.custom_server_version = "1234 (abcdef)".into();
+    settings.custom_server_path.clear();
+    settings.normalize(&paths).unwrap();
+    assert!(settings.custom_server_version.is_empty());
+
+    // 6. 拖放识别：llama.cpp 文件夹 / exe 均识别，Ren'Py 游戏目录不受影响
+    assert!(matches!(
+        inspect_dropped_path(&cuda_root.to_string_lossy(), None).unwrap(),
+        DroppedItem::LlamaCpp { .. }
+    ));
+    assert!(matches!(
+        inspect_dropped_path(&cuda_root.join("llama-server.exe").to_string_lossy(), None).unwrap(),
+        DroppedItem::LlamaCpp { .. }
+    ));
+}
+
+#[test]
 fn local_model_catalog_hardware_scanner_and_gateway_contracts() {
     use renpy_translator_core::config::{DroppedItem, inspect_dropped_path};
     use renpy_translator_core::local_model::catalog::load_local_catalog;

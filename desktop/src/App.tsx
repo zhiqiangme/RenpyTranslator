@@ -773,6 +773,9 @@ export function App() {
           setActivePage('local');
           appendLog(`已拖入本地 GGUF 模型：${item.path}`, 'success');
           pushToast('已导入本地 GGUF 模型并设为当前模型', 'success');
+        } else if (item.kind === 'llama_cpp') {
+          await useExternalLlama(item.path);
+          setActivePage('local');
         } else if (item.kind === 'translation_pack') {
           const valid = await api.validateTranslationDir(item.directory);
           setPackIndex(2);
@@ -1045,24 +1048,54 @@ export function App() {
     });
   };
 
-  const handleBrowseCustomServer = () => {
-    if (!localSnapshot) return;
-    void runTask('local-save', async () => {
+  const useExternalLlama = async (picked: string) => {
+    const snap = await api.localUseExternalLlama(picked);
+    setLocalSnapshot(snap);
+    const rt = snap.runtime;
+    const msg = `已接入本机 llama.cpp（${rt.backend.toUpperCase()}${
+      rt.version && rt.version !== '已有 llama.cpp' ? ` · ${rt.version}` : ''
+    }）：${rt.server_path}`;
+    appendLog(msg, 'success');
+    pushToast('已接入已有 llama.cpp，并自动识别加速后端', 'success');
+  };
+
+  const handleBrowseLlamaDir = () => {
+    void runTask('local-external-llama', async () => {
+      const picked = await openDialog({
+        directory: true,
+        multiple: false,
+        title: '选择已有 llama.cpp 所在文件夹（含 llama-server.exe）',
+      });
+      if (typeof picked === 'string' && picked) await useExternalLlama(picked);
+    });
+  };
+
+  const handleBrowseLlamaExe = () => {
+    void runTask('local-external-llama', async () => {
       const picked = await openDialog({
         directory: false,
         multiple: false,
         title: '选择已有 llama-server.exe',
         filters: [{ name: '可执行文件', extensions: ['exe'] }],
       });
-      if (typeof picked === 'string' && picked) {
-        const snap = await api.localSaveSettings({
-          ...localSnapshot.settings,
-          custom_server_path: picked,
-        });
-        setLocalSnapshot(snap);
-        appendLog(`已指定自定义 llama-server.exe：${picked}`, 'success');
-        pushToast('已设置自定义推理引擎路径', 'success');
-      }
+      if (typeof picked === 'string' && picked) await useExternalLlama(picked);
+    });
+  };
+
+  const handleApplyLlamaPath = (rawPath: string) => {
+    const trimmed = rawPath.trim();
+    if (!trimmed) return;
+    void runTask('local-external-llama', async () => {
+      await useExternalLlama(trimmed);
+    });
+  };
+
+  const handleClearExternalLlama = () => {
+    void runTask('local-external-llama', async () => {
+      const snap = await api.localClearExternalLlama();
+      setLocalSnapshot(snap);
+      appendLog('已改用软件托管的推理引擎。', 'info');
+      pushToast('已改用托管引擎', 'info');
     });
   };
 
@@ -1978,7 +2011,10 @@ export function App() {
                 onDetectHardware={handleLocalDetectHardware}
                 onRefreshCatalog={handleLocalRefreshCatalog}
                 onDownloadRuntime={handleLocalDownloadRuntime}
-                onBrowseCustomServer={handleBrowseCustomServer}
+                onBrowseLlamaDir={handleBrowseLlamaDir}
+                onBrowseLlamaExe={handleBrowseLlamaExe}
+                onApplyLlamaPath={handleApplyLlamaPath}
+                onClearExternalLlama={handleClearExternalLlama}
                 onBrowseModelsDir={handleBrowseModelsDir}
                 onDownloadModel={handleLocalDownloadModel}
                 onCancelDownload={handleLocalCancelDownload}
@@ -2117,7 +2153,7 @@ export function App() {
             <div className="text-[12.5px] text-[var(--text-secondary)] max-w-[360px]">
               {activePage === 'pretranslate'
                 ? '松开以解析预译文结果文件（.json / .txt / .jsonl），或导入游戏目录、字体、GGUF 模型与汉化包文件夹'
-                : "支持 Ren'Py 游戏目录（或游戏 .exe）、本地中文字体（.ttf / .otf / .ttc）、本地模型（.gguf）及含 JSONL 的汉化包文件夹"}
+                : "支持 Ren'Py 游戏目录（或游戏 .exe）、本地中文字体（.ttf / .otf / .ttc）、本地模型（.gguf）、llama.cpp 文件夹及含 JSONL 的汉化包文件夹"}
             </div>
           </div>
         </div>
