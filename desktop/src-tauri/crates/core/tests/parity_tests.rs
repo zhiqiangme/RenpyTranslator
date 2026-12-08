@@ -2357,6 +2357,36 @@ fn security_and_regression_guards_for_local_model_and_pretranslate() {
         make_item(4, "Fourth line"),
     ];
     let chunk2 = vec![&all_q[2], &all_q[3]];
+    let outside = json!({"id": 1, "source": "First line", "translation": "片外"});
+    let inside = json!({"index": "3", "source": "Third line", "translation": "片内"});
+    for reply in [
+        json!([outside, inside]).to_string(),
+        format!("{outside}\n{inside}"),
+        format!("说明：\n```json\n{outside}\n```\n```json\n{inside}\n```"),
+        json!({"1": outside, "3": inside}).to_string(),
+    ] {
+        let preview = parse_and_validate(&reply, &chunk2, &all_q, &[]).unwrap();
+        assert_eq!(preview.out_of_range_indices, [1]);
+        assert_eq!(preview.entries.len(), 1);
+        assert_eq!(preview.entries[0].index, 3);
+        assert_eq!(preview.entries[0].translation, "片内");
+    }
+    for reply in [
+        json!({"num": 3, "source": "First line", "translation": "错位"}),
+        json!({"3": {"source": "First line", "translation": "错位"}}),
+    ] {
+        assert_user_err(parse_and_validate(&reply.to_string(), &chunk2, &all_q, &[]), "原文不一致");
+    }
+    assert_user_err(parse_and_validate(&outside.to_string(), &chunk2, &all_q, &[]), "完全不匹配");
+    for invalid in [
+        json!({"3": {"id": 1, "translation": "编号互相矛盾"}}),
+        json!({"id": 0, "source": "First line", "translation": "无效编号"}),
+    ] {
+        assert_user_err(parse_and_validate(&invalid.to_string(), &chunk2, &all_q, &[]), "编号无效或相互冲突");
+    }
+    let source_only = r#"{"source":"First line","translation":"整包导入"}"#;
+    let preview = parse_and_validate(source_only, &chunk2, &all_q, &[]).unwrap();
+    assert_eq!(preview.entries[0].index, 1);
     // 把第 1 片编号（1..2）误贴进第 2 片（3..4）必须报错拦截
     assert_user_err(
         parse_and_validate("{\"1\":\"第一句\",\"2\":\"第二句\"}", &chunk2, &all_q, &[]),

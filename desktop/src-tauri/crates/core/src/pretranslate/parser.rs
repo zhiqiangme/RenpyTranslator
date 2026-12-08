@@ -45,14 +45,46 @@ enum RawParsed {
         format: String,
         items: Vec<(usize, String)>,
     },
-    BySource {
+    Objects {
         format: String,
-        items: Vec<(String, String)>,
+        items: Vec<ObjectReply>,
     },
     Positional {
         format: String,
         items: Vec<String>,
     },
+}
+
+#[derive(Debug, Clone)]
+struct ObjectReply {
+    index: Option<Result<usize, ()>>,
+    source: Option<String>,
+    translation: String,
+}
+
+impl ObjectReply {
+    fn from_json(value: &Value, map_index: Option<usize>) -> Option<Self> {
+        let source = value.get("source").and_then(Value::as_str).map(str::to_owned);
+        let mut index = map_index.map(Ok);
+        for field in ["id", "index", "num"].iter().filter_map(|k| value.get(*k)) {
+            let number = field.as_u64().and_then(|n| usize::try_from(n).ok())
+                .filter(|n| *n > 0)
+                .or_else(|| field.as_str().and_then(parse_index_key)).ok_or(());
+            if index.is_some_and(|prior| prior != number) {
+                index = Some(Err(()));
+                break;
+            }
+            index = Some(number);
+        }
+        if index.is_none() && source.is_none() {
+            return None;
+        }
+        let translation = value.as_str().or_else(|| {
+            ["translation", "text", "zh", "target"].iter()
+                .find_map(|k| value.get(*k).and_then(Value::as_str))
+        })?.to_owned();
+        Some(Self { index, source, translation })
+    }
 }
 
 fn fence_regex() -> &'static Regex {
@@ -146,17 +178,11 @@ fn parse_index_key(raw: &str) -> Option<usize> {
 fn extract_from_json_value(value: &Value) -> Option<RawParsed> {
     match value {
         Value::Object(map) => {
-            // 优先兼容 {"source": "...", "translation": "..."} 单行对象（避免被当作编号表）
-            if map.contains_key("source") && map.contains_key("translation") {
-                if let (Some(src), Some(tr)) = (
-                    map.get("source").and_then(Value::as_str),
-                    map.get("translation").and_then(Value::as_str),
-                ) {
-                    return Some(RawParsed::BySource {
-                        format: "标准 JSONL".to_string(),
-                        items: vec![(src.to_string(), tr.to_string())],
-                    });
-                }
+            if let Some(row) = ObjectReply::from_json(value, None) {
+                return Some(RawParsed::Objects {
+                    format: "标准 JSONL".to_string(),
+                    items: vec![row],
+                });
             }
 
             // 兼容外层包裹：{"translations": {...}} 或 {"translations": [...]}
@@ -169,29 +195,20 @@ fn extract_from_json_value(value: &Value) -> Option<RawParsed> {
             }
 
             // 编号映射：{"1": "译文1", "2": "译文2"}
-            let mut pairs = Vec::new();
+            let mut rows = Vec::new();
             for (k, v) in map {
                 let Some(idx) = parse_index_key(k) else {
                     continue;
                 };
-                if let Some(s) = v.as_str() {
-                    pairs.push((idx, s.to_string()));
-                } else if let Some(obj) = v.as_object()
-                    && let Some(s) = obj
-                        .get("translation")
-                        .or_else(|| obj.get("text"))
-                        .or_else(|| obj.get("zh"))
-                        .or_else(|| obj.get("target"))
-                        .and_then(Value::as_str)
-                {
-                    pairs.push((idx, s.to_string()));
+                if let Some(row) = ObjectReply::from_json(v, Some(idx)) {
+                    rows.push(row);
                 }
             }
-            if !pairs.is_empty() {
-                pairs.sort_by_key(|(idx, _)| *idx);
-                return Some(RawParsed::ByIndex {
+            if !rows.is_empty() {
+                rows.sort_by_key(|r| r.index);
+                return Some(RawParsed::Objects {
                     format: "JSON 编号映射".to_string(),
-                    items: pairs,
+                    items: rows,
                 });
             }
             None
@@ -201,55 +218,13 @@ fn extract_from_json_value(value: &Value) -> Option<RawParsed> {
                 return None;
             }
             // 1. 对象数组：[{"id": 1, "translation": "..."}] 或 [{"source": "...", "translation": "..."}]
-            if arr.iter().any(Value::is_object) {
-                let mut by_idx = Vec::new();
-                let mut by_src = Vec::new();
-                for item in arr {
-                    let Some(obj) = item.as_object() else {
-                        continue;
-                    };
-                    let tr = obj
-                        .get("translation")
-                        .or_else(|| obj.get("text"))
-                        .or_else(|| obj.get("zh"))
-                        .or_else(|| obj.get("target"))
-                        .and_then(Value::as_str)
-                        .map(ToOwned::to_owned);
-                    let Some(tr) = tr else {
-                        continue;
-                    };
-                    if let Some(src) = obj.get("source").and_then(Value::as_str) {
-                        by_src.push((src.to_string(), tr));
-                        continue;
-                    }
-                    let idx_val = obj
-                        .get("id")
-                        .or_else(|| obj.get("index"))
-                        .or_else(|| obj.get("num"))
-                        .and_then(|v| match v {
-                            Value::Number(n) => n.as_u64().map(|x| x as usize),
-                            Value::String(s) => parse_index_key(s),
-                            _ => None,
-                        });
-                    if let Some(idx) = idx_val
-                        && idx > 0
-                    {
-                        by_idx.push((idx, tr));
-                    }
-                }
-                if !by_idx.is_empty() {
-                    by_idx.sort_by_key(|(i, _)| *i);
-                    return Some(RawParsed::ByIndex {
-                        format: "JSON 对象数组".to_string(),
-                        items: by_idx,
-                    });
-                }
-                if !by_src.is_empty() {
-                    return Some(RawParsed::BySource {
-                        format: "JSON 原文对照数组".to_string(),
-                        items: by_src,
-                    });
-                }
+            let items: Vec<_> = arr.iter().filter_map(|v| ObjectReply::from_json(v, None)).collect();
+            if !items.is_empty() {
+                let numbered = items.iter().any(|r| r.index.is_some());
+                return Some(RawParsed::Objects {
+                    format: if numbered { "JSON 对象数组" } else { "JSON 原文对照数组" }.into(),
+                    items,
+                });
             }
 
             // 2. 纯字符串数组：["译文1", "译文2"]（按位置与当前分片对齐）
@@ -282,20 +257,16 @@ fn try_parse_jsonl(clean: &str) -> Option<RawParsed> {
         if !trimmed.starts_with('{') || !trimmed.ends_with('}') {
             continue;
         }
-        let Ok(Value::Object(obj)) = serde_json::from_str::<Value>(trimmed) else {
-            continue;
-        };
-        if let (Some(src), Some(tr)) = (
-            obj.get("source").and_then(Value::as_str),
-            obj.get("translation").and_then(Value::as_str),
-        ) {
-            items.push((src.to_string(), tr.to_string()));
+        if let Ok(value) = serde_json::from_str::<Value>(trimmed)
+            && let Some(row) = ObjectReply::from_json(&value, None)
+        {
+            items.push(row);
         }
     }
 
     // 只有当有效 JSONL 行占主流（或者至少 1 行且总行数一致）时按标准 JSONL 处理。
     if !items.is_empty() && (items.len() >= 2 || items.len() == non_empty_lines) {
-        return Some(RawParsed::BySource {
+        return Some(RawParsed::Objects {
             format: "标准 JSONL".to_string(),
             items,
         });
@@ -326,37 +297,19 @@ fn try_parse_fenced_json_blocks(clean: &str) -> Option<RawParsed> {
         return parsed_blocks.into_iter().next();
     }
 
-    let first_is_idx = matches!(parsed_blocks[0], RawParsed::ByIndex { .. });
-    if first_is_idx && parsed_blocks.iter().all(|b| matches!(b, RawParsed::ByIndex { .. })) {
+    let first_is_obj = matches!(parsed_blocks[0], RawParsed::Objects { .. });
+    if first_is_obj && parsed_blocks.iter().all(|b| matches!(b, RawParsed::Objects { .. })) {
         let mut merged = Vec::new();
         let format = match &parsed_blocks[0] {
-            RawParsed::ByIndex { format, .. } => format.clone(),
+            RawParsed::Objects { format, .. } => format.clone(),
             _ => unreachable!(),
         };
         for b in parsed_blocks {
-            if let RawParsed::ByIndex { items, .. } = b {
+            if let RawParsed::Objects { items, .. } = b {
                 merged.extend(items);
             }
         }
-        return Some(RawParsed::ByIndex {
-            format,
-            items: merged,
-        });
-    }
-
-    let first_is_src = matches!(parsed_blocks[0], RawParsed::BySource { .. });
-    if first_is_src && parsed_blocks.iter().all(|b| matches!(b, RawParsed::BySource { .. })) {
-        let mut merged = Vec::new();
-        let format = match &parsed_blocks[0] {
-            RawParsed::BySource { format, .. } => format.clone(),
-            _ => unreachable!(),
-        };
-        for b in parsed_blocks {
-            if let RawParsed::BySource { items, .. } = b {
-                merged.extend(items);
-            }
-        }
-        return Some(RawParsed::BySource {
+        return Some(RawParsed::Objects {
             format,
             items: merged,
         });
@@ -919,12 +872,12 @@ pub fn parse_and_validate(
                 (Some(n), Some(j)) => {
                     let n_len = match &n {
                         RawParsed::ByIndex { items, .. } => items.len(),
-                        RawParsed::BySource { items, .. } => items.len(),
+                        RawParsed::Objects { items, .. } => items.len(),
                         RawParsed::Positional { items, .. } => items.len(),
                     };
                     let j_len = match &j {
                         RawParsed::ByIndex { items, .. } => items.len(),
-                        RawParsed::BySource { items, .. } => items.len(),
+                        RawParsed::Objects { items, .. } => items.len(),
                         RawParsed::Positional { items, .. } => items.len(),
                     };
                     if j_len > n_len { Some(j) } else { Some(n) }
@@ -955,6 +908,32 @@ pub fn parse_and_validate(
     let mut entries = Vec::<ParsedEntry>::new();
     let mut out_of_range_indices = Vec::<usize>::new();
     let mut matched_expected = HashSet::<usize>::new();
+
+    // 只要回复携带编号，就走当前分片的编号校验；无编号 JSONL 仍可按原文导入整包。
+    let parsed = match parsed {
+        RawParsed::Objects { format, items } if items.iter().any(|row| row.index.is_some()) => {
+            let mut numbered = Vec::with_capacity(items.len());
+            for row in items {
+                let source = row.source.as_deref();
+                let idx = match row.index {
+                    Some(Ok(idx)) => idx,
+                    Some(Err(())) => return Err(CoreError::user("回复中的编号无效或相互冲突，请核对当前分片。")),
+                    None => source.and_then(|s| queue_by_source.get(s)).map(|q| q.index)
+                        .ok_or_else(|| CoreError::user("编号回复中包含队列外的无编号原文，请核对当前分片。"))?,
+                };
+                if let (Some(source), Some(q)) = (source, queue_by_index.get(&idx))
+                    && source != q.source
+                {
+                    return Err(CoreError::user(format!(
+                        "编号 #{idx} 与回复中的原文不一致，请核对当前分片后再导入。"
+                    )));
+                }
+                numbered.push((idx, row.translation));
+            }
+            RawParsed::ByIndex { format, items: numbered }
+        }
+        other => other,
+    };
 
     match parsed {
         RawParsed::ByIndex { format, items } => {
@@ -1011,19 +990,20 @@ pub fn parse_and_validate(
                 });
             }
         }
-        RawParsed::BySource { format, items } => {
+        RawParsed::Objects { format, items } => {
             detected_format = format;
             // 同原文重复出现时与 ByIndex / load_jsonl_map 一致：后者覆盖前者，同时保留首次出现顺序。
             let mut dedup_map: HashMap<String, String> = HashMap::new();
             let mut order: Vec<String> = Vec::new();
-            for (src, tr) in items {
+            for row in items {
+                let src = row.source.unwrap_or_default();
                 if src.trim().is_empty() {
                     continue;
                 }
                 if !dedup_map.contains_key(&src) {
                     order.push(src.clone());
                 }
-                dedup_map.insert(src, tr);
+                dedup_map.insert(src, row.translation);
             }
             for src in order {
                 let tr = dedup_map.remove(&src).unwrap_or_default();

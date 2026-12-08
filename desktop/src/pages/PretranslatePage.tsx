@@ -886,7 +886,7 @@ export function PretranslatePage({
 
               {parsePreview.out_of_range_indices.length > 0 && (
                 <div className="text-[11.5px] text-[var(--text-muted)]">
-                  已忽略超出队列范围的编号：
+                  已忽略当前分片以外的编号：
                   {parsePreview.out_of_range_indices.slice(0, 15).map((n) => `#${n}`).join('、')}
                 </div>
               )}
