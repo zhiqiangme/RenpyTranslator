@@ -569,15 +569,23 @@ pub fn inspect_dropped_path(raw: &str, current_game_root: Option<&Path>) -> Core
             .and_then(|n| n.to_str())
             .map(|n| n.to_ascii_lowercase())
             .unwrap_or_default();
-        if lower_name.contains("basalt")
-            && let Ok(info) = crate::local_model::validate_basalt_config(&full)
-        {
-            return Ok(DroppedItem::BasaltConfig { path: info.path });
-        }
-        if lower_name.starts_with("strata-")
-            && let Ok(info) = crate::local_model::validate_strata_profile(&full)
-        {
-            return Ok(DroppedItem::StrataProfile { path: info.path });
+        // 与 local_import_model 保持一致：优先按文件名线索匹配，其余 .json 按严格内容 schema 识别，
+        // 避免任意命名的 basalt / strata 配置在拖入窗口时被漏判。
+        if lower_name.contains("basalt") {
+            if let Ok(info) = crate::local_model::validate_basalt_config(&full) {
+                return Ok(DroppedItem::BasaltConfig { path: info.path });
+            }
+        } else if lower_name.starts_with("strata-") {
+            if let Ok(info) = crate::local_model::validate_strata_profile(&full) {
+                return Ok(DroppedItem::StrataProfile { path: info.path });
+            }
+        } else {
+            if let Ok(info) = crate::local_model::validate_basalt_config(&full) {
+                return Ok(DroppedItem::BasaltConfig { path: info.path });
+            }
+            if let Ok(info) = crate::local_model::validate_strata_profile(&full) {
+                return Ok(DroppedItem::StrataProfile { path: info.path });
+            }
         }
     }
 

@@ -13,8 +13,9 @@ use renpy_translator_core::local_model::catalog::{
     refresh_local_catalog,
 };
 use renpy_translator_core::local_model::external::{
-    auto_detect_external_engine, describe_external_basalt, describe_external_llama,
-    describe_external_strata, locate_basalt_installation, locate_strata_installation,
+    auto_detect_external_engine, clear_python_probe_cache, describe_external_basalt,
+    describe_external_llama, describe_external_strata, is_python_override_usable,
+    locate_basalt_installation, locate_strata_installation,
 };
 use renpy_translator_core::local_model::download::{
     LocalDownloadProgress, RuntimeStatus, download_model_file, download_runtime, inspect_runtime,
@@ -178,6 +179,7 @@ pub fn build_local_snapshot(state: &AppState) -> Result<LocalModelPageSnapshot, 
 fn align_active_model_for_engine(
     settings: &mut LocalModelSettings,
     catalog: &LocalModelCatalog,
+    default_models_dir: &Path,
 ) {
     let active = settings.active_model_id.trim();
     if !active.is_empty() {
@@ -209,9 +211,22 @@ fn align_active_model_for_engine(
         .find(|m| m.format.engine() == settings.engine && Path::new(&m.path).is_file())
     {
         settings.active_model_id = first_custom.id.clone();
-    } else {
-        settings.active_model_id.clear();
+        return;
     }
+
+    // 切回 llama.cpp 时，若用户仅下载了内置预设 GGUF，自动回选第一个已下载且校验通过的预设模型。
+    if settings.engine == LocalEngineKind::LlamaCpp {
+        let models_root = settings.models_root();
+        if let Some(first_preset) = catalog.models.iter().find(|preset| {
+            let files = PresetModelPaths::new(&models_root, default_models_dir, &preset.filename);
+            validate_preset_model(files.model_path(), preset).is_ok()
+        }) {
+            settings.active_model_id = first_preset.id.clone();
+            return;
+        }
+    }
+
+    settings.active_model_id.clear();
 }
 
 fn collect_engine_hint_dirs(settings: &LocalModelSettings) -> Vec<PathBuf> {
@@ -314,7 +329,11 @@ pub async fn local_save_settings(
             .map_err(|_| "内部状态锁定失败。")?
             .local_catalog
             .clone();
-        align_active_model_for_engine(&mut settings, &catalog);
+        align_active_model_for_engine(
+            &mut settings,
+            &catalog,
+            &state.paths.default_local_models_dir(),
+        );
     }
     settings.normalize(&state.paths).map_err(to_err)?;
 
@@ -477,7 +496,11 @@ pub async fn local_use_external_llama(
         settings.custom_server_path = info.server_path.clone();
         settings.custom_server_version = info.version.clone();
         settings.backend = info.backend;
-        align_active_model_for_engine(&mut settings, &catalog);
+        align_active_model_for_engine(
+            &mut settings,
+            &catalog,
+            &state.paths.default_local_models_dir(),
+        );
         settings.normalize(&state.paths).map_err(to_err)?;
         // normalize 会清空无路径时的版本；有路径时需重新写回探测到的版本。
         settings.custom_server_version = info.version.clone();
@@ -576,13 +599,18 @@ pub async fn local_use_external_engine(
                     settings.basalt_python_path = py_override.clone();
                 }
 
-                // 若用户直接选择了 basalt_config.json，顺带导入该配置并设为当前模型。
+                // 若用户直接选择了 basalt_config.json，顺带导入该配置并设为当前模型；已存在则刷新元数据。
                 if let Some(ref cfg) = cfg_info {
-                    let target_id = if let Some(existing) = settings
-                        .custom_models
-                        .iter()
-                        .find(|m| m.path.eq_ignore_ascii_case(&cfg.path))
-                    {
+                    let target_id = if let Some(existing) = settings.custom_models.iter_mut().find(
+                        |m| {
+                            m.format == LocalModelFormat::BasaltConfig
+                                && m.path.eq_ignore_ascii_case(&cfg.path)
+                        },
+                    ) {
+                        existing.name = cfg.display_name.clone();
+                        existing.size_bytes = cfg.total_size_bytes;
+                        existing.disable_thinking = cfg.should_disable_thinking();
+                        existing.api_model_name = cfg.primary_model_name.clone();
                         existing.id.clone()
                     } else {
                         let id = make_custom_id("basalt-cfg", &cfg.path);
@@ -592,9 +620,7 @@ pub async fn local_use_external_engine(
                             path: cfg.path.clone(),
                             size_bytes: cfg.total_size_bytes,
                             source: "basalt".to_string(),
-                            disable_thinking: should_disable_thinking_by_name(
-                                &cfg.primary_model_name,
-                            ),
+                            disable_thinking: cfg.should_disable_thinking(),
                             format: LocalModelFormat::BasaltConfig,
                             api_model_name: cfg.primary_model_name.clone(),
                         });
@@ -602,7 +628,11 @@ pub async fn local_use_external_engine(
                     };
                     settings.active_model_id = target_id;
                 } else {
-                    align_active_model_for_engine(&mut settings, &catalog);
+                    align_active_model_for_engine(
+                        &mut settings,
+                        &catalog,
+                        &state.paths.default_local_models_dir(),
+                    );
                 }
 
                 settings.normalize(&state.paths).map_err(to_err)?;
@@ -662,7 +692,11 @@ pub async fn local_use_external_engine(
                 if !py_override.is_empty() || python_path.is_some() {
                     settings.strata_python_path = py_override.clone();
                 }
-                align_active_model_for_engine(&mut settings, &catalog);
+                align_active_model_for_engine(
+                    &mut settings,
+                    &catalog,
+                    &state.paths.default_local_models_dir(),
+                );
                 settings.normalize(&state.paths).map_err(to_err)?;
                 settings.strata_server_version = info.version.clone();
                 state
@@ -711,11 +745,13 @@ pub async fn local_clear_external_engine(
                 settings.basalt_server_path.clear();
                 settings.basalt_server_version.clear();
                 settings.basalt_python_path.clear();
+                clear_python_probe_cache();
             }
             LocalEngineKind::Strata => {
                 settings.strata_server_path.clear();
                 settings.strata_server_version.clear();
                 settings.strata_python_path.clear();
+                clear_python_probe_cache();
             }
         }
         settings.normalize(&state.paths).map_err(to_err)?;
@@ -768,8 +804,26 @@ pub async fn local_auto_detect_engine(
         });
     };
 
+    let existing_py_override = {
+        let s = state.local_manager.current_settings();
+        match engine {
+            LocalEngineKind::Basalt => s.basalt_python_path,
+            LocalEngineKind::Strata => s.strata_python_path,
+            LocalEngineKind::LlamaCpp => String::new(),
+        }
+    };
+    // 若历史配置的自定义 Python 路径已失效，自动检测时显式清空覆盖，让新引擎优先使用自带 .venv。
+    let py_arg = if !existing_py_override.trim().is_empty()
+        && !is_python_override_usable(&existing_py_override)
+    {
+        Some(String::new())
+    } else {
+        None
+    };
+
     let path_str = found_path.to_string_lossy().to_string();
-    let snapshot = local_use_external_engine(app, state, engine, path_str.clone(), None).await?;
+    let snapshot =
+        local_use_external_engine(app, state, engine, path_str.clone(), py_arg).await?;
     let msg = format!("已自动检测到本机 {}：{path_str}", engine.short_name());
     Ok(DetectEngineResult {
         found: true,
@@ -824,9 +878,17 @@ pub async fn local_import_model(
         disable_thinking: bool,
         format: LocalModelFormat,
         api_model_name: String,
-        sibling_basalt: Option<PathBuf>,
-        sibling_strata: Option<PathBuf>,
+        sibling_basalt: Option<(String, String)>,
+        sibling_strata: Option<(String, String)>,
     }
+
+    let (need_sibling_basalt, need_sibling_strata) = {
+        let s = state.local_manager.current_settings();
+        (
+            s.basalt_server_path.trim().is_empty(),
+            s.strata_server_path.trim().is_empty(),
+        )
+    };
 
     let entry = tauri::async_runtime::spawn_blocking(move || -> CoreResult<ImportedEntry> {
         let p = Path::new(&raw);
@@ -868,20 +930,36 @@ pub async fn local_import_model(
             });
         }
 
+        let probe_sibling_basalt = |cfg_path: &str| -> Option<(String, String)> {
+            if !need_sibling_basalt {
+                return None;
+            }
+            let layout = locate_basalt_installation(Path::new(cfg_path)).ok()?;
+            let probed = describe_external_basalt(&layout.exe_path, "", true).ok()?;
+            Some((probed.server_path, probed.version))
+        };
+        let probe_sibling_strata = |profile_path: &str| -> Option<(String, String)> {
+            if !need_sibling_strata {
+                return None;
+            }
+            let layout = locate_strata_installation(Path::new(profile_path)).ok()?;
+            let probed = describe_external_strata(&layout.root_dir, "", true).ok()?;
+            Some((probed.root_dir, probed.version))
+        };
+
         if hint == "basalt_config"
             || (ext == "json" && (hint == "basalt" || lower_name.contains("basalt")))
         {
             let info = validate_basalt_config(p)?;
-            let sibling_basalt = locate_basalt_installation(Path::new(&info.path))
-                .ok()
-                .map(|l| l.exe_path);
+            let disable_thinking = info.should_disable_thinking();
+            let sibling_basalt = probe_sibling_basalt(&info.path);
             return Ok(ImportedEntry {
                 id: make_custom_id("basalt-cfg", &info.path),
                 name: info.display_name,
                 path: info.path,
                 size_bytes: info.total_size_bytes,
                 source: "basalt".to_string(),
-                disable_thinking: should_disable_thinking_by_name(&info.primary_model_name),
+                disable_thinking,
                 format: LocalModelFormat::BasaltConfig,
                 api_model_name: info.primary_model_name,
                 sibling_basalt,
@@ -894,16 +972,15 @@ pub async fn local_import_model(
             || (ext == "json" && lower_name.starts_with("strata-"))
         {
             let info = validate_strata_profile(p)?;
-            let sibling_strata = locate_strata_installation(Path::new(&info.path))
-                .ok()
-                .map(|l| l.root_dir);
+            let disable_thinking = info.should_disable_thinking();
+            let sibling_strata = probe_sibling_strata(&info.path);
             return Ok(ImportedEntry {
                 id: make_custom_id("strata", &info.path),
                 name: info.display_name,
                 path: info.path,
                 size_bytes: info.estimated_size_bytes,
                 source: "strata".to_string(),
-                disable_thinking: should_disable_thinking_by_name(&info.model_name),
+                disable_thinking,
                 format: LocalModelFormat::StrataProfile,
                 api_model_name: info.model_name,
                 sibling_basalt: None,
@@ -914,16 +991,15 @@ pub async fn local_import_model(
         // 若是普通 .json（文件名不含 basalt/strata 前缀），按内容自动分辨 Basalt v2 配置还是 Strata Profile。
         if ext == "json" {
             if let Ok(info) = validate_basalt_config(p) {
-                let sibling_basalt = locate_basalt_installation(Path::new(&info.path))
-                    .ok()
-                    .map(|l| l.exe_path);
+                let disable_thinking = info.should_disable_thinking();
+                let sibling_basalt = probe_sibling_basalt(&info.path);
                 return Ok(ImportedEntry {
                     id: make_custom_id("basalt-cfg", &info.path),
                     name: info.display_name,
                     path: info.path,
                     size_bytes: info.total_size_bytes,
                     source: "basalt".to_string(),
-                    disable_thinking: should_disable_thinking_by_name(&info.primary_model_name),
+                    disable_thinking,
                     format: LocalModelFormat::BasaltConfig,
                     api_model_name: info.primary_model_name,
                     sibling_basalt,
@@ -931,16 +1007,15 @@ pub async fn local_import_model(
                 });
             }
             if let Ok(info) = validate_strata_profile(p) {
-                let sibling_strata = locate_strata_installation(Path::new(&info.path))
-                    .ok()
-                    .map(|l| l.root_dir);
+                let disable_thinking = info.should_disable_thinking();
+                let sibling_strata = probe_sibling_strata(&info.path);
                 return Ok(ImportedEntry {
                     id: make_custom_id("strata", &info.path),
                     name: info.display_name,
                     path: info.path,
                     size_bytes: info.estimated_size_bytes,
                     source: "strata".to_string(),
-                    disable_thinking: should_disable_thinking_by_name(&info.model_name),
+                    disable_thinking,
                     format: LocalModelFormat::StrataProfile,
                     api_model_name: info.model_name,
                     sibling_basalt: None,
@@ -979,14 +1054,17 @@ pub async fn local_import_model(
     {
         let _lock = state.local_settings_lock.lock().await;
         let mut settings = state.local_manager.current_settings();
-        let existing_id = settings
+        let target_id = if let Some(existing) = settings
             .custom_models
-            .iter()
+            .iter_mut()
             .find(|m| m.format == entry.format && m.path.eq_ignore_ascii_case(&entry.path))
-            .map(|m| m.id.clone());
-
-        let target_id = if let Some(id) = existing_id {
-            id
+        {
+            // 重新导入已编辑过的 JSON 或模型文件时同步刷新元数据。
+            existing.name = entry.name.clone();
+            existing.size_bytes = entry.size_bytes;
+            existing.disable_thinking = entry.disable_thinking;
+            existing.api_model_name = entry.api_model_name.clone();
+            existing.id.clone()
         } else {
             settings.custom_models.push(CustomLocalModel {
                 id: entry.id.clone(),
@@ -1001,16 +1079,18 @@ pub async fn local_import_model(
             entry.id.clone()
         };
 
-        // 如果尚未绑定对应引擎且配置文件旁恰好就是该引擎目录，自动顺带关联路径。
-        if let Some(ref b_exe) = entry.sibling_basalt
+        // 如果尚未绑定对应引擎且配置文件旁恰好就是该引擎目录，自动顺带关联路径与版本/Python 探测结果。
+        if let Some((ref b_exe, ref b_ver)) = entry.sibling_basalt
             && settings.basalt_server_path.trim().is_empty()
         {
-            settings.basalt_server_path = b_exe.to_string_lossy().to_string();
+            settings.basalt_server_path = b_exe.clone();
+            settings.basalt_server_version = b_ver.clone();
         }
-        if let Some(ref s_root) = entry.sibling_strata
+        if let Some((ref s_root, ref s_ver)) = entry.sibling_strata
             && settings.strata_server_path.trim().is_empty()
         {
-            settings.strata_server_path = s_root.to_string_lossy().to_string();
+            settings.strata_server_path = s_root.clone();
+            settings.strata_server_version = s_ver.clone();
         }
 
         if set_active || settings.active_model_id.trim().is_empty() {
@@ -1121,6 +1201,7 @@ pub async fn local_scan_existing_models(
 
     let total_found = discovered.len();
     let mut added_count = 0usize;
+    let mut metadata_updated = false;
     {
         let _lock = state.local_settings_lock.lock().await;
         let mut settings = state.local_manager.current_settings();
@@ -1129,18 +1210,32 @@ pub async fn local_scan_existing_models(
             if item.format == LocalModelFormat::Gguf && preset_paths.contains(&lower_path) {
                 continue;
             }
-            if settings
+            if let Some(existing) = settings
                 .custom_models
-                .iter()
-                .any(|m| m.format == item.format && m.path.eq_ignore_ascii_case(&item.path))
+                .iter_mut()
+                .find(|m| m.format == item.format && m.path.eq_ignore_ascii_case(&item.path))
             {
+                if matches!(
+                    item.format,
+                    LocalModelFormat::BasaltConfig | LocalModelFormat::StrataProfile
+                ) && (existing.name != item.name
+                    || existing.size_bytes != item.size_bytes
+                    || existing.disable_thinking != item.disable_thinking
+                    || existing.api_model_name != item.api_model_name)
+                {
+                    existing.name = item.name;
+                    existing.size_bytes = item.size_bytes;
+                    existing.disable_thinking = item.disable_thinking;
+                    existing.api_model_name = item.api_model_name;
+                    metadata_updated = true;
+                }
                 continue;
             }
             settings.custom_models.push(item.into());
             added_count += 1;
         }
 
-        if added_count > 0 {
+        if added_count > 0 || metadata_updated {
             settings.normalize(&state.paths).map_err(to_err)?;
             state
                 .local_manager
@@ -1293,6 +1388,19 @@ pub async fn local_test_translation(state: State<'_, AppState>) -> Result<ApiTes
         .await
         .map_err(to_err)?;
 
+    let is_moe_engine = matches!(
+        settings.engine,
+        LocalEngineKind::Basalt | LocalEngineKind::Strata
+    );
+    if is_moe_engine && state.local_manager.snapshot().phase != "running" {
+        // MoE 大模型冷启动耗时可达数分钟，测试前先独立完成模型预热，避免与单次 HTTP 翻译超时叠加。
+        state
+            .local_manager
+            .start_model()
+            .await
+            .map_err(to_err)?;
+    }
+
     let mut cfg = default_config(&state.paths).map_err(to_err)?;
     cfg.insert(
         "base_url".into(),
@@ -1301,7 +1409,12 @@ pub async fn local_test_translation(state: State<'_, AppState>) -> Result<ApiTes
     cfg.insert("model".into(), Value::String(LOCAL_MODEL_ID.to_string()));
     cfg.insert("api_key".into(), Value::String(String::new()));
     cfg.insert("api_key_encrypted".into(), Value::String(String::new()));
-    cfg.insert("request_timeout_seconds".into(), Value::Number(120.into()));
+    // Basalt（含 lazy:true 配置）与 Strata 的测试超时对齐 300 秒（与 api.rs 允许上限及 MoE 加载预算一致）。
+    let test_timeout_secs: u64 = if is_moe_engine { 300 } else { 120 };
+    cfg.insert(
+        "request_timeout_seconds".into(),
+        Value::Number(test_timeout_secs.into()),
+    );
     cfg.insert("thinking_enabled".into(), Value::Bool(false));
     cfg.insert("json_response_format".into(), Value::Bool(true));
 

@@ -405,13 +405,14 @@ fn collect_basalt_dir(
             if !seen_paths.insert(key) {
                 continue;
             }
+            let disable_thinking = info.should_disable_thinking();
             out.push(DiscoveredModel {
                 id: make_custom_id("basalt-cfg", &info.path),
                 name: info.display_name,
                 path: info.path,
                 size_bytes: info.total_size_bytes,
                 source: "basalt".to_string(),
-                disable_thinking: should_disable_thinking_by_name(&info.primary_model_name),
+                disable_thinking,
                 format: LocalModelFormat::BasaltConfig,
                 api_model_name: info.primary_model_name,
             });
@@ -496,13 +497,14 @@ fn collect_strata_profile_dir(
         if !seen_paths.insert(key) {
             continue;
         }
+        let disable_thinking = info.should_disable_thinking();
         out.push(DiscoveredModel {
             id: make_custom_id("strata", &info.path),
             name: info.display_name,
             path: info.path,
             size_bytes: info.estimated_size_bytes,
             source: "strata".to_string(),
-            disable_thinking: should_disable_thinking_by_name(&info.model_name),
+            disable_thinking,
             format: LocalModelFormat::StrataProfile,
             api_model_name: info.model_name,
         });

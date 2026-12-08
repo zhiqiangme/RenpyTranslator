@@ -318,8 +318,8 @@ export function LocalModelPage({
     portText.trim() !== String(settings.port) ||
     exitSecsText.trim() !== String(settings.unload_after_game_exit_secs) ||
     idleMinsText.trim() !== String(settings.idle_unload_minutes) ||
-    ctxText.trim() !== String(settings.ctx_size) ||
-    gpuLayersText.trim() !== String(settings.gpu_layers);
+    (activeEngine !== 'strata' && ctxText.trim() !== String(settings.ctx_size)) ||
+    (activeEngine === 'llama_cpp' && gpuLayersText.trim() !== String(settings.gpu_layers));
 
   const isDownloadingRuntime = busyTask === 'local-download-runtime';
   const isDownloadingModel = busyTask === 'local-download-model';

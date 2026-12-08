@@ -1,8 +1,10 @@
 //! 接入用户已有的本地推理引擎（llama.cpp / Basalt / Strata），仅探测本机已有安装，不主动下载或修改用户目录。
 
+use std::collections::HashMap;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
@@ -26,6 +28,61 @@ const NESTED_CANDIDATES: [&str; 6] = [
 const VERSION_PROBE_TIMEOUT: Duration = Duration::from_secs(6);
 /// 限制单路管道最大读取字节数，防止异常进程输出刷爆内存。
 const MAX_PROBE_PIPE_BYTES: u64 = 128 * 1024;
+/// Python 探测结果内存缓存有效期（10 分钟）：避免高频快照刷新反复拉起子进程，同时保留真实探测结论。
+const PYTHON_PROBE_CACHE_TTL: Duration = Duration::from_secs(600);
+
+#[derive(Debug, Clone)]
+struct CachedPythonProbe {
+    ready: bool,
+    note: String,
+    probed_at: Instant,
+}
+
+fn python_probe_cache() -> &'static Mutex<HashMap<(&'static str, String), CachedPythonProbe>> {
+    static CACHE: OnceLock<Mutex<HashMap<(&'static str, String), CachedPythonProbe>>> =
+        OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn python_probe_key(engine: LocalEngineKind, py_path: &Path) -> (&'static str, String) {
+    (engine.as_str(), py_path.to_string_lossy().to_ascii_lowercase())
+}
+
+fn cached_python_probe(engine: LocalEngineKind, py_path: &Path) -> Option<(bool, String)> {
+    let key = python_probe_key(engine, py_path);
+    let guard = python_probe_cache().lock().ok()?;
+    let entry = guard.get(&key)?;
+    if entry.probed_at.elapsed() > PYTHON_PROBE_CACHE_TTL {
+        return None;
+    }
+    Some((entry.ready, entry.note.clone()))
+}
+
+fn store_python_probe(engine: LocalEngineKind, py_path: &Path, ready: bool, note: &str) {
+    let key = python_probe_key(engine, py_path);
+    if let Ok(mut guard) = python_probe_cache().lock() {
+        guard.insert(
+            key,
+            CachedPythonProbe {
+                ready,
+                note: note.to_string(),
+                probed_at: Instant::now(),
+            },
+        );
+    }
+}
+
+/// 清空进程内 Python 探测缓存（切换/清空外部路径或测试时调用）。
+pub fn clear_python_probe_cache() {
+    if let Ok(mut guard) = python_probe_cache().lock() {
+        guard.clear();
+    }
+}
+
+/// 查询当前进程是否已有该引擎对应 Python 的有效探测缓存。
+pub fn has_cached_python_probe(engine: LocalEngineKind, py_path: &Path) -> bool {
+    cached_python_probe(engine, py_path).is_some()
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct ExternalLlamaInfo {
@@ -293,22 +350,14 @@ pub fn locate_basalt_installation(input: &Path) -> CoreResult<BasaltLayout> {
             .map(|s| s.to_ascii_lowercase())
             .unwrap_or_default();
         if lower_name == "basalt.exe" {
-            let parent = full
-                .parent()
-                .ok_or_else(|| CoreError::user("无法确定 basalt.exe 所在目录。"))?;
-            if let Some(layout) = find_basalt_in_root(parent) {
-                return Ok(BasaltLayout {
-                    exe_path: full,
-                    ..layout
-                });
-            }
-            if let Some(grand) = parent.parent()
-                && let Some(layout) = find_basalt_in_root(grand)
-            {
-                return Ok(BasaltLayout {
-                    exe_path: full,
-                    ..layout
-                });
+            // 覆盖根目录、bin/、build/bin/、bin/Release/、build/bin/Release/ 等最多 4 级向上回溯。
+            for ancestor in full.ancestors().skip(1).take(4) {
+                if let Some(layout) = find_basalt_in_root(ancestor) {
+                    return Ok(BasaltLayout {
+                        exe_path: full,
+                        ..layout
+                    });
+                }
             }
             return Err(CoreError::user(
                 "找到了 basalt.exe，但同级或上级目录缺少 serve/server.py（Basalt 服务组件不完整）。",
@@ -339,11 +388,23 @@ pub fn locate_basalt_installation(input: &Path) -> CoreResult<BasaltLayout> {
     if let Some(layout) = find_basalt_in_root(&full) {
         return Ok(layout);
     }
-    // 支持用户误选了 basalt\bin 目录
-    if let Some(parent) = full.parent()
-        && let Some(layout) = find_basalt_in_root(parent)
-    {
-        return Ok(layout);
+    // 仅对已知运行/构建子目录向上回溯，避免把 basalt\models、basalt\docs 等无关子目录误判为引擎目录。
+    let dir_name = full
+        .file_name()
+        .and_then(|s| s.to_str())
+        .map(|s| s.to_ascii_lowercase())
+        .unwrap_or_default();
+    let max_up = match dir_name.as_str() {
+        "bin" | "serve" | "build" => 2,
+        "release" => 3,
+        _ => 0,
+    };
+    if max_up > 0 {
+        for ancestor in full.ancestors().skip(1).take(max_up) {
+            if let Some(layout) = find_basalt_in_root(ancestor) {
+                return Ok(layout);
+            }
+        }
     }
     // 兜底向下搜索一层（兼容解压后多套一层 basalt-vX.Y.Z-windows-x64/ 的目录）
     if let Ok(entries) = std::fs::read_dir(&full) {
@@ -375,20 +436,27 @@ pub fn describe_external_basalt(
     let has_local_cuda13_dlls = bin_dir.join("cudart64_13.dll").is_file()
         || bin_dir.join("cublas64_13.dll").is_file();
 
-    let (python_path, python_source) = resolve_python_executable(
+    let resolved_py = resolve_python_executable(
         python_override,
         layout.venv_python.as_deref(),
-    )?;
+    );
 
-    let (python_ready, python_note) = match &python_path {
-        Some(py) => {
-            if with_probe {
-                probe_python_env(py, (3, 12), &["numpy", "jinja2"], python_source)
+    let (python_path, python_ready, python_note) = match resolved_py {
+        ResolvedPython::Found { path, source } => {
+            let (ready, note) = if with_probe {
+                let (r, n) = probe_python_env(&path, (3, 12), &["numpy", "jinja2"], source);
+                store_python_probe(LocalEngineKind::Basalt, &path, r, &n);
+                (r, n)
+            } else if let Some(cached) = cached_python_probe(LocalEngineKind::Basalt, &path) {
+                cached
             } else {
-                (true, format!("已定位 Python（{python_source}）"))
-            }
+                (true, format!("已定位 Python（{source}）"))
+            };
+            (Some(path), ready, note)
         }
-        None => (
+        ResolvedPython::InvalidOverride(reason) => (None, false, reason),
+        ResolvedPython::Missing => (
+            None,
             false,
             "未检测到 Python 3.12+（请在 Basalt 目录创建 .venv 并安装 requirements.txt，或在下方指定 python.exe）".to_string(),
         ),
@@ -528,11 +596,24 @@ pub fn locate_strata_installation(input: &Path) -> CoreResult<StrataLayout> {
     if let Some(layout) = find_strata_in_root(&full) {
         return Ok(layout);
     }
-    // 兼容用户误选了 engine/、terminal/、bin/ 子目录
-    if let Some(parent) = full.parent()
-        && let Some(layout) = find_strata_in_root(parent)
-    {
-        return Ok(layout);
+    // 仅对已知引擎/服务子目录向上回溯，避免把 strata\models、strata\profiles、strata\docs 等误判为引擎目录。
+    let dir_name = full
+        .file_name()
+        .and_then(|s| s.to_str())
+        .map(|s| s.to_ascii_lowercase())
+        .unwrap_or_default();
+    let max_up = match dir_name.as_str() {
+        "engine" | "terminal" | "bin" | "resources" => 1,
+        "serve" => 2,
+        "release" => 3,
+        _ => 0,
+    };
+    if max_up > 0 {
+        for ancestor in full.ancestors().skip(1).take(max_up) {
+            if let Some(layout) = find_strata_in_root(ancestor) {
+                return Ok(layout);
+            }
+        }
     }
     // 兜底向下搜索一层（兼容解压根目录或 %LOCALAPPDATA%\Strata\install）
     if let Ok(entries) = std::fs::read_dir(&full) {
@@ -567,21 +648,28 @@ pub fn describe_external_strata(
         .map(detect_backend)
         .unwrap_or((RuntimeBackend::Vulkan, Vec::new()));
 
-    let (python_path, python_source) = resolve_python_executable(
+    let resolved_py = resolve_python_executable(
         python_override,
         layout.venv_python.as_deref(),
-    )?;
+    );
 
-    let (python_ready, python_note) = match &python_path {
-        Some(py) => {
-            if with_probe {
+    let (python_path, python_ready, python_note) = match resolved_py {
+        ResolvedPython::Found { path, source } => {
+            let (ready, note) = if with_probe {
                 // Strata 的 serve/server.py 仅依赖 Python 标准库，无第三方强制包要求。
-                probe_python_env(py, (3, 10), &[], python_source)
+                let (r, n) = probe_python_env(&path, (3, 10), &[], source);
+                store_python_probe(LocalEngineKind::Strata, &path, r, &n);
+                (r, n)
+            } else if let Some(cached) = cached_python_probe(LocalEngineKind::Strata, &path) {
+                cached
             } else {
-                (true, format!("已定位 Python（{python_source}）"))
-            }
+                (true, format!("已定位 Python（{source}）"))
+            };
+            (Some(path), ready, note)
         }
-        None => (
+        ResolvedPython::InvalidOverride(reason) => (None, false, reason),
+        ResolvedPython::Missing => (
+            None,
             false,
             "未检测到 Python 环境（请运行 Strata 的 START-HERE.bat 完成初始化，或在下方指定 python.exe）".to_string(),
         ),
@@ -715,47 +803,88 @@ fn find_venv_python(root: &Path, rel_dirs: &[&str]) -> Option<PathBuf> {
     None
 }
 
+enum ResolvedPython {
+    Found { path: PathBuf, source: &'static str },
+    Missing,
+    InvalidOverride(String),
+}
+
+/// 判断用户配置过的自定义 Python 覆盖路径当前是否仍指向可用的 python.exe（供自动探测决定是否沿用）。
+pub fn is_python_override_usable(override_raw: &str) -> bool {
+    let trimmed = override_raw.trim().trim_matches('"');
+    if trimmed.is_empty() {
+        return false;
+    }
+    matches!(
+        resolve_python_executable(trimmed, None),
+        ResolvedPython::Found { .. }
+    )
+}
+
 fn resolve_python_executable(
     override_raw: &str,
     venv_python: Option<&Path>,
-) -> CoreResult<(Option<PathBuf>, &'static str)> {
+) -> ResolvedPython {
     let trimmed = override_raw.trim().trim_matches('"');
     if !trimmed.is_empty() {
-        let norm = normalize_absolute(Path::new(trimmed))
-            .map_err(|_| CoreError::user("指定的 Python 路径无效。"))?;
-        no_links(&norm)?;
+        let Ok(norm) = normalize_absolute(Path::new(trimmed)) else {
+            return ResolvedPython::InvalidOverride(
+                "指定的 Python 路径无效（请重新选择 python.exe，或留空以自动使用目录内 .venv）".to_string(),
+            );
+        };
+        if no_links(&norm).is_err() {
+            return ResolvedPython::InvalidOverride(
+                "指定的 Python 路径包含符号链接或联接点，已拒绝使用".to_string(),
+            );
+        }
         if norm.is_dir() {
             for cand in [
                 norm.join("Scripts").join("python.exe"),
                 norm.join("python.exe"),
             ] {
                 if is_server_file(&cand) {
-                    return Ok((Some(cand), "手动指定"));
+                    return ResolvedPython::Found {
+                        path: cand,
+                        source: "手动指定",
+                    };
                 }
             }
-            return Err(CoreError::user(
-                "指定的 Python 目录中未找到 python.exe（可选择虚拟环境根目录或 python.exe）。",
-            ));
+            return ResolvedPython::InvalidOverride(
+                "指定的 Python 目录中未找到 python.exe（可选择虚拟环境根目录或 python.exe，或留空自动使用 .venv）"
+                    .to_string(),
+            );
         }
         if !norm.is_file() {
-            return Err(CoreError::user("指定的 Python 可执行文件不存在。"));
+            return ResolvedPython::InvalidOverride(
+                "指定的 Python 可执行文件不存在（请重新选择 python.exe，或留空自动使用 .venv）"
+                    .to_string(),
+            );
         }
-        return Ok((Some(norm), "手动指定"));
+        return ResolvedPython::Found {
+            path: norm,
+            source: "手动指定",
+        };
     }
 
     if let Some(venv) = venv_python
         && is_server_file(venv)
     {
-        return Ok((Some(venv.to_path_buf()), "目录内 .venv"));
+        return ResolvedPython::Found {
+            path: venv.to_path_buf(),
+            source: "目录内 .venv",
+        };
     }
 
     for name in ["python.exe", "python3.exe"] {
         if let Some(sys_py) = find_on_path(name) {
-            return Ok((Some(sys_py), "系统 PATH"));
+            return ResolvedPython::Found {
+                path: sys_py,
+                source: "系统 PATH",
+            };
         }
     }
 
-    Ok((None, "未找到"))
+    ResolvedPython::Missing
 }
 
 fn find_on_path(file_name: &str) -> Option<PathBuf> {
@@ -799,7 +928,14 @@ fn probe_python_env(
             format!("无法执行 Python（{source_label}）：请检查路径或权限"),
         );
     };
+    if !output.success {
+        return (
+            false,
+            format!("Python（{source_label}）执行失败：请检查该环境是否完整"),
+        );
+    }
     let line = output
+        .stdout
         .lines()
         .map(str::trim)
         .find(|l| l.contains('|'))
@@ -846,10 +982,22 @@ fn probe_generic_version(exe: &Path, work_dir: &Path) -> String {
     let Some(output) = run_short_probe(exe, &["--version"], Some(work_dir)) else {
         return String::new();
     };
+    // 必须校验退出码为 0，避免把缺少 DLL / 不支持参数时的崩溃或报错文本当成版本号展示。
+    if !output.success {
+        return String::new();
+    }
     let first = output
+        .stdout
         .lines()
         .map(str::trim)
         .find(|l| !l.is_empty())
+        .or_else(|| {
+            output
+                .stderr
+                .lines()
+                .map(str::trim)
+                .find(|l| !l.is_empty())
+        })
         .unwrap_or_default();
     if first.chars().count() > 80 {
         let s: String = first.chars().take(80).collect();
@@ -859,7 +1007,13 @@ fn probe_generic_version(exe: &Path, work_dir: &Path) -> String {
     }
 }
 
-fn run_short_probe(exe: &Path, args: &[&str], work_dir: Option<&Path>) -> Option<String> {
+struct ProbeOutput {
+    success: bool,
+    stdout: String,
+    stderr: String,
+}
+
+fn run_short_probe(exe: &Path, args: &[&str], work_dir: Option<&Path>) -> Option<ProbeOutput> {
     let mut cmd = Command::new(exe);
     cmd.args(args)
         .stdin(Stdio::null())
@@ -891,14 +1045,14 @@ fn run_short_probe(exe: &Path, args: &[&str], work_dir: Option<&Path>) -> Option
     });
 
     let deadline = Instant::now() + VERSION_PROBE_TIMEOUT;
-    let exited = loop {
+    let status = loop {
         match child.try_wait() {
-            Ok(Some(_)) => break true,
+            Ok(Some(st)) => break Some(st),
             Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(50)),
             _ => {
                 let _ = child.kill();
                 let _ = child.wait();
-                break false;
+                break None;
             }
         }
     };
@@ -908,12 +1062,10 @@ fn run_short_probe(exe: &Path, args: &[&str], work_dir: Option<&Path>) -> Option
     let err_bytes = stderr_handle
         .and_then(|h| h.join().ok())
         .unwrap_or_default();
-    if !exited {
-        return None;
-    }
-    Some(format!(
-        "{}\n{}",
-        String::from_utf8_lossy(&out_bytes),
-        String::from_utf8_lossy(&err_bytes)
-    ))
+    let status = status?;
+    Some(ProbeOutput {
+        success: status.success(),
+        stdout: String::from_utf8_lossy(&out_bytes).into_owned(),
+        stderr: String::from_utf8_lossy(&err_bytes).into_owned(),
+    })
 }

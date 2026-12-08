@@ -738,9 +738,19 @@ pub struct BasaltConfigInfo {
     pub path: String,
     pub display_name: String,
     pub primary_model_name: String,
+    /// `models[0].model` 原始路径（供关闭思考检测兜底识别被设置自定义 alias 的思考模型）。
+    #[serde(default)]
+    pub primary_model_path: String,
     pub model_count: usize,
     pub total_size_bytes: u64,
     pub lazy: bool,
+}
+
+impl BasaltConfigInfo {
+    pub fn should_disable_thinking(&self) -> bool {
+        should_disable_thinking_by_name(&self.primary_model_name)
+            || should_disable_thinking_by_name(&self.primary_model_path)
+    }
 }
 
 /// 校验 Basalt v2 配置文件（`basalt_config.json`）：仅做只读解析与安全检查，绝不修改原文件。
@@ -791,6 +801,7 @@ pub fn validate_basalt_config(raw_path: &Path) -> CoreResult<BasaltConfigInfo> {
 
     let config_dir = abs.parent().unwrap_or_else(|| Path::new("."));
     let mut first_api_name = String::new();
+    let mut first_model_path = String::new();
     let mut total_size: u64 = 0;
 
     for (idx, entry) in models.iter().enumerate() {
@@ -819,6 +830,7 @@ pub fn validate_basalt_config(raw_path: &Path) -> CoreResult<BasaltConfigInfo> {
             total_size = total_size.saturating_add(fs::metadata(&resolved).map(|m| m.len()).unwrap_or(0));
         }
         if idx == 0 {
+            first_model_path = model_raw.to_string();
             let alias = obj
                 .get("alias")
                 .and_then(serde_json::Value::as_str)
@@ -857,6 +869,7 @@ pub fn validate_basalt_config(raw_path: &Path) -> CoreResult<BasaltConfigInfo> {
         path: abs.to_string_lossy().to_string(),
         display_name,
         primary_model_name: first_api_name,
+        primary_model_path: first_model_path,
         model_count: models.len(),
         total_size_bytes: total_size,
         lazy,
@@ -868,7 +881,17 @@ pub struct StrataProfileInfo {
     pub path: String,
     pub display_name: String,
     pub model_name: String,
+    /// 从 Profile 字段及 args 中提取的模型路径线索（供关闭思考检测使用）。
+    #[serde(default)]
+    pub model_hint: String,
     pub estimated_size_bytes: u64,
+}
+
+impl StrataProfileInfo {
+    pub fn should_disable_thinking(&self) -> bool {
+        should_disable_thinking_by_name(&self.model_name)
+            || should_disable_thinking_by_name(&self.model_hint)
+    }
 }
 
 /// 校验 Strata 运行配置 Profile（`strata-*.json`）：识别 `model_name`、`exe` / `args` / `pack` 等核心字段。
@@ -893,10 +916,20 @@ pub fn validate_strata_profile(raw_path: &Path) -> CoreResult<StrataProfileInfo>
         return Err(CoreError::user("Strata Profile 顶层必须是 JSON 对象。"));
     };
 
-    // 避免把 basalt_config.json 或普通配置误判为 Strata Profile。
+    // 避免把 basalt_config.json 或普通翻译/API 客户端配置（如 config.default.json）误判为 Strata Profile。
     if root.get("models").is_some_and(serde_json::Value::is_array) && root.get("args").is_none() && root.get("exe").is_none() {
         return Err(CoreError::user(
             "所选文件看起来是 Basalt 配置文件，不是 Strata Profile（strata-*.json）。",
+        ));
+    }
+    if ["base_url", "api_key", "api_key_encrypted", "target_lang"]
+        .iter()
+        .any(|k| root.contains_key(*k))
+        && root.get("args").is_none()
+        && root.get("exe").is_none()
+    {
+        return Err(CoreError::user(
+            "所选 JSON 看起来是普通 API / 翻译配置文件，不是 Strata Profile（strata-*.json）。",
         ));
     }
 
@@ -905,13 +938,14 @@ pub fn validate_strata_profile(raw_path: &Path) -> CoreResult<StrataProfileInfo>
         .get("exe")
         .and_then(serde_json::Value::as_str)
         .is_some_and(|s| !s.trim().is_empty());
-    let has_model_field = ["model_name", "model", "pack", "gguf", "profile"]
+    // 仅接受 Strata 专有字段，不因孤立的通用 "model" 字段放行普通 JSON。
+    let has_strata_field = ["model_name", "pack", "gguf", "profile", "strata_dir", "engine_exe"]
         .iter()
         .any(|k| root.get(*k).and_then(serde_json::Value::as_str).is_some_and(|s| !s.trim().is_empty()));
 
-    if !has_args && !has_exe && !has_model_field {
+    if !has_args && !has_exe && !has_strata_field {
         return Err(CoreError::user(
-            "所选 JSON 缺少 Strata Profile 必要字段（如 exe / args / model_name）。",
+            "所选 JSON 缺少 Strata Profile 必要字段（如 exe / args / model_name / pack）。",
         ));
     }
 
@@ -930,6 +964,16 @@ pub fn validate_strata_profile(raw_path: &Path) -> CoreResult<StrataProfileInfo>
         .map(str::to_string)
         .unwrap_or_else(|| stem.trim_start_matches("strata-").to_string());
 
+    let mut hint_parts = Vec::<String>::new();
+    for k in ["model", "pack", "gguf", "profile"] {
+        if let Some(s) = root.get(k).and_then(serde_json::Value::as_str) {
+            let trimmed = s.trim();
+            if !trimmed.is_empty() {
+                hint_parts.push(trimmed.to_string());
+            }
+        }
+    }
+
     // 尽力估算 Profile 引用到的模型文件总大小（仅用于信息展示，找不到时置 0 不阻断）。
     let profile_dir = abs.parent().unwrap_or_else(|| Path::new("."));
     let mut est_size = 0u64;
@@ -940,6 +984,7 @@ pub fn validate_strata_profile(raw_path: &Path) -> CoreResult<StrataProfileInfo>
             if trimmed.is_empty() || trimmed.starts_with('-') {
                 continue;
             }
+            hint_parts.push(trimmed.to_string());
             let p = if Path::new(trimmed).is_absolute() {
                 PathBuf::from(trimmed)
             } else {
@@ -964,11 +1009,12 @@ pub fn validate_strata_profile(raw_path: &Path) -> CoreResult<StrataProfileInfo>
         path: abs.to_string_lossy().to_string(),
         display_name,
         model_name,
+        model_hint: hint_parts.join(" "),
         estimated_size_bytes: est_size,
     })
 }
 
-/// 根据文件名粗略判断是否为需要关闭思考输出的模型家族（如 Qwen3 / Qwen3.5 / Qwen4 / DeepSeek / GLM / ERNIE）。
+/// 根据文件名粗略判断是否为需要关闭思考输出的模型家族（如 Qwen3 / Qwen3.5 / Qwen4 / DeepSeek / GLM / ERNIE / Inkling）。
 pub fn should_disable_thinking_by_name(name_or_path: &str) -> bool {
     let lower = name_or_path.to_ascii_lowercase();
     lower.contains("qwen3")
@@ -985,5 +1031,7 @@ pub fn should_disable_thinking_by_name(name_or_path: &str) -> bool {
         || lower.contains("hy4")
         || lower.contains("gemma-4")
         || lower.contains("gemma4")
+        || lower.contains("inkling")
+        || lower.contains("thinking")
         || lower.contains("qwq")
 }

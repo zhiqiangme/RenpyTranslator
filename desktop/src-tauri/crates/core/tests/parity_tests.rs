@@ -2891,3 +2891,234 @@ fn basalt_and_strata_validation_discovery_scanning_and_payloads() {
         mgr.shutdown_sync();
     });
 }
+
+#[test]
+fn basalt_and_strata_regression_fixes() {
+    use renpy_translator_core::config::{DroppedItem, inspect_dropped_path};
+    use renpy_translator_core::local_model::catalog::fallback_local_catalog;
+    use renpy_translator_core::local_model::download::inspect_runtime;
+    use renpy_translator_core::local_model::external::{
+        describe_external_basalt, locate_basalt_installation, locate_strata_installation,
+    };
+    use renpy_translator_core::local_model::gateway::{
+        LocalModelManager, downgrade_response_format_payload,
+        prepare_local_chat_payload_for_engine_opts,
+    };
+    use renpy_translator_core::local_model::{
+        CustomLocalModel, LOCAL_MODEL_ID, LocalEngineKind, LocalModelFormat, LocalModelSettings,
+        should_disable_thinking_by_name, validate_basalt_config, validate_strata_profile,
+    };
+
+    let tmp = TempDirGuard::new("basalt-strata-regressions");
+    let paths = test_paths(tmp.path());
+
+    // 1. 自编译 Basalt 目录布局（build/bin/Release/basalt.exe）经 normalize + inspect_runtime 闭环后仍保持 installed=true
+    let self_built_basalt = tmp.path().join("basalt-selfbuilt");
+    let release_dir = self_built_basalt.join("build").join("bin").join("Release");
+    fs::create_dir_all(&release_dir).unwrap();
+    fs::create_dir_all(self_built_basalt.join("serve")).unwrap();
+    fs::create_dir_all(self_built_basalt.join("models")).unwrap();
+    fs::create_dir_all(self_built_basalt.join(".venv").join("Scripts")).unwrap();
+    let release_exe = release_dir.join("basalt.exe");
+    fs::write(&release_exe, b"MZ").unwrap();
+    fs::write(self_built_basalt.join("serve").join("server.py"), b"# srv").unwrap();
+    let broken_py = self_built_basalt
+        .join(".venv")
+        .join("Scripts")
+        .join("python.exe");
+    fs::write(&broken_py, b"not-a-valid-pe-binary").unwrap();
+
+    let layout = locate_basalt_installation(&self_built_basalt).unwrap();
+    assert_eq!(layout.exe_path, release_exe);
+    assert!(locate_basalt_installation(&release_exe).is_ok());
+    assert!(locate_basalt_installation(&release_dir).is_ok());
+    // 无关子目录（如 basalt/models）不得误判为 Basalt 引擎目录
+    assert!(locate_basalt_installation(&self_built_basalt.join("models")).is_err());
+
+    let mut cfg = LocalModelSettings::with_defaults(&paths);
+    cfg.engine = LocalEngineKind::Basalt;
+    cfg.basalt_server_path = self_built_basalt.to_string_lossy().to_string();
+    cfg.normalize(&paths).unwrap();
+    assert!(cfg.basalt_server_path.ends_with("basalt.exe"));
+    let rt_before_probe = inspect_runtime(&cfg);
+    assert!(rt_before_probe.installed);
+
+    // 2. with_probe=true 失败结果必须透传给后续 inspect_runtime（with_probe=false），不被静默覆盖为 true
+    let probed = describe_external_basalt(&self_built_basalt, "", true).unwrap();
+    assert!(!probed.python_ready);
+    assert!(probed.version.is_empty());
+    let rt_after_probe = inspect_runtime(&cfg);
+    assert!(rt_after_probe.installed);
+    assert!(!rt_after_probe.python_ready);
+    assert_eq!(rt_after_probe.python_note, probed.python_note);
+
+    // 3. 无效的自定义 python_override 不应把引擎误报为 installed=false，而是保留引擎并给出 Python 报错提示
+    cfg.basalt_python_path = tmp
+        .path()
+        .join("missing_python_env")
+        .join("python.exe")
+        .to_string_lossy()
+        .to_string();
+    let rt_bad_py = inspect_runtime(&cfg);
+    assert!(rt_bad_py.installed);
+    assert!(!rt_bad_py.python_ready);
+    assert!(rt_bad_py.python_note.contains("不存在"));
+
+    // 4. Strata 无关子目录不得误判为引擎目录，且普通 API 配置（含 "model"）不得通过 validate_strata_profile
+    let strata_root = tmp.path().join("strata-app");
+    fs::create_dir_all(strata_root.join("terminal").join("serve")).unwrap();
+    fs::create_dir_all(strata_root.join("docs")).unwrap();
+    fs::write(
+        strata_root.join("terminal").join("serve").join("server.py"),
+        b"# strata",
+    )
+    .unwrap();
+    assert!(locate_strata_installation(&strata_root.join("terminal").join("serve")).is_ok());
+    assert!(locate_strata_installation(&strata_root.join("docs")).is_err());
+
+    let app_api_cfg = tmp.path().join("config.default.json");
+    fs::write(
+        &app_api_cfg,
+        json!({
+            "base_url": "https://api.example.com/v1",
+            "api_key": "",
+            "model": "deepseek-flash",
+            "target_lang": "zh-CN"
+        })
+        .to_string(),
+    )
+    .unwrap();
+    assert!(validate_strata_profile(&app_api_cfg).is_err());
+    assert!(inspect_dropped_path(&app_api_cfg.to_string_lossy(), None).is_err());
+
+    let bare_model_json = tmp.path().join("bare.json");
+    fs::write(&bare_model_json, json!({ "model": "some-name" }).to_string()).unwrap();
+    assert!(validate_strata_profile(&bare_model_json).is_err());
+
+    // 5. 任意命名的 Basalt v2 配置 / Strata Profile 拖拽识别与按钮导入保持一致
+    let custom_named_basalt_cfg = tmp.path().join("my_5090_rig.json");
+    fs::write(
+        &custom_named_basalt_cfg,
+        json!({
+            "version": 2,
+            "models": [
+                {
+                    "alias": "translator",
+                    "model": "../models/Qwen4-35B-A3B-NVFP4.basalt"
+                }
+            ]
+        })
+        .to_string(),
+    )
+    .unwrap();
+    assert!(matches!(
+        inspect_dropped_path(&custom_named_basalt_cfg.to_string_lossy(), None).unwrap(),
+        DroppedItem::BasaltConfig { .. }
+    ));
+
+    let custom_named_strata_cfg = tmp.path().join("my_moe_setup.json");
+    fs::write(
+        &custom_named_strata_cfg,
+        json!({
+            "exe": "engine/strata.exe",
+            "model_name": "translator-fast",
+            "args": ["--pack", "Qwen4-35B-IQ2.pack"]
+        })
+        .to_string(),
+    )
+    .unwrap();
+    assert!(matches!(
+        inspect_dropped_path(&custom_named_strata_cfg.to_string_lossy(), None).unwrap(),
+        DroppedItem::StrataProfile { .. }
+    ));
+
+    // 6. 自定义 alias 的思考模型（Qwen4 / Inkling）可由底层路径正确识别，且 BasaltConfig 不覆盖采样参数
+    let parsed_basalt_cfg = validate_basalt_config(&custom_named_basalt_cfg).unwrap();
+    assert!(parsed_basalt_cfg.should_disable_thinking());
+    let parsed_strata_cfg = validate_strata_profile(&custom_named_strata_cfg).unwrap();
+    assert!(parsed_strata_cfg.should_disable_thinking());
+    assert!(should_disable_thinking_by_name("Inkling-2-Mini-NVFP4.basalt"));
+
+    let raw_req = serde_json::to_vec(&json!({
+        "model": LOCAL_MODEL_ID,
+        "messages": [
+            { "role": "system", "content": "Return JSON with {\"translations\":[...]}" },
+            { "role": "user", "content": "{\"texts\":[\"Hi\"]}" }
+        ],
+        "response_format": { "type": "json_object" }
+    }))
+    .unwrap();
+    let preserved_payload = prepare_local_chat_payload_for_engine_opts(
+        &raw_req,
+        LocalEngineKind::Basalt,
+        "translator",
+        true,
+        true,
+    )
+    .unwrap();
+    let preserved_val: Value = serde_json::from_slice(&preserved_payload).unwrap();
+    assert!(preserved_val.get("repetition_penalty").is_none());
+    assert_eq!(preserved_val["enable_thinking"], Value::Bool(false));
+
+    // 两步降级：json_schema -> json_object -> 移除 response_format -> None
+    let step1 = downgrade_response_format_payload(&preserved_payload).unwrap();
+    let step1_val: Value = serde_json::from_slice(&step1).unwrap();
+    assert_eq!(step1_val["response_format"]["type"], "json_object");
+    let step2 = downgrade_response_format_payload(&step1).unwrap();
+    let step2_val: Value = serde_json::from_slice(&step2).unwrap();
+    assert!(step2_val.get("response_format").is_none());
+    assert!(downgrade_response_format_payload(&step2).is_none());
+
+    // 7. 切换引擎后清除残留的 error 状态与 last_error
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    rt.block_on(async {
+        let probe = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let free_port = probe.local_addr().unwrap().port();
+        drop(probe);
+
+        let mut err_cfg = LocalModelSettings::with_defaults(&paths);
+        err_cfg.enabled = true;
+        err_cfg.port = free_port;
+        err_cfg.engine = LocalEngineKind::Basalt;
+        err_cfg.basalt_server_path = self_built_basalt.to_string_lossy().to_string();
+        err_cfg.active_model_id = "custom-basalt-cfg-test".to_string();
+        err_cfg.custom_models.push(CustomLocalModel {
+            id: "custom-basalt-cfg-test".into(),
+            name: "Basalt Config".into(),
+            path: custom_named_basalt_cfg.to_string_lossy().to_string(),
+            size_bytes: 0,
+            source: "basalt".into(),
+            disable_thinking: true,
+            format: LocalModelFormat::BasaltConfig,
+            api_model_name: "translator".into(),
+        });
+        err_cfg.normalize(&paths).unwrap();
+
+        let mgr = LocalModelManager::new(
+            err_cfg.clone(),
+            fallback_local_catalog(),
+            paths.default_local_models_dir(),
+        );
+        mgr.apply_settings(err_cfg.clone()).await.unwrap();
+        // Python 环境不可用时，网关前置检查应拦截启动并进入 error 态
+        let start_err = mgr.start_model().await.unwrap_err();
+        assert!(
+            start_err.explain().contains("Python"),
+            "unexpected start err: {}",
+            start_err.explain()
+        );
+        let after_err = mgr.snapshot();
+        assert_eq!(after_err.phase, "error");
+        assert!(!after_err.last_error.is_empty());
+
+        // 切回 llama.cpp 引擎后应自动清除旧 error 态并回到 standby
+        let mut recovered_cfg = err_cfg;
+        recovered_cfg.engine = LocalEngineKind::LlamaCpp;
+        recovered_cfg.active_model_id.clear();
+        let after_switch = mgr.apply_settings(recovered_cfg).await.unwrap();
+        assert_eq!(after_switch.phase, "standby");
+        assert!(after_switch.last_error.is_empty());
+
+        mgr.shutdown_sync();
+    });
+}

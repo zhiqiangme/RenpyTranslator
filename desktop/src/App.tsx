@@ -786,6 +786,37 @@ export function App() {
     };
   }, [loadedRoot]);
 
+  const useExternalLlama = React.useCallback(
+    async (picked: string) => {
+      const snap = await api.localUseExternalLlama(picked);
+      setLocalSnapshot(snap);
+      const rt = snap.runtime;
+      const msg = `已接入本机 llama.cpp（${rt.backend.toUpperCase()}${
+        rt.version && rt.version !== '已有 llama.cpp' ? ` · ${rt.version}` : ''
+      }）：${rt.server_path}`;
+      appendLog(msg, 'success');
+      pushToast('已接入已有 llama.cpp，并自动识别加速后端', 'success');
+    },
+    [appendLog, pushToast]
+  );
+
+  const useExternalEngine = React.useCallback(
+    async (engine: LocalEngineKind, picked: string, pythonPath?: string | null) => {
+      const snap = await api.localUseExternalEngine(engine, picked, pythonPath);
+      setLocalSnapshot(snap);
+      const label = engine === 'basalt' ? 'Basalt' : engine === 'strata' ? 'Strata' : 'llama.cpp';
+      const rt = snap.runtime;
+      if (!rt.python_ready && (engine === 'basalt' || engine === 'strata')) {
+        appendLog(`已记录本机 ${label} 路径，但 Python 环境未就绪：${rt.python_note}`, 'error');
+        pushToast(`已接入 ${label}，但请检查 Python 环境（见下方日志）`, 'warning');
+      } else {
+        appendLog(`已接入本机 ${label}：${rt.server_path}`, 'success');
+        pushToast(`已接入本机 ${label}`, 'success');
+      }
+    },
+    [appendLog, pushToast]
+  );
+
   const handleDroppedPaths = React.useCallback(
     (paths: string[]) => {
       if (paths.length === 0 || busyRef.current) return;
@@ -907,6 +938,8 @@ export function App() {
       refreshPretranslateChunkDetail,
       runTask,
       syncFormToLocalModel,
+      useExternalEngine,
+      useExternalLlama,
     ]
   );
 
@@ -1177,17 +1210,6 @@ export function App() {
     });
   };
 
-  const useExternalLlama = async (picked: string) => {
-    const snap = await api.localUseExternalLlama(picked);
-    setLocalSnapshot(snap);
-    const rt = snap.runtime;
-    const msg = `已接入本机 llama.cpp（${rt.backend.toUpperCase()}${
-      rt.version && rt.version !== '已有 llama.cpp' ? ` · ${rt.version}` : ''
-    }）：${rt.server_path}`;
-    appendLog(msg, 'success');
-    pushToast('已接入已有 llama.cpp，并自动识别加速后端', 'success');
-  };
-
   const handleBrowseLlamaDir = () => {
     void runTask('local-external-llama', async () => {
       const picked = await openDialog({
@@ -1226,24 +1248,6 @@ export function App() {
       appendLog('已改用软件托管的推理引擎。', 'info');
       pushToast('已改用托管引擎', 'info');
     });
-  };
-
-  const useExternalEngine = async (
-    engine: LocalEngineKind,
-    picked: string,
-    pythonPath?: string | null
-  ) => {
-    const snap = await api.localUseExternalEngine(engine, picked, pythonPath);
-    setLocalSnapshot(snap);
-    const label = engine === 'basalt' ? 'Basalt' : engine === 'strata' ? 'Strata' : 'llama.cpp';
-    const rt = snap.runtime;
-    if (!rt.python_ready && (engine === 'basalt' || engine === 'strata')) {
-      appendLog(`已记录本机 ${label} 路径，但 Python 环境未就绪：${rt.python_note}`, 'error');
-      pushToast(`已接入 ${label}，但请检查 Python 环境（见下方日志）`, 'warning');
-    } else {
-      appendLog(`已接入本机 ${label}：${rt.server_path}`, 'success');
-      pushToast(`已接入本机 ${label}`, 'success');
-    }
   };
 
   const handleBrowseEngineDir = (engine: LocalEngineKind) => {

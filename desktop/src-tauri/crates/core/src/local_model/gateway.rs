@@ -21,14 +21,14 @@ use crate::{CoreError, CoreResult};
 use super::catalog::LocalModelCatalog;
 use super::download::inspect_runtime;
 use super::external::{
-    describe_external_basalt, describe_external_strata, locate_basalt_installation,
-    locate_strata_installation,
+    describe_external_basalt, describe_external_strata, has_cached_python_probe,
+    locate_basalt_installation, locate_strata_installation,
 };
 use super::job_object::{ChildJobObject, is_pid_alive_with_time, process_creation_time};
 use super::{
     LOCAL_MODEL_ID, LocalEngineKind, LocalModelFormat, LocalModelSettings, PresetModelPaths,
-    RuntimeBackend, validate_basalt_config, validate_basalt_file, validate_gguf_file,
-    validate_strata_profile,
+    RuntimeBackend, should_disable_thinking_by_name, validate_basalt_config, validate_basalt_file,
+    validate_gguf_file, validate_strata_profile,
 };
 
 const MAX_LOG_ENTRIES: usize = 400;
@@ -83,7 +83,9 @@ struct RunningChild {
     internal_port: u16,
     disable_thinking: bool,
     upstream_model_id: String,
+    preserve_upstream_sampling: bool,
     _job: Option<ChildJobObject>,
+    stdout_reader: Option<StdJoinHandle<()>>,
     stderr_reader: Option<StdJoinHandle<()>>,
 }
 
@@ -92,6 +94,7 @@ struct ReadyEngine {
     internal_port: u16,
     disable_thinking: bool,
     upstream_model_id: String,
+    preserve_upstream_sampling: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -328,7 +331,14 @@ impl LocalModelManager {
 
         let snap = {
             let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-            if !self.has_running_child() && inner.phase != "error" {
+            if engine_config_changed && inner.phase == "error" {
+                // 用户切换引擎、模型或修复路径后清除旧异常态，避免界面残留上一引擎的红字报错。
+                inner.last_error.clear();
+                inner.last_stderr_diag.clear();
+                if !self.has_running_child() {
+                    inner.phase = "standby".to_string();
+                }
+            } else if !self.has_running_child() && inner.phase != "error" {
                 inner.phase = "standby".to_string();
             }
             build_snapshot(&inner)
@@ -749,10 +759,10 @@ impl LocalModelManager {
                 )));
             }
             let path = PathBuf::from(&custom.path);
-            let (api_model_name, lazy_config) = match custom.format {
+            let (api_model_name, lazy_config, model_supports_disable_thinking) = match custom.format {
                 LocalModelFormat::Gguf => {
                     validate_gguf_file(&path)?;
-                    (String::new(), false)
+                    (String::new(), false, custom.disable_thinking)
                 }
                 LocalModelFormat::BasaltPack => {
                     validate_basalt_file(&path)?;
@@ -766,25 +776,31 @@ impl LocalModelManager {
                     } else {
                         custom.api_model_name.trim().to_string()
                     };
-                    (name, false)
+                    let think = custom.disable_thinking
+                        || should_disable_thinking_by_name(&custom.name)
+                        || should_disable_thinking_by_name(&custom.path);
+                    (name, false, think)
                 }
                 LocalModelFormat::BasaltConfig => {
                     let info = validate_basalt_config(&path)?;
-                    let name = if custom.api_model_name.trim().is_empty() {
-                        info.primary_model_name
-                    } else {
+                    // 优先采用实时解析出的 primary_model_name，避免用户修改 basalt_config.json 后仍沿用旧缓存名。
+                    let name = if info.primary_model_name.trim().is_empty() {
                         custom.api_model_name.trim().to_string()
+                    } else {
+                        info.primary_model_name.clone()
                     };
-                    (name, info.lazy)
+                    let think = custom.disable_thinking || info.should_disable_thinking();
+                    (name, info.lazy, think)
                 }
                 LocalModelFormat::StrataProfile => {
                     let info = validate_strata_profile(&path)?;
-                    let name = if custom.api_model_name.trim().is_empty() {
-                        info.model_name
-                    } else {
+                    let name = if info.model_name.trim().is_empty() {
                         custom.api_model_name.trim().to_string()
+                    } else {
+                        info.model_name.clone()
                     };
-                    (name, false)
+                    let think = custom.disable_thinking || info.should_disable_thinking();
+                    (name, false, think)
                 }
             };
             return Ok(ActiveModelSpec {
@@ -794,7 +810,7 @@ impl LocalModelManager {
                 format: custom.format,
                 api_model_name,
                 lazy_config,
-                disable_thinking: inner.settings.disable_thinking && custom.disable_thinking,
+                disable_thinking: inner.settings.disable_thinking && model_supports_disable_thinking,
             });
         }
 
@@ -807,7 +823,7 @@ impl LocalModelManager {
         if self.shutting_down.load(Ordering::SeqCst) {
             return Err(CoreError::user("管理器正在退出，已取消本地模型加载。"));
         }
-        let (settings, runtime_status) = {
+        let (settings, mut runtime_status) = {
             let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
             if !inner.settings.enabled {
                 return Err(CoreError::user("本地模型托管已关闭。"));
@@ -825,6 +841,7 @@ impl LocalModelManager {
                         internal_port: running.internal_port,
                         disable_thinking: running.disable_thinking,
                         upstream_model_id: running.upstream_model_id.clone(),
+                        preserve_upstream_sampling: running.preserve_upstream_sampling,
                     });
                 }
                 *c_guard = None;
@@ -871,6 +888,46 @@ impl LocalModelManager {
             };
             self.record_error(&msg);
             return Err(CoreError::user(msg));
+        }
+
+        if matches!(settings.engine, LocalEngineKind::Basalt | LocalEngineKind::Strata) {
+            // 若当前进程尚未实测过该 Python，或上次探测未通过（用户可能已在终端补装依赖），启动前执行一次真实探测。
+            let needs_probe = !runtime_status.python_ready
+                || (!runtime_status.python_path.is_empty()
+                    && !has_cached_python_probe(
+                        settings.engine,
+                        Path::new(&runtime_status.python_path),
+                    ));
+            if needs_probe {
+                let engine_kind = settings.engine;
+                let server_path = match engine_kind {
+                    LocalEngineKind::Basalt => settings.basalt_server_path.clone(),
+                    LocalEngineKind::Strata => settings.strata_server_path.clone(),
+                    LocalEngineKind::LlamaCpp => String::new(),
+                };
+                let py_override = match engine_kind {
+                    LocalEngineKind::Basalt => settings.basalt_python_path.clone(),
+                    LocalEngineKind::Strata => settings.strata_python_path.clone(),
+                    LocalEngineKind::LlamaCpp => String::new(),
+                };
+                let probed = tokio::task::spawn_blocking(move || match engine_kind {
+                    LocalEngineKind::Basalt => {
+                        describe_external_basalt(Path::new(&server_path), &py_override, true)
+                            .map(|info| (info.python_path, info.python_ready, info.python_note))
+                    }
+                    LocalEngineKind::Strata => {
+                        describe_external_strata(Path::new(&server_path), &py_override, true)
+                            .map(|info| (info.python_path, info.python_ready, info.python_note))
+                    }
+                    LocalEngineKind::LlamaCpp => Ok((String::new(), true, String::new())),
+                })
+                .await;
+                if let Ok(Ok((py_path, py_ready, py_note))) = probed {
+                    runtime_status.python_path = py_path;
+                    runtime_status.python_ready = py_ready;
+                    runtime_status.python_note = py_note;
+                }
+            }
         }
 
         if matches!(settings.engine, LocalEngineKind::Basalt | LocalEngineKind::Strata)
@@ -975,12 +1032,14 @@ impl LocalModelManager {
             return Err(CoreError::user("本地模型托管已关闭。"));
         }
 
+        let preserve_upstream_sampling = spec.format == LocalModelFormat::BasaltConfig;
         match result {
             Ok((internal_port, upstream_model_id)) => {
                 if let Ok(mut c_guard) = self.child.lock()
                     && let Some(ref mut running) = *c_guard
                 {
                     running.upstream_model_id = upstream_model_id.clone();
+                    running.preserve_upstream_sampling = preserve_upstream_sampling;
                 }
                 let snap = {
                     let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
@@ -1008,6 +1067,7 @@ impl LocalModelManager {
                     internal_port,
                     disable_thinking: spec.disable_thinking,
                     upstream_model_id,
+                    preserve_upstream_sampling,
                 })
             }
             Err(err) => {
@@ -1288,7 +1348,7 @@ impl LocalModelManager {
             );
         }
 
-        if let Some(stdout) = child.stdout.take() {
+        let stdout_reader = child.stdout.take().map(|stdout| {
             let mgr = Arc::clone(self);
             std::thread::spawn(move || {
                 let reader = BufReader::new(stdout);
@@ -1298,8 +1358,8 @@ impl LocalModelManager {
                         mgr.ingest_engine_line(engine, trimmed, false);
                     }
                 }
-            });
-        }
+            })
+        });
         let stderr_reader = child.stderr.take().map(|stderr| {
             let mgr = Arc::clone(self);
             std::thread::spawn(move || {
@@ -1330,13 +1390,16 @@ impl LocalModelManager {
                 internal_port,
                 disable_thinking,
                 upstream_model_id: fallback_model_name.to_string(),
+                preserve_upstream_sampling: false,
                 _job: job,
+                stdout_reader,
                 stderr_reader,
             });
         }
 
         let health_url = format!("http://127.0.0.1:{internal_port}/health");
         let models_url = format!("http://127.0.0.1:{internal_port}/v1/models");
+        let status_url = format!("http://127.0.0.1:{internal_port}/v1/status");
         // 本机健康检查必须禁用系统代理，防止 Clash/v2rayN 等全局代理劫持 127.0.0.1。
         let client = reqwest::Client::builder()
             .no_proxy()
@@ -1345,13 +1408,14 @@ impl LocalModelManager {
         let deadline = Instant::now() + Duration::from_secs(timeout_secs);
         let mut last_logged_pct: Option<i64> = None;
         let mut lazy_idle_polls: u32 = 0;
+        let mut non_lazy_idle_polls: u32 = 0;
 
         while Instant::now() < deadline {
             if self.shutting_down.load(Ordering::SeqCst) {
                 return Err(CoreError::user("管理器正在退出，已停止本地模型。"));
             }
 
-            // 严格遵守全局锁序：先在 child 锁内取出已退出子进程并释放 child 锁，再等待 stderr 读取线程并锁 inner。
+            // 严格遵守全局锁序：先在 child 锁内取出已退出子进程并释放 child 锁，再等待 stdout/stderr 读取线程排空后锁 inner。
             let exited_info = {
                 let mut c_guard = self.child.lock().unwrap_or_else(|e| e.into_inner());
                 let status = match c_guard.as_mut() {
@@ -1359,18 +1423,23 @@ impl LocalModelManager {
                     None => return Err(CoreError::user("本地引擎已停止。")),
                 };
                 status.map(|st| {
-                    let reader = c_guard.take().and_then(|r| r.stderr_reader);
-                    (st, reader)
+                    let mut taken = c_guard.take();
+                    let out_reader = taken.as_mut().and_then(|r| r.stdout_reader.take());
+                    let err_reader = taken.and_then(|r| r.stderr_reader);
+                    (st, out_reader, err_reader)
                 })
             };
 
-            if let Some((status, reader)) = exited_info {
-                if let Some(handle) = reader {
-                    let _ = tokio::task::spawn_blocking(move || {
+            if let Some((status, out_reader, err_reader)) = exited_info {
+                let _ = tokio::task::spawn_blocking(move || {
+                    if let Some(handle) = out_reader {
                         let _ = handle.join();
-                    })
-                    .await;
-                }
+                    }
+                    if let Some(handle) = err_reader {
+                        let _ = handle.join();
+                    }
+                })
+                .await;
                 let diag = self
                     .inner
                     .lock()
@@ -1435,7 +1504,7 @@ impl LocalModelManager {
                                 }
                             }
 
-                            let ready = match (loaded, loading) {
+                            let mut ready = match (loaded, loading) {
                                 (Some(true), false) => true,
                                 (Some(false), false) if lazy_config && health_status == "ok" => {
                                     lazy_idle_polls += 1;
@@ -1447,6 +1516,51 @@ impl LocalModelManager {
                                     false
                                 }
                             };
+                            // 多模型 basalt_config.json 中若 models[0] 启动失败而其他模型成功，Basalt 不会预加载后续槽位，
+                            // 导致 /health 长期保持 200 {loaded:false, loading:false}；连续 12 次（约 3 秒）时查询 /v1/status 快速裁决。
+                            if !ready && !lazy_config && loaded == Some(false) && !loading && health_status == "ok" {
+                                non_lazy_idle_polls += 1;
+                                if non_lazy_idle_polls == 12 {
+                                    if let Ok(st_resp) = client.get(&status_url).send().await
+                                        && st_resp.status().is_success()
+                                        && let Ok(st_bytes) = st_resp.bytes().await
+                                        && let Ok(st_val) = serde_json::from_slice::<Value>(&st_bytes)
+                                    {
+                                        let startup_ready = st_val
+                                            .get("startup")
+                                            .and_then(|s| s.get("state"))
+                                            .and_then(Value::as_str)
+                                            == Some("ready");
+                                        let has_live_models = st_val
+                                            .get("models")
+                                            .and_then(Value::as_array)
+                                            .is_some_and(|arr| !arr.is_empty());
+                                        let failure_summary = extract_basalt_startup_failure(Some(&st_val));
+                                        if startup_ready {
+                                            if !has_live_models {
+                                                let detail = failure_summary.unwrap_or_else(|| {
+                                                    "配置中没有可启动的模型槽位。".to_string()
+                                                });
+                                                return Err(CoreError::user(format!(
+                                                    "Basalt 启动检查失败：{detail}"
+                                                )));
+                                            }
+                                            if let Some(warn_msg) = failure_summary {
+                                                self.push_log(
+                                                    "warning",
+                                                    format!(
+                                                        "Basalt 配置中有部分模型启动失败（{warn_msg}），将改用可用模型按需加载。"
+                                                    ),
+                                                );
+                                            }
+                                            ready = true;
+                                        }
+                                    }
+                                    non_lazy_idle_polls = 0;
+                                }
+                            } else {
+                                non_lazy_idle_polls = 0;
+                            }
                             if ready {
                                 let model_id = resolve_upstream_model_id(
                                     &client,
@@ -1519,7 +1633,12 @@ impl LocalModelManager {
             } else {
                 Some("CUDA 运行库缺失或显卡驱动不兼容：建议切回默认的 Vulkan 后端。")
             }
-        } else if lower.contains("sm_120") || lower.contains("blackwell") && lower.contains("require")
+        } else if (lower.contains("sm_120") || lower.contains("blackwell"))
+            && (lower.contains("require")
+                || lower.contains("unsupported")
+                || lower.contains("incompatible")
+                || lower.contains("compute capability")
+                || lower.contains("no kernel image"))
         {
             Some("Basalt 需要 NVIDIA Blackwell 架构显卡（如 RTX 50 系列 / compute capability 12.0+）。")
         } else if lower.contains("no module named") {
@@ -1536,8 +1655,8 @@ impl LocalModelManager {
         {
             inner.last_stderr_diag = line.to_string();
             None
-        } else if is_stderr && (lower.starts_with("[server] error:") || lower.contains("basalt crash:"))
-        {
+        } else if lower.starts_with("[server] error:") || lower.contains("basalt crash:") {
+            // Basalt 服务层的 [server] error: 与 basalt crash: 均打印在 stdout 而非 stderr，不按 is_stderr 门控。
             inner.last_stderr_diag = line.to_string();
             None
         } else {
@@ -1552,7 +1671,11 @@ impl LocalModelManager {
         // 只收录有诊断价值的输出，过滤刷屏进度点
         let noisy = line.starts_with("....") || lower.contains("slot print_timing");
         if !noisy {
-            let level = if is_stderr && (lower.contains("error") || lower.contains("failed")) {
+            let is_engine_stdout_error =
+                lower.starts_with("[server] error:") || lower.contains("basalt crash:");
+            let level = if is_engine_stdout_error
+                || (is_stderr && (lower.contains("error") || lower.contains("failed")))
+            {
                 "error"
             } else {
                 "info"
@@ -1831,6 +1954,24 @@ pub fn prepare_local_chat_payload_for_engine(
     upstream_model_id: &str,
     disable_thinking: bool,
 ) -> CoreResult<Vec<u8>> {
+    prepare_local_chat_payload_for_engine_opts(
+        raw_body,
+        engine,
+        upstream_model_id,
+        disable_thinking,
+        false,
+    )
+}
+
+/// 扩展版请求体适配：当 `preserve_upstream_sampling` 为 true（如用户自定义 `basalt_config.json`）时，
+/// 不自动注入默认 `repetition_penalty`，保留用户配置文件中的采样调优参数。
+pub fn prepare_local_chat_payload_for_engine_opts(
+    raw_body: &[u8],
+    engine: LocalEngineKind,
+    upstream_model_id: &str,
+    disable_thinking: bool,
+    preserve_upstream_sampling: bool,
+) -> CoreResult<Vec<u8>> {
     let mut val: Value = serde_json::from_slice(raw_body)
         .map_err(|_| CoreError::user("本地网关收到无效的 JSON 请求体。"))?;
     let Some(obj) = val.as_object_mut() else {
@@ -1864,7 +2005,7 @@ pub fn prepare_local_chat_payload_for_engine(
         LocalEngineKind::Basalt | LocalEngineKind::Strata => {
             if let Some(rp) = obj.remove("repeat_penalty") {
                 obj.entry("repetition_penalty").or_insert(rp);
-            } else if !obj.contains_key("repetition_penalty") {
+            } else if !preserve_upstream_sampling && !obj.contains_key("repetition_penalty") {
                 obj.insert("repetition_penalty".into(), json!(1.08));
             }
         }
@@ -1913,8 +2054,8 @@ pub fn prepare_local_chat_payload_for_engine(
     serde_json::to_vec(&val).map_err(|e| CoreError::Other(e.to_string()))
 }
 
-/// 当上游（如关闭了 `--grammar` 的 Basalt 配置）拒绝 `json_schema` 返回 400 时，降级回 `json_object` 或移除约束重试。
-fn downgrade_response_format_payload(payload: &[u8]) -> Option<Vec<u8>> {
+/// 当上游（如关闭了 `--grammar` 的 Basalt 配置）拒绝 `json_schema` / `json_object` 返回 400 时，逐步降级重试。
+pub fn downgrade_response_format_payload(payload: &[u8]) -> Option<Vec<u8>> {
     let mut val: Value = serde_json::from_slice(payload).ok()?;
     let obj = val.as_object_mut()?;
     let rf_type = obj
@@ -2079,11 +2220,12 @@ async fn handle_http_connection(mgr: Arc<LocalModelManager>, mut stream: TcpStre
                 }
             };
 
-            let prepared_body = match prepare_local_chat_payload_for_engine(
+            let prepared_body = match prepare_local_chat_payload_for_engine_opts(
                 &req.body,
                 ready.engine,
                 &ready.upstream_model_id,
                 ready.disable_thinking,
+                ready.preserve_upstream_sampling,
             ) {
                 Ok(b) => b,
                 Err(err) => {
@@ -2107,10 +2249,15 @@ async fn handle_http_connection(mgr: Arc<LocalModelManager>, mut stream: TcpStre
                 "http://127.0.0.1:{}/v1/chat/completions",
                 ready.internal_port
             );
+            // Basalt（尤其是 lazy:true 配置）与 Strata 的首条推理可能触发大模型冷加载，转发超时对齐 300 秒。
+            let forward_timeout_secs = match ready.engine {
+                LocalEngineKind::Basalt | LocalEngineKind::Strata => MOE_STARTUP_TIMEOUT_SECS,
+                LocalEngineKind::LlamaCpp => 180,
+            };
             // 禁用系统代理，避免全局代理软件拦截发往内部推理引擎的回环请求。
             let client = match reqwest::Client::builder()
                 .no_proxy()
-                .timeout(Duration::from_secs(180))
+                .timeout(Duration::from_secs(forward_timeout_secs))
                 .build()
             {
                 Ok(c) => c,
@@ -2131,106 +2278,19 @@ async fn handle_http_connection(mgr: Arc<LocalModelManager>, mut stream: TcpStre
                 }
             };
 
-            let mut send_result = client
-                .post(&forward_url)
-                .header("Content-Type", "application/json")
-                .body(prepared_body.clone())
-                .send()
-                .await;
-
-            // 若上游因未开启 grammar 等原因拒绝 json_schema 返回 400，自动降级 response_format 重试一次。
-            if let Ok(resp) = send_result {
-                let first_status = resp.status();
-                let first_bytes = match resp.bytes().await {
-                    Ok(b) => b,
-                    Err(err) => {
-                        let msg = format!(
-                            "读取本地 {} 响应失败：{err}",
-                            ready.engine.short_name()
-                        );
-                        mgr.push_log("error", msg.clone());
-                        let body = serde_json::to_vec(&json!({
-                            "error": { "message": msg, "type": "local_gateway_error" }
-                        }))
-                        .unwrap_or_default();
-                        let _ = write_http_response(
-                            &mut stream,
-                            502,
-                            "Bad Gateway",
-                            "application/json",
-                            &body,
-                        )
-                        .await;
-                        return;
-                    }
-                };
-                let first_lower = String::from_utf8_lossy(&first_bytes).to_ascii_lowercase();
-                let should_downgrade = first_status == reqwest::StatusCode::BAD_REQUEST
-                    && (first_lower.contains("grammar")
-                        || first_lower.contains("response_format")
-                        || first_lower.contains("json_schema"));
-                if should_downgrade
-                    && let Some(fallback_body) = downgrade_response_format_payload(&prepared_body)
-                {
-                    mgr.push_log(
-                        "warning",
-                        format!(
-                            "{} 不支持当前 json_schema 约束，已自动降级 response_format 重试。",
-                            ready.engine.short_name()
-                        ),
-                    );
-                    send_result = client
-                        .post(&forward_url)
-                        .header("Content-Type", "application/json")
-                        .body(fallback_body)
-                        .send()
-                        .await;
-                } else {
-                    finish_forwarded_response(
-                        &mgr,
-                        &mut stream,
-                        started,
-                        first_status,
-                        first_bytes.to_vec(),
-                    )
-                    .await;
-                    return;
-                }
-            }
-
-            match send_result {
-                Ok(resp) => {
-                    let status = resp.status();
-                    let resp_bytes = match resp.bytes().await {
-                        Ok(b) => b.to_vec(),
-                        Err(err) => {
-                            let msg = format!(
-                                "读取本地 {} 响应失败：{err}",
-                                ready.engine.short_name()
-                            );
-                            mgr.push_log("error", msg.clone());
-                            let body = serde_json::to_vec(&json!({
-                                "error": { "message": msg, "type": "local_gateway_error" }
-                            }))
-                            .unwrap_or_default();
-                            let _ = write_http_response(
-                                &mut stream,
-                                502,
-                                "Bad Gateway",
-                                "application/json",
-                                &body,
-                            )
-                            .await;
-                            return;
-                        }
-                    };
+            match forward_chat_with_downgrade(
+                &client,
+                &forward_url,
+                prepared_body,
+                ready.engine,
+                &mgr,
+            )
+            .await
+            {
+                Ok((status, resp_bytes)) => {
                     finish_forwarded_response(&mgr, &mut stream, started, status, resp_bytes).await;
                 }
-                Err(err) => {
-                    let msg = format!(
-                        "连接本地 {} 服务失败：{err}",
-                        ready.engine.short_name()
-                    );
+                Err(msg) => {
                     mgr.push_log("error", msg.clone());
                     let body = serde_json::to_vec(&json!({
                         "error": { "message": msg, "type": "local_gateway_error" }
@@ -2500,4 +2560,247 @@ async fn write_http_response(
     stream.write_all(header.as_bytes()).await?;
     stream.write_all(body).await?;
     stream.flush().await
+}
+
+/// 向上游推理服务转发 `/v1/chat/completions`；若上游因关闭 grammar 等原因拒绝当前 `response_format`
+/// 并返回 400，则按 `json_schema -> json_object -> 移除 response_format` 逐步降级重试。
+async fn forward_chat_with_downgrade(
+    client: &reqwest::Client,
+    forward_url: &str,
+    prepared_body: Vec<u8>,
+    engine: LocalEngineKind,
+    mgr: &LocalModelManager,
+) -> Result<(reqwest::StatusCode, Vec<u8>), String> {
+    let mut current_body = prepared_body;
+    loop {
+        let resp = client
+            .post(forward_url)
+            .header("Content-Type", "application/json")
+            .body(current_body.clone())
+            .send()
+            .await
+            .map_err(|err| format!("连接本地 {} 服务失败：{err}", engine.short_name()))?;
+        let status = resp.status();
+        let resp_bytes = resp
+            .bytes()
+            .await
+            .map(|b| b.to_vec())
+            .map_err(|err| format!("读取本地 {} 响应失败：{err}", engine.short_name()))?;
+
+        let resp_lower = String::from_utf8_lossy(&resp_bytes).to_ascii_lowercase();
+        let should_downgrade = status == reqwest::StatusCode::BAD_REQUEST
+            && (resp_lower.contains("grammar")
+                || resp_lower.contains("response_format")
+                || resp_lower.contains("json_schema")
+                || resp_lower.contains("json_object"));
+        if should_downgrade
+            && let Some(fallback_body) = downgrade_response_format_payload(&current_body)
+        {
+            mgr.push_log(
+                "warning",
+                format!(
+                    "{} 不支持当前 response_format 约束，已自动降级重试。",
+                    engine.short_name()
+                ),
+            );
+            current_body = fallback_body;
+            continue;
+        }
+        return Ok((status, resp_bytes));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::local_model::catalog::fallback_local_catalog;
+    use std::sync::atomic::AtomicUsize;
+
+    fn test_default_settings() -> LocalModelSettings {
+        serde_json::from_str("{}").unwrap()
+    }
+
+    #[test]
+    fn basalt_stdout_diagnostics_and_sm120_guard() {
+        let settings = test_default_settings();
+        let mgr = LocalModelManager::new(
+            settings,
+            fallback_local_catalog(),
+            PathBuf::from("."),
+        );
+
+        // Basalt 的 [server] error: 与 basalt crash: 输出在 stdout（is_stderr = false），必须被捕获且标为 error。
+        mgr.ingest_engine_line(
+            LocalEngineKind::Basalt,
+            "[server] error: failed to open model weights",
+            false,
+        );
+        {
+            let inner = mgr.inner.lock().unwrap();
+            assert_eq!(
+                inner.last_stderr_diag,
+                "[server] error: failed to open model weights"
+            );
+            let last_log = inner.logs.back().unwrap();
+            assert_eq!(last_log.level, "error");
+        }
+
+        // 普通信息行提及 sm_120 不应误判为显卡架构不兼容错误。
+        mgr.clear_logs();
+        {
+            let mut inner = mgr.inner.lock().unwrap();
+            inner.last_stderr_diag.clear();
+        }
+        mgr.ingest_engine_line(
+            LocalEngineKind::Basalt,
+            "CUDA backend initialized on target sm_120",
+            false,
+        );
+        {
+            let inner = mgr.inner.lock().unwrap();
+            assert!(inner.last_stderr_diag.is_empty());
+            assert_eq!(inner.logs.back().unwrap().level, "info");
+        }
+
+        // 真正的不兼容提示应被转译为中文诊断。
+        mgr.ingest_engine_line(
+            LocalEngineKind::Basalt,
+            "fatal: this build requires sm_120 (Blackwell)",
+            true,
+        );
+        {
+            let inner = mgr.inner.lock().unwrap();
+            assert!(inner.last_stderr_diag.contains("Blackwell"));
+        }
+    }
+
+    #[test]
+    fn mock_http_two_step_response_format_downgrade_and_model_resolution() {
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        rt.block_on(async {
+            let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let port = listener.local_addr().unwrap().port();
+            let attempts = Arc::new(AtomicUsize::new(0));
+            let attempts_srv = Arc::clone(&attempts);
+
+            let server_task = tokio::spawn(async move {
+                loop {
+                    let Ok((mut sock, _)) = listener.accept().await else {
+                        break;
+                    };
+                    let Ok(req) = read_http_request(&mut sock).await else {
+                        continue;
+                    };
+                    if req.method == "GET" && req.path == "/v1/models" {
+                        let body = br#"{"object":"list","data":[{"id":"Qwen4-35B-NVFP4"}]}"#;
+                        let _ = write_http_response(&mut sock, 200, "OK", "application/json", body)
+                            .await;
+                        continue;
+                    }
+                    if req.method == "POST" && req.path == "/v1/chat/completions" {
+                        let step = attempts_srv.fetch_add(1, Ordering::SeqCst) + 1;
+                        let body_val: Value = serde_json::from_slice(&req.body).unwrap();
+                        let rf_type = body_val
+                            .get("response_format")
+                            .and_then(|v| v.get("type"))
+                            .and_then(Value::as_str)
+                            .map(str::to_string);
+                        match step {
+                            1 => {
+                                assert_eq!(rf_type.as_deref(), Some("json_schema"));
+                                let err_body =
+                                    br#"{"error":{"message":"json_schema requires grammar"}}"#;
+                                let _ = write_http_response(
+                                    &mut sock,
+                                    400,
+                                    "Bad Request",
+                                    "application/json",
+                                    err_body,
+                                )
+                                .await;
+                            }
+                            2 => {
+                                assert_eq!(rf_type.as_deref(), Some("json_object"));
+                                let err_body =
+                                    br#"{"error":{"message":"json_object requires grammar"}}"#;
+                                let _ = write_http_response(
+                                    &mut sock,
+                                    400,
+                                    "Bad Request",
+                                    "application/json",
+                                    err_body,
+                                )
+                                .await;
+                            }
+                            _ => {
+                                assert!(rf_type.is_none());
+                                assert_eq!(body_val["model"], "Qwen4-35B-NVFP4");
+                                let ok_body = r#"{"choices":[{"message":{"content":"{\"translations\":[\"你好\"]}"}}]}"#.as_bytes();
+                                let _ = write_http_response(
+                                    &mut sock,
+                                    200,
+                                    "OK",
+                                    "application/json",
+                                    ok_body,
+                                )
+                                .await;
+                                break;
+                            }
+                        }
+                    }
+                }
+            });
+
+            let client = reqwest::Client::builder()
+                .no_proxy()
+                .timeout(Duration::from_secs(5))
+                .build()
+                .unwrap();
+
+            // 1. 验证 resolve_upstream_model_id 从 /v1/models 回退解析模型名
+            let models_url = format!("http://127.0.0.1:{port}/v1/models");
+            let resolved =
+                resolve_upstream_model_id(&client, &models_url, None, "fallback-model").await;
+            assert_eq!(resolved, "Qwen4-35B-NVFP4");
+
+            // 2. 验证两级降级：json_schema (400) -> json_object (400) -> 无 response_format (200)
+            let raw_req = serde_json::to_vec(&json!({
+                "model": LOCAL_MODEL_ID,
+                "messages": [
+                    { "role": "system", "content": "Return JSON with {\"translations\":[...]}" },
+                    { "role": "user", "content": "{\"texts\":[\"Hello\"]}" }
+                ],
+                "response_format": { "type": "json_object" }
+            }))
+            .unwrap();
+            let prepared = prepare_local_chat_payload_for_engine_opts(
+                &raw_req,
+                LocalEngineKind::Basalt,
+                &resolved,
+                true,
+                true,
+            )
+            .unwrap();
+            let mgr = LocalModelManager::new(
+                test_default_settings(),
+                fallback_local_catalog(),
+                PathBuf::from("."),
+            );
+            let forward_url = format!("http://127.0.0.1:{port}/v1/chat/completions");
+            let (status, resp_bytes) = forward_chat_with_downgrade(
+                &client,
+                &forward_url,
+                prepared,
+                LocalEngineKind::Basalt,
+                &mgr,
+            )
+            .await
+            .unwrap();
+            assert_eq!(status.as_u16(), 200);
+            assert_eq!(attempts.load(Ordering::SeqCst), 3);
+            assert!(String::from_utf8_lossy(&resp_bytes).contains("你好"));
+
+            let _ = server_task.await;
+        });
+    }
 }
