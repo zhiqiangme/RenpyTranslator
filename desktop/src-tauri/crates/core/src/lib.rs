@@ -4,6 +4,7 @@ pub mod error;
 pub mod fs_guard;
 pub mod install;
 pub mod local_model;
+pub mod pretranslate;
 pub mod process;
 pub mod providers;
 pub mod regex_check;

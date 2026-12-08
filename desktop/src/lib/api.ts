@@ -1,14 +1,21 @@
 import { invoke } from '@tauri-apps/api/core';
 import type {
   ApiTestResult,
+  AutoBatchResult,
   BackupEntry,
   BootstrapPayload,
   CacheStats,
   CatalogRefreshResult,
+  ChunkDetail,
   CloseWindowResult,
+  CommitDraftResult,
   ConfigFormInput,
   ConfigView,
+  DraftEntryInput,
   DroppedItem,
+  ExportChunksResult,
+  ExportPackOptions,
+  ExportPackResult,
   FetchModelsInput,
   InstallInput,
   InstallResult,
@@ -18,6 +25,8 @@ import type {
   LocalModelSettings,
   ModelOption,
   ParamsView,
+  ParsePreview,
+  PretranslateSessionView,
   ReleaseInfo,
   RestoreBackupResult,
   RuntimeBackend,
@@ -98,6 +107,87 @@ export const api = {
   localClearLogs: () => invoke<LocalModelPageSnapshot>('local_clear_logs'),
   localOpenDir: (kind: 'models' | 'runtime') => invoke<void>('local_open_dir', { kind }),
   localExitApp: () => invoke<void>('local_exit_app'),
+
+  pretranslateGetSession: (root: string) =>
+    invoke<PretranslateSessionView>('pretranslate_get_session', { root }),
+  pretranslateExtract: (
+    root: string,
+    includeAlreadyTranslated: boolean,
+    chunkSize: number
+  ) =>
+    invoke<PretranslateSessionView>('pretranslate_extract', {
+      root,
+      includeAlreadyTranslated,
+      chunkSize,
+    }),
+  pretranslateImportQueueFile: (root: string, filePath: string, chunkSize: number) =>
+    invoke<PretranslateSessionView>('pretranslate_import_queue_file', {
+      root,
+      filePath,
+      chunkSize,
+    }),
+  pretranslateImportGameCacheQueue: (root: string, chunkSize: number) =>
+    invoke<PretranslateSessionView>('pretranslate_import_game_cache_queue', {
+      root,
+      chunkSize,
+    }),
+  pretranslateSetChunkSize: (root: string, chunkSize: number) =>
+    invoke<PretranslateSessionView>('pretranslate_set_chunk_size', { root, chunkSize }),
+  pretranslateResetSession: (root: string, clearDraft: boolean) =>
+    invoke<PretranslateSessionView>('pretranslate_reset_session', { root, clearDraft }),
+  pretranslateGetChunkDetail: (root: string, chunkIndex: number) =>
+    invoke<ChunkDetail>('pretranslate_get_chunk_detail', { root, chunkIndex }),
+  pretranslateBuildPrompt: (
+    root: string,
+    chunkIndex: number,
+    onlyIndices: number[] | null,
+    onlyUntranslated: boolean
+  ) =>
+    invoke<string>('pretranslate_build_prompt', {
+      root,
+      chunkIndex,
+      onlyIndices,
+      onlyUntranslated,
+    }),
+  pretranslateExportChunks: (
+    root: string,
+    outputDir: string,
+    chunkIndex: number | null,
+    format: 'txt' | 'json'
+  ) =>
+    invoke<ExportChunksResult>('pretranslate_export_chunks', {
+      root,
+      outputDir,
+      chunkIndex,
+      format,
+    }),
+  pretranslatePreviewImport: (root: string, chunkIndex: number, rawText: string) =>
+    invoke<ParsePreview>('pretranslate_preview_import', { root, chunkIndex, rawText }),
+  pretranslatePreviewImportFile: (root: string, chunkIndex: number, filePath: string) =>
+    invoke<ParsePreview>('pretranslate_preview_import_file', {
+      root,
+      chunkIndex,
+      filePath,
+    }),
+  pretranslateCommitDraft: (root: string, entries: DraftEntryInput[]) =>
+    invoke<CommitDraftResult>('pretranslate_commit_draft', { root, entries }),
+  pretranslateExportPack: (root: string, options: ExportPackOptions) =>
+    invoke<ExportPackResult>('pretranslate_export_pack', { root, options }),
+  pretranslateAutoBatch: (
+    root: string,
+    form: ConfigFormInput,
+    onlyChunkIndex: number | null
+  ) =>
+    invoke<AutoBatchResult>('pretranslate_auto_batch', {
+      root,
+      form,
+      onlyChunkIndex,
+    }),
+  pretranslateCancelAutoBatch: () => invoke<boolean>('pretranslate_cancel_auto_batch'),
+  pretranslateReadSkill: () => invoke<string>('pretranslate_read_skill'),
+  pretranslateExportSkill: (targetDir: string) =>
+    invoke<string>('pretranslate_export_skill', { targetDir }),
+  pretranslateOpenDir: (path: string) => invoke<void>('pretranslate_open_dir', { path }),
 };
 
 export function errorMessage(err: unknown): string {

@@ -477,8 +477,15 @@ pub fn openai_text(response: &Value) -> CoreResult<String> {
     Ok(text)
 }
 
-/// 发送一条 Hello 翻译测试请求，验证服务商连接、鉴权与模组要求的 JSON 响应格式，并返回测试译文。
-pub async fn test_connection(config: &Map<String, Value>) -> CoreResult<String> {
+/// 向已配置的翻译接口批量发送文本数组，返回与输入等长的译文数组。
+/// 同时兼容 Anthropic `/messages`、OpenAI 兼容 `/chat/completions` 以及本机回环免密钥网关。
+pub async fn translate_texts_batch(
+    config: &Map<String, Value>,
+    texts: &[String],
+) -> CoreResult<Vec<String>> {
+    if texts.is_empty() {
+        return Ok(Vec::new());
+    }
     let url = endpoint(&read_string(config, "base_url")?)?;
     let parsed = Url::parse(&url).map_err(|_| CoreError::user("API 地址无效。"))?;
     let host = parsed.host_str().unwrap_or("");
@@ -507,7 +514,8 @@ pub async fn test_connection(config: &Map<String, Value>) -> CoreResult<String> 
         .user_agent(format!("RenpyTranslator/{}", manager_version()))
         .build()?;
 
-    const USER_CONTENT: &str = r#"{"texts":["Hello"]}"#;
+    let user_content = serde_json::to_string(&json!({ "texts": texts }))
+        .map_err(|e| CoreError::Other(e.to_string()))?;
     let mut req = client
         .post(&url)
         .header(CONTENT_TYPE, "application/json");
@@ -516,7 +524,7 @@ pub async fn test_connection(config: &Map<String, Value>) -> CoreResult<String> 
         req = req
             .header("x-api-key", &api_key)
             .header("anthropic-version", ANTHROPIC_VERSION);
-        anthropic_payload(config, USER_CONTENT)?
+        anthropic_payload(config, &user_content)?
     } else {
         if !api_key.trim().is_empty() {
             req = req.header(AUTHORIZATION, format!("Bearer {api_key}"));
@@ -527,7 +535,7 @@ pub async fn test_connection(config: &Map<String, Value>) -> CoreResult<String> 
             "messages".into(),
             json!([
                 { "role": "system", "content": read_string(config, "system_prompt")? },
-                { "role": "user", "content": USER_CONTENT }
+                { "role": "user", "content": user_content }
             ]),
         );
         if let Some(temp) = config.get("temperature") {
@@ -592,14 +600,26 @@ pub async fn test_connection(config: &Map<String, Value>) -> CoreResult<String> 
         .get("translations")
         .and_then(Value::as_array)
         .ok_or_else(format_err)?;
-    if translations.len() != 1 {
+    if translations.len() != texts.len() {
         return Err(format_err());
     }
-    let sample = translations[0]
-        .as_str()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .ok_or_else(format_err)?;
 
-    Ok(sample.to_string())
+    let mut out = Vec::with_capacity(texts.len());
+    for item in translations {
+        let s = item
+            .as_str()
+            .map(str::trim)
+            .filter(|v| !v.is_empty())
+            .ok_or_else(format_err)?;
+        out.push(s.to_string());
+    }
+    Ok(out)
+}
+
+/// 发送一条 Hello 翻译测试请求，验证服务商连接、鉴权与模组要求的 JSON 响应格式，并返回测试译文。
+pub async fn test_connection(config: &Map<String, Value>) -> CoreResult<String> {
+    let mut results = translate_texts_batch(config, &[String::from("Hello")]).await?;
+    results
+        .pop()
+        .ok_or_else(|| CoreError::user("连接成功，但响应不是模组要求的 translations JSON 数组。"))
 }

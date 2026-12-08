@@ -61,6 +61,7 @@ pub struct AppState {
     pub busy: AtomicBool,
     pub net_cancel: Mutex<Option<(u64, tokio::sync::watch::Sender<bool>)>>,
     pub local_download_cancel: Mutex<Option<(u64, tokio::sync::watch::Sender<bool>)>>,
+    pub pretranslate_batch_cancel: Mutex<Option<(u64, tokio::sync::watch::Sender<bool>)>>,
     pub local_manager: Arc<LocalModelManager>,
     pub inner: Mutex<BackendState>,
 }
@@ -272,7 +273,7 @@ fn config_view_from_map(obj: &Map<String, Value>) -> ConfigView {
     }
 }
 
-fn build_validated_config(
+pub(crate) fn build_validated_config(
     loaded_root: &str,
     base_config: &Map<String, Value>,
     input: &ConfigFormInput,

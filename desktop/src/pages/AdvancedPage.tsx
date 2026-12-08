@@ -97,11 +97,12 @@ export function AdvancedPage({
   const tempInvalid = !isValidTemperature(params.temperature);
 
   return (
-    <div className="space-y-5">
-      <PageHeader
-        title="高级设置"
-        subtitle="翻译调优参数，改动后点击保存写入游戏目录"
-      />
+    <div className="min-h-full flex flex-col">
+      <div className="max-w-[820px] w-full px-8 pt-7 pb-6 space-y-5 flex-1">
+        <PageHeader
+          title="高级设置"
+          subtitle="翻译调优参数，改动后点击保存写入游戏目录"
+        />
 
       <GameContextBar
         loadedRoot={loadedRoot}
@@ -306,29 +307,33 @@ export function AdvancedPage({
           </Hint>
         </div>
       </Card>
+      </div>
 
-      <div className="flex flex-wrap items-center justify-between gap-2.5 pt-0.5">
-        <div className="flex flex-wrap items-center gap-2.5">
-          <Button
-            variant="primary"
-            disabled={busy || !hasGame}
-            loading={busyTask === 'save-config'}
-            title={!hasGame ? '请先在「游戏管理」读取目标游戏目录' : undefined}
-            onClick={onSave}
-          >
-            <Save className="h-3.5 w-3.5" />
-            保存配置
-          </Button>
-          <Button
-            disabled={busy}
-            loading={busyTask === 'restore-defaults'}
-            onClick={onRestoreDefaults}
-          >
-            <RotateCcw className="h-3.5 w-3.5" />
-            恢复翻译参数默认值
-          </Button>
+      {/* 底部悬浮操作栏：随滚动视口常驻底部，无需翻到最下方即可保存或恢复默认设置 */}
+      <div className="sticky bottom-0 z-20 w-full bg-[var(--canvas)]/92 backdrop-blur-md border-t border-[var(--border)] shadow-[0_-6px_18px_-10px_rgba(0,0,0,0.35)]">
+        <div className="max-w-[820px] w-full px-8 py-3 flex flex-wrap items-center justify-between gap-2.5">
+          <div className="flex flex-wrap items-center gap-2.5">
+            <Button
+              variant="primary"
+              disabled={busy || !hasGame}
+              loading={busyTask === 'save-config'}
+              title={!hasGame ? '请先在「游戏管理」读取目标游戏目录' : undefined}
+              onClick={onSave}
+            >
+              <Save className="h-3.5 w-3.5" />
+              保存配置
+            </Button>
+            <Button
+              disabled={busy}
+              loading={busyTask === 'restore-defaults'}
+              onClick={onRestoreDefaults}
+            >
+              <RotateCcw className="h-3.5 w-3.5" />
+              恢复翻译参数默认值
+            </Button>
+          </div>
+          <UnsavedChangesHint dirty={dirty} disabled={busy} onDiscard={onDiscard} />
         </div>
-        <UnsavedChangesHint dirty={dirty} disabled={busy} onDiscard={onDiscard} />
       </div>
     </div>
   );

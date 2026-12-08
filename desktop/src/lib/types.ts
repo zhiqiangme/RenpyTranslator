@@ -1,4 +1,11 @@
-export type PageId = 'games' | 'api' | 'local' | 'advanced' | 'update' | 'data';
+export type PageId =
+  | 'games'
+  | 'api'
+  | 'local'
+  | 'pretranslate'
+  | 'advanced'
+  | 'update'
+  | 'data';
 
 export const LOCAL_PROVIDER_ID = '__local_managed__';
 export const LOCAL_MODEL_ID = 'local-managed';
@@ -37,7 +44,15 @@ export type BusyTask =
   | 'local-remove-model'
   | 'local-start'
   | 'local-stop'
-  | 'local-test';
+  | 'local-test'
+  | 'pretranslate-extract'
+  | 'pretranslate-import-queue'
+  | 'pretranslate-export-chunks'
+  | 'pretranslate-parse'
+  | 'pretranslate-commit'
+  | 'pretranslate-export-pack'
+  | 'pretranslate-auto-batch'
+  | 'pretranslate-skill';
 
 export interface ThemeState {
   mode: ThemeMode;
@@ -421,4 +436,149 @@ export interface ScanModelsResult {
   added_count: number;
   total_found: number;
   snapshot: LocalModelPageSnapshot;
+}
+
+// ─── 离线预译文工作台相关类型 ─────────────────────────────────────────────────
+
+export interface ExtractStats {
+  disk_rpy_files: number;
+  rpa_files_scanned: number;
+  rpa_rpy_files: number;
+  rpyc_files_found: number;
+  rpyc_only: boolean;
+  characters_found: number;
+  total_candidates: number;
+  skipped_existing: number;
+  queued_count: number;
+  warnings: string[];
+}
+
+export interface QueueItem {
+  index: number;
+  source: string;
+  kind: string;
+  speaker: string;
+  speaker_name: string;
+  file: string;
+  line: number;
+  label: string;
+}
+
+export interface ChunkSummary {
+  chunk_index: number;
+  start_index: number;
+  end_index: number;
+  total: number;
+  translated: number;
+  warning_count: number;
+  file_hint: string;
+  status: 'empty' | 'partial' | 'done' | 'warning' | string;
+}
+
+export interface PretranslateSessionView {
+  exists: boolean;
+  game_root: string;
+  game_name: string;
+  workspace_dir: string;
+  chunk_size: number;
+  include_already_translated: boolean;
+  extracted_at: string;
+  stats: ExtractStats;
+  detected_characters: string[];
+  protected_names: string[];
+  total_items: number;
+  translated_count: number;
+  draft_total_count: number;
+  game_pretranslated_count: number;
+  game_cache_count: number;
+  default_pack_root: string;
+  chunks: ChunkSummary[];
+}
+
+export interface QualityWarning {
+  code: string;
+  severity: 'error' | 'warning' | string;
+  message: string;
+}
+
+export interface ChunkItemView extends QueueItem {
+  translation: string;
+  warnings: QualityWarning[];
+}
+
+export interface ChunkDetail {
+  chunk_index: number;
+  start_index: number;
+  end_index: number;
+  items: ChunkItemView[];
+}
+
+export interface ParsedEntry {
+  index: number;
+  source: string;
+  speaker_name: string;
+  file: string;
+  translation: string;
+  warnings: QualityWarning[];
+}
+
+export interface ParsePreview {
+  detected_format: string;
+  format_note: string;
+  entries: ParsedEntry[];
+  missing_indices: number[];
+  out_of_range_indices: number[];
+  error_count: number;
+  warning_count: number;
+  valid_count: number;
+}
+
+export interface DraftEntryInput {
+  source: string;
+  translation: string;
+}
+
+export interface CommitDraftResult {
+  saved_count: number;
+  skipped_empty_count: number;
+  session: PretranslateSessionView;
+}
+
+export interface ExportChunksResult {
+  output_dir: string;
+  files: string[];
+  exported_chunks: number;
+  exported_items: number;
+}
+
+export interface ExportPackOptions {
+  custom_output_dir: string | null;
+  merge_existing_pretranslated: boolean;
+  merge_existing_cache: boolean;
+}
+
+export interface ExportPackResult {
+  output_dir: string;
+  jsonl_path: string;
+  total_entries: number;
+  draft_entries: number;
+  merged_existing_entries: number;
+}
+
+export interface PretranslateBatchProgress {
+  completed_items: number;
+  total_items: number;
+  current_batch: number;
+  total_batches: number;
+  saved_in_run: number;
+  failed_items: number;
+  message: string;
+}
+
+export interface AutoBatchResult {
+  cancelled: boolean;
+  translated_in_run: number;
+  failed_in_run: number;
+  last_error: string;
+  session: PretranslateSessionView;
 }

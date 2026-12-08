@@ -1502,3 +1502,351 @@ fn local_model_catalog_hardware_scanner_and_gateway_contracts() {
         let _ = server_task.await;
     });
 }
+
+/// 构造标准 RPA-3.0 归档（含 protocol 2 Pickle 索引、XOR 混淆与可选字节前缀），供纯 Rust 解包测试。
+fn build_test_rpa3(entries: &[(&str, &[u8], &[u8])], key: u32) -> Vec<u8> {
+    use flate2::Compression;
+    use flate2::write::ZlibEncoder;
+    use std::io::Write;
+
+    let mut out = vec![0u8; 34]; // 头部占位 "RPA-3.0 <16hex> <8hex>\n"
+    let mut index_records: Vec<(&str, u64, u64, &[u8])> = Vec::new();
+
+    for (name, prefix, body) in entries {
+        let offset = out.len() as u64;
+        out.extend_from_slice(body);
+        index_records.push((name, offset, body.len() as u64, prefix));
+    }
+
+    let index_offset = out.len() as u64;
+
+    // 手工拼装 Python Pickle protocol 2 字典：{name: [(offset^key, length^key, prefix)]}
+    let mut pkl = Vec::<u8>::new();
+    pkl.extend_from_slice(&[0x80, 0x02]); // PROTO 2
+    pkl.push(b'}'); // EMPTY_DICT
+    pkl.push(b'('); // MARK for SETITEMS
+    for (name, offset, length, prefix) in index_records {
+        // key: BINUNICODE
+        pkl.push(b'X');
+        pkl.extend_from_slice(&(name.len() as u32).to_le_bytes());
+        pkl.extend_from_slice(name.as_bytes());
+        // value: list of 1 tuple
+        pkl.push(b']'); // EMPTY_LIST
+        // tuple: (offset ^ key, length ^ key, prefix via _codecs.encode)
+        let obf_off = (offset ^ u64::from(key)) as u32;
+        let obf_len = (length ^ u64::from(key)) as u32;
+        pkl.push(b'J');
+        pkl.extend_from_slice(&(obf_off as i32).to_le_bytes());
+        pkl.push(b'J');
+        pkl.extend_from_slice(&(obf_len as i32).to_le_bytes());
+        // prefix via _codecs.encode(u"...", "latin1")
+        pkl.extend_from_slice(b"c_codecs\nencode\n");
+        pkl.push(b'X');
+        let latin_str: String = prefix.iter().map(|&b| char::from(b)).collect();
+        pkl.extend_from_slice(&(latin_str.len() as u32).to_le_bytes());
+        pkl.extend_from_slice(latin_str.as_bytes());
+        pkl.push(b'X');
+        pkl.extend_from_slice(&6u32.to_le_bytes());
+        pkl.extend_from_slice(b"latin1");
+        pkl.push(0x86); // TUPLE2
+        pkl.push(b'R'); // REDUCE
+        pkl.push(0x87); // TUPLE3
+        pkl.push(b'a'); // APPEND
+    }
+    pkl.push(b'u'); // SETITEMS
+    pkl.push(b'.'); // STOP
+
+    let mut enc = ZlibEncoder::new(Vec::new(), Compression::default());
+    enc.write_all(&pkl).unwrap();
+    let compressed = enc.finish().unwrap();
+    out.extend_from_slice(&compressed);
+
+    let header = format!("RPA-3.0 {:016x} {:08x}\n", index_offset, key);
+    assert_eq!(header.len(), 34);
+    out[..34].copy_from_slice(header.as_bytes());
+    out
+}
+
+#[test]
+fn pretranslate_rpa_extract_prompt_parse_guardrails_and_pack_export() {
+    use flate2::Compression;
+    use flate2::write::ZlibEncoder;
+    use renpy_translator_core::config::default_config;
+    use renpy_translator_core::install::merge_translations;
+    use renpy_translator_core::pretranslate::export::ExportPackOptions;
+    use renpy_translator_core::pretranslate::parser::{parse_and_validate, validate_entry};
+    use renpy_translator_core::pretranslate::rpa::read_rpa_scripts;
+    use renpy_translator_core::pretranslate::{
+        DraftEntryInput, build_prompt_for_chunk, commit_draft_entries, export_chunks,
+        export_standalone_pack, extract_and_save_session, get_chunk_detail,
+        import_queue_file_into_session, load_session_view,
+    };
+    use std::io::Write;
+
+    let tmp = TempDirGuard::new("pretranslate");
+    let paths = test_paths(tmp.path());
+
+    // 1. 构造含磁盘 .rpy + RPA-3.0 封包 + 已有 pretranslated/cache 的模拟游戏
+    let game_root = tmp.path().join("DemoNovel");
+    let game_dir = game_root.join("game");
+    let data_dir = game_dir.join("live_translator");
+    fs::create_dir_all(&data_dir).unwrap();
+    fs::create_dir_all(game_root.join("renpy")).unwrap();
+    fs::create_dir_all(game_dir.join("tl").join("chinese")).unwrap();
+
+    // 磁盘脚本：screens.rpy（最高优先级）+ zz_live_translator.rpy（必须跳过）+ tl/（必须跳过）
+    fs::write(
+        game_dir.join("screens.rpy"),
+        r#"
+screen main_menu():
+    textbutton "Start Adventure"
+    text _("Settings Menu")
+"#,
+    )
+    .unwrap();
+    fs::write(
+        game_dir.join("zz_live_translator.rpy"),
+        r#""This mod text must never be extracted.""#,
+    )
+    .unwrap();
+    fs::write(
+        game_dir.join("tl").join("chinese").join("script.rpy"),
+        r#""Existing tl file should be ignored.""#,
+    )
+    .unwrap();
+
+    // RPA-3.0 封包：包含 script.rpy（带 prefix）与一个 .rpyc
+    let rpa_script = br#"
+define k = Character("Keitaro")
+label start:
+    k "Welcome back, [player]! Ready to see {i}Keitaro{/i}?"
+    "You scored %d points today."
+    menu:
+        "Follow Keitaro":
+            jump camp
+        "Stay here":
+            jump rest
+"#;
+    let rpa_bytes = build_test_rpa3(
+        &[
+            ("script.rpy", b"# prefix\n", rpa_script),
+            ("compiled_only.rpyc", b"", b"RENPY_BYTECODE"),
+            ("zz_live_translator_extra.rpy", b"", br#""Ignore mod in rpa""#),
+        ],
+        0x1234_5678,
+    );
+    let rpa_path = game_dir.join("scripts.rpa");
+    fs::write(&rpa_path, &rpa_bytes).unwrap();
+
+    let scan = read_rpa_scripts(&rpa_path).unwrap();
+    assert_eq!(scan.rpy_files.len(), 1);
+    assert_eq!(scan.rpyc_count, 1);
+    assert!(scan.rpy_files[0].content.starts_with("# prefix\n"));
+
+    // 恶意 Pickle（引用 os.system）必须被安全沙箱拒绝
+    let bad_rpa = {
+        let mut out = vec![0u8; 34];
+        let pkl = b"\x80\x02cos\nsystem\n(X\x02\x00\x00\x00id\x85R.";
+        let mut enc = ZlibEncoder::new(Vec::new(), Compression::default());
+        enc.write_all(pkl).unwrap();
+        let comp = enc.finish().unwrap();
+        let off = out.len();
+        out.extend_from_slice(&comp);
+        let hdr = format!("RPA-3.0 {:016x} {:08x}\n", off, 0u32);
+        out[..34].copy_from_slice(hdr.as_bytes());
+        out
+    };
+    let bad_rpa_path = tmp.path().join("malicious.rpa");
+    fs::write(&bad_rpa_path, &bad_rpa).unwrap();
+    assert_user_err(read_rpa_scripts(&bad_rpa_path), "不允许的对象");
+
+    // 已有预译文与运行时缓存：用于验证增量去重与合并导出优先级
+    fs::write(
+        data_dir.join("pretranslated.jsonl"),
+        "{\"source\":\"Settings Menu\",\"translation\":\"设置菜单\"}\n",
+    )
+    .unwrap();
+    fs::write(
+        data_dir.join("cache.jsonl"),
+        "{\"source\":\"Stay here\",\"translation\":\"留在这儿（旧缓存）\"}\n",
+    )
+    .unwrap();
+
+    let mut cfg = default_config(&paths).unwrap();
+    cfg.insert(
+        "protected_names".into(),
+        Value::Array(vec![Value::String("Keitaro".into())]),
+    );
+
+    // 2. 增量提取（默认排除已有 pretranslated 与 cache）
+    let session = extract_and_save_session(&paths, &game_root, &cfg, false, 50).unwrap();
+    assert!(session.exists);
+    assert!(!session.stats.rpyc_only);
+    assert_eq!(session.stats.disk_rpy_files, 1);
+    assert_eq!(session.stats.rpa_files_scanned, 1);
+    assert_eq!(session.stats.rpa_rpy_files, 1);
+    assert_eq!(session.stats.skipped_existing, 2);
+    assert_eq!(session.total_items, 4);
+
+    // 验证文件优先级排序：screens.rpy 在 script.rpy 之前
+    let detail = get_chunk_detail(&paths, &game_root, &cfg, 0).unwrap();
+    assert_eq!(detail.items[0].item.source, "Start Adventure");
+    assert_eq!(detail.items[1].item.speaker_name, "Keitaro");
+    assert!(detail.items[1].item.source.contains("[player]"));
+
+    // 3. 提示词生成与分片文件导出
+    let prompt_text = build_prompt_for_chunk(&paths, &game_root, &cfg, 0, None, false).unwrap();
+    assert!(prompt_text.contains("Keitaro"));
+    assert!(prompt_text.contains("<说话人: Keitaro>"));
+    assert!(prompt_text.contains("[1] Start Adventure"));
+
+    let retry_prompt =
+        build_prompt_for_chunk(&paths, &game_root, &cfg, 0, Some(&[2, 4]), false).unwrap();
+    assert!(retry_prompt.contains("[2]"));
+    assert!(retry_prompt.contains("[4]"));
+    assert!(!retry_prompt.contains("[1] Start Adventure"));
+
+    let export_txt = export_chunks(
+        &paths,
+        &game_root,
+        &cfg,
+        &tmp.path().join("chunk_prompts_txt"),
+        None,
+        "txt",
+    )
+    .unwrap();
+    assert_eq!(export_txt.exported_chunks, 1);
+    assert_eq!(export_txt.exported_items, 4);
+
+    let export_json = export_chunks(
+        &paths,
+        &game_root,
+        &cfg,
+        &tmp.path().join("chunk_prompts_json"),
+        Some(0),
+        "json",
+    )
+    .unwrap();
+    assert_eq!(export_json.exported_chunks, 1);
+
+    // 4. 多格式高容错回填解析 + 护栏校验
+    let queue_items: Vec<_> = detail.items.iter().map(|i| i.item.clone()).collect();
+    let expected_refs: Vec<_> = queue_items.iter().collect();
+    let protected = vec!["Keitaro".to_string()];
+
+    // (a) 带寒暄与尾随逗号的 Markdown JSON 代码块，且有意遗漏 #4、弄丢 #2 的标签与人名
+    let messy_reply = r#"
+好的，这是你要的翻译结果：
+```json
+{
+  "1": "开始冒险",
+  "2": "欢迎回来！准备好了吗？",
+  "3": "你今天获得了 %d 分。",
+}
+```
+希望有帮助！
+"#;
+    let preview = parse_and_validate(messy_reply, &expected_refs, &queue_items, &protected).unwrap();
+    assert_eq!(preview.detected_format, "JSON 编号映射");
+    assert_eq!(preview.missing_indices, vec![4]);
+    assert_eq!(preview.valid_count, 3);
+    assert_eq!(preview.error_count, 0);
+    // 第 2 条应触发 tag_mismatch + var_mismatch + protected_name_missing 三项告警
+    let codes2: Vec<&str> = preview.entries[1]
+        .warnings
+        .iter()
+        .map(|w| w.code.as_str())
+        .collect();
+    assert!(codes2.contains(&"tag_mismatch"));
+    assert!(codes2.contains(&"var_mismatch"));
+    assert!(codes2.contains(&"protected_name_missing"));
+
+    // (b) 纯文本编号行 + 标准 JSONL 解析
+    let plain_reply = "[4] 跟着 Keitaro";
+    let p_plain = parse_and_validate(plain_reply, &expected_refs, &queue_items, &protected).unwrap();
+    assert_eq!(p_plain.detected_format, "纯文本编号行");
+    assert_eq!(p_plain.entries.len(), 1);
+    assert_eq!(p_plain.entries[0].index, 4);
+    assert!(p_plain.entries[0].warnings.is_empty());
+
+    let jsonl_reply = "{\"source\":\"Start Adventure\",\"translation\":\"开始冒险\"}\n{\"source\":\"Stay here\",\"translation\":\"留在这里（新精翻）\"}\n";
+    let p_jsonl = parse_and_validate(jsonl_reply, &expected_refs, &queue_items, &protected).unwrap();
+    assert_eq!(p_jsonl.detected_format, "标准 JSONL");
+    assert_eq!(p_jsonl.entries.len(), 2);
+
+    // 单独验证 printf 占位符与复读告警
+    let w_printf = validate_entry("Score: %d pts", "得分：很多分", &protected);
+    assert!(w_printf.iter().any(|w| w.code == "printf_mismatch"));
+    let w_echo = validate_entry("Follow me right now", "Follow me right now", &protected);
+    assert!(w_echo.iter().any(|w| w.code == "echo"));
+
+    // 5. 写入草稿 & 导出独立副本并验证 merge_translations 严格通过
+    let commit = commit_draft_entries(
+        &paths,
+        &game_root,
+        &cfg,
+        &[
+            DraftEntryInput {
+                source: "Start Adventure".into(),
+                translation: "开始冒险".into(),
+            },
+            DraftEntryInput {
+                source: "Welcome back, [player]! Ready to see {i}Keitaro{/i}?".into(),
+                translation: "欢迎回来，[player]！准备好见 {i}Keitaro{/i} 了吗？".into(),
+            },
+            DraftEntryInput {
+                source: "You scored %d points today.".into(),
+                translation: "你今天获得了 %d 分。".into(),
+            },
+            DraftEntryInput {
+                source: "Follow Keitaro".into(),
+                translation: "跟着 Keitaro".into(),
+            },
+            DraftEntryInput {
+                source: "Stay here".into(),
+                translation: "留在这里（精翻覆盖旧缓存）".into(),
+            },
+        ],
+    )
+    .unwrap();
+    assert_eq!(commit.saved_count, 5);
+    assert_eq!(commit.session.translated_count, 4);
+    assert_eq!(commit.session.chunks[0].status, "done");
+
+    let pack_res = export_standalone_pack(
+        &paths,
+        &game_root,
+        &ExportPackOptions {
+            custom_output_dir: None,
+            merge_existing_pretranslated: true,
+            merge_existing_cache: true,
+        },
+    )
+    .unwrap();
+    assert_eq!(pack_res.total_entries, 6);
+    let (merged_body, verified) = merge_translations(Path::new(&pack_res.output_dir), true).unwrap();
+    assert_eq!(verified, 6);
+    assert!(merged_body.contains("留在这里（精翻覆盖旧缓存）"));
+    assert!(!merged_body.contains("留在这儿（旧缓存）"));
+    assert!(merged_body.contains("设置菜单"));
+
+    // 6. 验证纯 .rpyc 游戏的识别与缓存文件兜底导入
+    let rpyc_root = tmp.path().join("CompiledOnlyGame");
+    fs::create_dir_all(rpyc_root.join("game").join("live_translator")).unwrap();
+    fs::create_dir_all(rpyc_root.join("renpy")).unwrap();
+    fs::write(rpyc_root.join("game").join("script.rpyc"), b"BYTECODE").unwrap();
+    let rpyc_session = extract_and_save_session(&paths, &rpyc_root, &cfg, false, 120).unwrap();
+    assert!(rpyc_session.stats.rpyc_only);
+    assert_eq!(rpyc_session.total_items, 0);
+
+    let cache_path = rpyc_root.join("game").join("live_translator").join("cache.jsonl");
+    fs::write(
+        &cache_path,
+        "{\"source\":\"Good morning!\",\"translation\":\"早安！\"}\n{\"source\":\"Good night!\",\"translation\":\"晚安！\"}\n",
+    )
+    .unwrap();
+    let imported = import_queue_file_into_session(&paths, &rpyc_root, &cfg, &cache_path, 120).unwrap();
+    assert_eq!(imported.total_items, 2);
+    let reloaded = load_session_view(&paths, &rpyc_root, &cfg).unwrap();
+    assert_eq!(reloaded.total_items, 2);
+}

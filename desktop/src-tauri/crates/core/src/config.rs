@@ -190,6 +190,21 @@ impl AppPaths {
         self.home.join("runtime")
     }
 
+    pub fn pretranslate_workspaces_dir(&self) -> PathBuf {
+        self.home.join("pretranslate")
+    }
+
+    pub fn pretranslate_packs_dir(&self) -> PathBuf {
+        self.home.join("pretranslate_packs")
+    }
+
+    pub fn bundled_pretranslate_skill_path(&self) -> PathBuf {
+        self.resources
+            .join("skills")
+            .join("renpy-pretranslate")
+            .join("SKILL.md")
+    }
+
     pub fn bundled_translations_dir(&self) -> PathBuf {
         self.resources
             .join("translations")

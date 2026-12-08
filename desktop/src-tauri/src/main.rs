@@ -2,6 +2,7 @@
 
 mod commands;
 mod local_commands;
+mod pretranslate_commands;
 mod tray;
 mod window_chrome;
 
@@ -102,6 +103,7 @@ fn main() {
         busy: std::sync::atomic::AtomicBool::new(false),
         net_cancel: Mutex::new(None),
         local_download_cancel: Mutex::new(None),
+        pretranslate_batch_cancel: Mutex::new(None),
         local_manager: Arc::clone(&local_manager),
         inner: Mutex::new(BackendState {
             theme_mode: initial_mode,
@@ -211,6 +213,24 @@ fn main() {
             local_commands::local_clear_logs,
             local_commands::local_open_dir,
             local_commands::local_exit_app,
+            pretranslate_commands::pretranslate_get_session,
+            pretranslate_commands::pretranslate_extract,
+            pretranslate_commands::pretranslate_import_queue_file,
+            pretranslate_commands::pretranslate_import_game_cache_queue,
+            pretranslate_commands::pretranslate_set_chunk_size,
+            pretranslate_commands::pretranslate_reset_session,
+            pretranslate_commands::pretranslate_get_chunk_detail,
+            pretranslate_commands::pretranslate_build_prompt,
+            pretranslate_commands::pretranslate_export_chunks,
+            pretranslate_commands::pretranslate_preview_import,
+            pretranslate_commands::pretranslate_preview_import_file,
+            pretranslate_commands::pretranslate_commit_draft,
+            pretranslate_commands::pretranslate_export_pack,
+            pretranslate_commands::pretranslate_auto_batch,
+            pretranslate_commands::pretranslate_cancel_auto_batch,
+            pretranslate_commands::pretranslate_read_skill,
+            pretranslate_commands::pretranslate_export_skill,
+            pretranslate_commands::pretranslate_open_dir,
         ])
         .run(tauri::generate_context!())
         .expect("启动 Ren'Py 汉化管理器失败");
@@ -269,6 +289,13 @@ fn run_smoke_self_test(paths: &AppPaths) -> bool {
             "PASS Local models catalog loaded ({} presets)",
             local_catalog.models.len()
         ));
+
+        let skill_text = renpy_translator_core::pretranslate::read_bundled_skill(paths)
+            .map_err(|e| e.explain())?;
+        if skill_text.trim().is_empty() {
+            return Err("Bundled pretranslate SKILL.md is empty".into());
+        }
+        log.push("PASS Bundled pretranslate SKILL.md present".into());
         Ok(())
     })();
 

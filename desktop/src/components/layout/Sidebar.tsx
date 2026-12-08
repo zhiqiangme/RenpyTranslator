@@ -1,6 +1,7 @@
 import * as React from 'react';
 import * as Tooltip from '@radix-ui/react-tooltip';
 import {
+  BookOpenText,
   Cpu,
   Database,
   DownloadCloud,
@@ -15,6 +16,7 @@ const NAV_ITEMS: { id: PageId; label: string; icon: React.ComponentType<{ classN
   { id: 'games', label: '游戏管理', icon: FolderCog },
   { id: 'api', label: '模型 API', icon: Cpu },
   { id: 'local', label: '本地模型', icon: HardDrive },
+  { id: 'pretranslate', label: '预译文', icon: BookOpenText },
   { id: 'advanced', label: '高级设置', icon: SlidersHorizontal },
   { id: 'update', label: '更新', icon: DownloadCloud },
   { id: 'data', label: '数据与日志', icon: Database },
