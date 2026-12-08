@@ -14,10 +14,11 @@ use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 
 use crate::config::{AppPaths, game_data_dir, validate_game_root};
-use crate::fs_guard::{atomic_write, no_links, normalize_absolute, trim_trailing_sep};
+use crate::fs_guard::{atomic_write, is_inside, no_links, normalize_absolute, trim_trailing_sep};
 use crate::pretranslate::export::{ExportPackOptions, ExportPackResult, generate_standalone_pack};
 use crate::pretranslate::extractor::{
     ExtractStats, QueueItem, extract_game_queue, import_queue_from_file, load_jsonl_map,
+    load_jsonl_ordered,
 };
 use crate::pretranslate::parser::{ParsePreview, QualityWarning, parse_and_validate, validate_entry};
 use crate::pretranslate::prompt::{ExportChunksResult, build_chunk_prompt, export_chunks_to_dir};
@@ -171,6 +172,7 @@ pub fn load_session_meta(ws: &Path) -> CoreResult<Option<PretranslateSessionMeta
 }
 
 pub fn save_session_meta(ws: &Path, meta: &PretranslateSessionMeta) -> CoreResult<()> {
+    no_links(ws)?;
     fs::create_dir_all(ws)?;
     no_links(ws)?;
     let body = serde_json::to_string_pretty(meta).map_err(|e| CoreError::Other(e.to_string()))?
@@ -192,6 +194,7 @@ pub fn load_queue(ws: &Path) -> CoreResult<Vec<QueueItem>> {
 }
 
 pub fn save_queue(ws: &Path, items: &[QueueItem]) -> CoreResult<()> {
+    no_links(ws)?;
     fs::create_dir_all(ws)?;
     no_links(ws)?;
     let body = serde_json::to_string(items).map_err(|e| CoreError::Other(e.to_string()))?;
@@ -208,6 +211,7 @@ pub fn save_draft_map(
     draft: &HashMap<String, String>,
     queue: &[QueueItem],
 ) -> CoreResult<()> {
+    no_links(ws)?;
     fs::create_dir_all(ws)?;
     no_links(ws)?;
     let mut emitted = std::collections::HashSet::<String>::with_capacity(draft.len());
@@ -330,7 +334,7 @@ fn build_session_view_inner(
     let game_pretranslated_count = load_jsonl_map(&data_dir.join("pretranslated.jsonl"))
         .map(|m| m.len())
         .unwrap_or(0);
-    let game_cache_count = load_jsonl_map(&data_dir.join("cache.jsonl"))
+    let game_cache_count = load_jsonl_ordered(&data_dir.join("cache.jsonl"), true)
         .map(|m| m.len())
         .unwrap_or(0);
 
@@ -691,6 +695,11 @@ pub fn export_chunks(
     }
 
     let clean_dir = trim_trailing_sep(&normalize_absolute(output_dir)?);
+    if is_inside(&valid_root, &clean_dir) {
+        return Err(CoreError::user(
+            "分片提示词文件不能导出到游戏目录内部，请选择游戏目录之外的文件夹。",
+        ));
+    }
     export_chunks_to_dir(
         &clean_dir,
         &meta.game_name,
@@ -816,13 +825,12 @@ pub fn read_bundled_skill(paths: &AppPaths) -> CoreResult<String> {
 pub fn export_bundled_skill(paths: &AppPaths, target_parent_dir: &Path) -> CoreResult<String> {
     let content = read_bundled_skill(paths)?;
     let clean_parent = trim_trailing_sep(&normalize_absolute(target_parent_dir)?);
-    if clean_parent.exists() {
-        no_links(&clean_parent)?;
-        if !clean_parent.is_dir() {
-            return Err(CoreError::user("所选目标路径不是文件夹。"));
-        }
+    no_links(&clean_parent)?;
+    if clean_parent.exists() && !clean_parent.is_dir() {
+        return Err(CoreError::user("所选目标路径不是文件夹。"));
     }
     let skill_dir = clean_parent.join("renpy-pretranslate");
+    no_links(&skill_dir)?;
     fs::create_dir_all(&skill_dir)?;
     no_links(&skill_dir)?;
     let dest = skill_dir.join("SKILL.md");

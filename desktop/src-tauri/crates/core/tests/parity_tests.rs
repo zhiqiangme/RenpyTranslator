@@ -1921,3 +1921,380 @@ label start:
     let reloaded = load_session_view(&paths, &rpyc_root, &cfg).unwrap();
     assert_eq!(reloaded.total_items, 2);
 }
+
+#[test]
+fn security_and_regression_guards_for_local_model_and_pretranslate() {
+    use flate2::Compression;
+    use flate2::write::ZlibEncoder;
+    use renpy_translator_core::config::default_config;
+    use renpy_translator_core::local_model::catalog::{load_local_catalog, parse_local_catalog};
+    use renpy_translator_core::local_model::gateway::LocalModelManager;
+    use renpy_translator_core::local_model::hardware::{GpuInfo, HardwareInfo, recommend_for_hardware};
+    use renpy_translator_core::local_model::scanner::{scan_directory_gguf, scan_ollama_models};
+    use renpy_translator_core::local_model::LocalModelSettings;
+    use renpy_translator_core::pretranslate::export::ExportPackOptions;
+    use renpy_translator_core::pretranslate::extractor::{QueueItem, extract_game_queue};
+    use renpy_translator_core::pretranslate::parser::{parse_and_validate, validate_entry};
+    use renpy_translator_core::pretranslate::rpa::read_rpa_scripts;
+    use renpy_translator_core::pretranslate::{
+        DraftEntryInput, commit_draft_entries, export_chunks, export_standalone_pack,
+        extract_and_save_session,
+    };
+    use std::io::Write;
+
+    let tmp = TempDirGuard::new("security-regressions");
+    let paths = test_paths(tmp.path());
+
+    // 1. Pickle 指数内存炸弹（DUP + TUPLE2 x 70）与超深嵌套（NONE + TUPLE1 x 80）必须安全拦截
+    let wrap_rpa = |pkl: &[u8], header_keys: &str| -> Vec<u8> {
+        let mut enc = ZlibEncoder::new(Vec::new(), Compression::default());
+        enc.write_all(pkl).unwrap();
+        let comp = enc.finish().unwrap();
+        let placeholder_len = format!("RPA-3.0 {:016x} {}\n", 0u64, header_keys).len();
+        let mut out = vec![0u8; placeholder_len];
+        let off = out.len() as u64;
+        out.extend_from_slice(&comp);
+        let hdr = format!("RPA-3.0 {:016x} {}\n", off, header_keys);
+        out[..placeholder_len].copy_from_slice(hdr.as_bytes());
+        out
+    };
+
+    let mut bomb = vec![0x80, 0x02, b'N'];
+    for _ in 0..70 {
+        bomb.push(b'2'); // DUP
+        bomb.push(0x86); // TUPLE2
+    }
+    bomb.push(b'.');
+    let bomb_path = tmp.path().join("bomb.rpa");
+    fs::write(&bomb_path, wrap_rpa(&bomb, "00000000")).unwrap();
+    assert_user_err(read_rpa_scripts(&bomb_path), "嵌套层级过深");
+
+    let mut deep = vec![0x80, 0x02, b'N'];
+    for _ in 0..80 {
+        deep.push(0x85); // TUPLE1
+    }
+    deep.push(b'.');
+    let deep_path = tmp.path().join("deep.rpa");
+    fs::write(&deep_path, wrap_rpa(&deep, "00000000")).unwrap();
+    assert_user_err(read_rpa_scripts(&deep_path), "嵌套层级过深");
+
+    // 2. RPA-3.0 多子密钥（parts[2..] 全部异或）与 Memo 列表别名修改
+    let multi_key_rpa = {
+        let k1: u32 = 0x1111_2222;
+        let k2: u32 = 0x3333_4444;
+        let combined = u64::from(k1 ^ k2);
+        let body = b"\"Multi-key hello\"\n";
+        let header_keys = format!("{k1:08x} {k2:08x}");
+        let hdr_len = format!("RPA-3.0 {:016x} {}\n", 0u64, header_keys).len();
+        let mut out = vec![0u8; hdr_len];
+        let data_off = out.len() as u64;
+        out.extend_from_slice(body);
+        let idx_off = out.len() as u64;
+        // 构造先 BINPUT 空 list 再 APPEND，再通过 BINGET 放入 dict 的 pickle 索引
+        let mut pkl = vec![0x80, 0x02];
+        pkl.push(b']'); // EMPTY_LIST
+        pkl.extend_from_slice(&[b'q', 0]); // BINPUT 0 (memo[0] -> empty list)
+        pkl.push(b'J');
+        pkl.extend_from_slice(&(((data_off ^ combined) as u32) as i32).to_le_bytes());
+        pkl.push(b'J');
+        pkl.extend_from_slice(&((((body.len() as u64) ^ combined) as u32) as i32).to_le_bytes());
+        pkl.push(0x86); // TUPLE2
+        pkl.push(b'a'); // APPEND into memo[0]
+        pkl.push(b'0'); // POP list
+        pkl.push(b'}'); // EMPTY_DICT
+        pkl.push(b'X');
+        pkl.extend_from_slice(&10u32.to_le_bytes());
+        pkl.extend_from_slice(b"script.rpy");
+        pkl.extend_from_slice(&[b'h', 0]); // BINGET 0 (must see appended tuple!)
+        pkl.push(b's'); // SETITEM
+        pkl.push(b'.'); // STOP
+        let mut enc = ZlibEncoder::new(Vec::new(), Compression::default());
+        enc.write_all(&pkl).unwrap();
+        out.extend_from_slice(&enc.finish().unwrap());
+        let hdr = format!("RPA-3.0 {:016x} {}\n", idx_off, header_keys);
+        out[..hdr_len].copy_from_slice(hdr.as_bytes());
+        out
+    };
+    let multi_path = tmp.path().join("multi.rpa");
+    fs::write(&multi_path, &multi_key_rpa).unwrap();
+    let multi_scan = read_rpa_scripts(&multi_path).unwrap();
+    assert_eq!(multi_scan.rpy_files.len(), 1);
+    assert!(multi_scan.rpy_files[0].content.contains("Multi-key hello"));
+
+    // 3. scanner UTF-8 多字节 `-of-` 文件名不 panic + Ollama manifest 路径穿越拦截
+    let make_fake_gguf = |file_path: &Path| {
+        if let Some(parent) = file_path.parent() {
+            fs::create_dir_all(parent).unwrap();
+        }
+        let mut bytes = vec![0u8; 32 * 1024];
+        bytes[0..4].copy_from_slice(b"GGUF");
+        bytes[4..8].copy_from_slice(&3u32.to_le_bytes());
+        fs::write(file_path, bytes).unwrap();
+    };
+    let utf8_dir = tmp.path().join("utf8-scan");
+    make_fake_gguf(&utf8_dir.join("中文模型-of-v1.gguf"));
+    let found_utf8 = scan_directory_gguf(&utf8_dir, "folder");
+    assert_eq!(found_utf8.len(), 1);
+
+    let bad_ollama = tmp.path().join("bad-ollama");
+    fs::create_dir_all(bad_ollama.join("blobs")).unwrap();
+    make_fake_gguf(&bad_ollama.join("escape.gguf"));
+    let bad_manifest = bad_ollama.join("manifests").join("evil");
+    fs::create_dir_all(bad_manifest.parent().unwrap()).unwrap();
+    fs::write(
+        &bad_manifest,
+        json!({
+            "layers": [{
+                "mediaType": "application/vnd.ollama.image.model",
+                "digest": "sha256:/../escape.gguf"
+            }]
+        })
+        .to_string(),
+    )
+    .unwrap();
+    assert!(scan_ollama_models(&bad_ollama).is_empty());
+
+    // 4. catalog 拦截 Windows 盘符相对路径、NTFS ADS 与 repo 注入
+    for (repo, filename) in [
+        ("owner/repo", "D:evil.gguf"),
+        ("owner/repo", "model.gguf:ads"),
+        ("owner/repo?x=1", "model.gguf"),
+    ] {
+        let raw = json!({
+            "schema_version": 1,
+            "updated_at": "2026-12-08",
+            "models": [{
+                "id": "bad-item",
+                "name": "Bad",
+                "quant": "Q4",
+                "tier": "T",
+                "size_bytes": 1000000000u64,
+                "min_vram_mb": 0,
+                "recommended_vram_min_mb": 0,
+                "recommended_vram_max_mb": 5000,
+                "min_ram_mb": 8192,
+                "uncensored": true,
+                "disable_thinking": true,
+                "recommended_batch_size": 4,
+                "repo": repo,
+                "filename": filename,
+                "sha256": "",
+                "description": "d"
+            }]
+        })
+        .to_string();
+        assert!(parse_local_catalog(&raw, "test", false).is_err());
+    }
+
+    // 5. 外部 llama.cpp 路径失效后不应锁死保存关闭开关与其他配置
+    let mut settings = LocalModelSettings::with_defaults(&paths);
+    settings.custom_server_path = tmp
+        .path()
+        .join("missing-drive")
+        .join("llama-server.exe")
+        .to_string_lossy()
+        .to_string();
+    settings.enabled = false;
+    assert!(settings.normalize(&paths).is_ok());
+
+    // 6. 真实 8GB DXGI (~7980 MB) 与 12GB (12288 MB) 显存档位推荐准确
+    let catalog = load_local_catalog(&paths.home, &paths.bundled_local_models_path());
+    let mk_gpu = |vram_mb: u64, ram_mb: u64| HardwareInfo {
+        cpu_name: "CPU".into(),
+        cpu_threads: 8,
+        total_ram_mb: ram_mb,
+        avail_ram_mb: ram_mb / 2,
+        gpus: vec![GpuInfo {
+            name: "GPU".into(),
+            vendor: "NVIDIA".into(),
+            vram_mb,
+            shared_mem_mb: 8192,
+        }],
+        primary_gpu: Some(GpuInfo {
+            name: "GPU".into(),
+            vendor: "NVIDIA".into(),
+            vram_mb,
+            shared_mem_mb: 8192,
+        }),
+    };
+    assert_eq!(
+        recommend_for_hardware(&mk_gpu(7980, 16384), &catalog.models).recommended_model_id,
+        "qwen3.5-9b-uncensored-q4km"
+    );
+    assert_eq!(
+        recommend_for_hardware(&mk_gpu(12288, 32768), &catalog.models).recommended_model_id,
+        "qwen3.5-9b-uncensored-q6k"
+    );
+
+    // 7. 预翻译解析：拒绝分片编号全不命中时静默重编号、编号行防 JSON 劫持、多代码块合并、体检护栏准确
+    let make_item = |index: usize, source: &str| QueueItem {
+        index,
+        source: source.to_string(),
+        kind: "dialogue".into(),
+        speaker: "k".into(),
+        speaker_name: "Keitaro".into(),
+        file: "script.rpy".into(),
+        line: index,
+        label: "start".into(),
+    };
+    let all_q = vec![
+        make_item(1, "First line"),
+        make_item(2, "Second line"),
+        make_item(3, "Third line"),
+        make_item(4, "Fourth line"),
+    ];
+    let chunk2 = vec![&all_q[2], &all_q[3]];
+    // 把第 1 片编号（1..2）误贴进第 2 片（3..4）必须报错拦截
+    assert_user_err(
+        parse_and_validate("{\"1\":\"第一句\",\"2\":\"第二句\"}", &chunk2, &all_q, &[]),
+        "完全不匹配",
+    );
+    // 编号行内包含 ["Yes"] 和末尾说明列表时不被劫持、也不覆盖 #3
+    let numbered_with_noise = "[3] 他回答了 [\"Yes\"]。\n[4] 第四句。\n\n说明：\n1. 已保留标签\n3. 备注不应覆盖正文\n";
+    let parsed_num = parse_and_validate(numbered_with_noise, &chunk2, &all_q, &[]).unwrap();
+    assert_eq!(parsed_num.detected_format, "纯文本编号行");
+    assert_eq!(parsed_num.entries.len(), 2);
+    assert!(parsed_num.entries[0].translation.contains("Yes"));
+    // 多 Markdown JSON 代码块自动合并
+    let multi_fence = "```json\n{\"3\":\"第三句\"}\n```\n继续：\n```json\n{\"4\":\"第四句\"}\n```";
+    let parsed_multi = parse_and_validate(multi_fence, &chunk2, &all_q, &[]).unwrap();
+    assert_eq!(parsed_multi.entries.len(), 2);
+
+    // 体检护栏：消除 100% sure / 50% off 误报；拦住逆序 {/b}...{b}、未闭合标签、保护人名边界与大小写、说话人泄漏与拒答
+    assert!(validate_entry("I am 100% sure, 50% off, 90% done, 50% better.", "我百分百确定，半价优惠，完成了九成，好了一半。", &[]).is_empty());
+    assert!(validate_entry("{b}Bold{/b}", "{/b}粗体{b}", &[]).iter().any(|w| w.code == "tag_mismatch"));
+    assert!(validate_entry("Hello", "{i}你好", &[]).iter().any(|w| w.code == "tag_mismatch"));
+    let names = vec!["Yoshi".to_string(), "Keitaro".to_string()];
+    assert!(validate_entry("Ask Yoshi now", "快去问 Yoshinori", &names).iter().any(|w| w.code == "protected_name_missing"));
+    assert!(validate_entry("KEITARO! Wake up!", "庆太郎！快醒醒！", &names).iter().any(|w| w.code == "protected_name_missing"));
+    assert!(validate_entry("Hello", "<说话人: Keitaro> 你好", &[]).iter().any(|w| w.code == "speaker_tag_leak"));
+    assert!(validate_entry("Hello", "抱歉，我无法翻译此类内容。", &[]).iter().any(|w| w.code == "refusal"));
+
+    // 8. 提取器单行列表防泄漏 + 扩展语法 + 回显缓存过滤 + 禁止向游戏目录导出
+    let g_root = tmp.path().join("RichNovel");
+    let g_dir = g_root.join("game");
+    let g_data = g_dir.join("live_translator");
+    fs::create_dir_all(&g_data).unwrap();
+    fs::create_dir_all(g_root.join("renpy")).unwrap();
+    fs::write(
+        g_dir.join("script.rpy"),
+        r#"
+init python:
+    e = Character(name="Elena")
+    internal_debug = "Must not be extracted as narration"
+
+default success_msg = ["You won the round!"]
+# "Comment string after single-line list must never leak"
+
+label start:
+    e -happy "Welcome home, friend!" with Dissolve(0.5)
+    "Stranger" "Who goes there?"
+    e """Line one
+Line two"""
+
+translate chinese start_abc:
+    e "已有译文不应被当成英文原文"
+"#,
+    )
+    .unwrap();
+    // 写入一条运行期回显缓存：不得跳过提取，且合并导出时不得晋升为永久 pretranslated.jsonl
+    fs::write(
+        g_data.join("cache.jsonl"),
+        "{\"source\":\"Welcome home, friend!\",\"translation\":\"Welcome home, friend!\"}\n",
+    )
+    .unwrap();
+
+    let extracted = extract_game_queue(&g_root, false).unwrap();
+    let srcs: Vec<&str> = extracted.items.iter().map(|i| i.source.as_str()).collect();
+    assert!(srcs.contains(&"You won the round!"));
+    assert!(srcs.contains(&"Welcome home, friend!"));
+    assert!(srcs.contains(&"Who goes there?"));
+    assert!(srcs.contains(&"Line one\nLine two"));
+    assert!(!srcs.iter().any(|s| s.contains("Comment string")));
+    assert!(!srcs.iter().any(|s| s.contains("Must not be extracted")));
+
+    let cfg = default_config(&paths).unwrap();
+    let _ = extract_and_save_session(&paths, &g_root, &cfg, false, 50).unwrap();
+    assert_user_err(
+        export_chunks(&paths, &g_root, &cfg, &g_root.join("chunks_inside"), None, "txt"),
+        "不能导出到游戏目录内部",
+    );
+    let _ = commit_draft_entries(
+        &paths,
+        &g_root,
+        &cfg,
+        &[DraftEntryInput {
+            source: "Who goes there?".into(),
+            translation: "谁在那里？".into(),
+        }],
+    )
+    .unwrap();
+    assert_user_err(
+        export_standalone_pack(
+            &paths,
+            &g_root,
+            &ExportPackOptions {
+                custom_output_dir: Some(g_root.join("pack_inside").to_string_lossy().to_string()),
+                merge_existing_pretranslated: false,
+                merge_existing_cache: true,
+            },
+        ),
+        "不能导出到游戏目录内部",
+    );
+    let pack = export_standalone_pack(
+        &paths,
+        &g_root,
+        &ExportPackOptions {
+            custom_output_dir: Some(tmp.path().join("safe_pack").to_string_lossy().to_string()),
+            merge_existing_pretranslated: false,
+            merge_existing_cache: true,
+        },
+    )
+    .unwrap();
+    // 只有手动提交的 1 条译文，运行期英文回显绝不混入成品包
+    assert_eq!(pack.total_entries, 1);
+
+    // 9. 本地网关防 CSRF（Origin 拒绝、Host 校验、POST Content-Type 强制 application/json）
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    rt.block_on(async {
+        let probe = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = probe.local_addr().unwrap().port();
+        drop(probe);
+
+        let mut gw = LocalModelSettings::with_defaults(&paths);
+        gw.enabled = true;
+        gw.port = port;
+        let mgr = LocalModelManager::new(gw.clone(), catalog.clone());
+        mgr.apply_settings(gw).await.unwrap();
+
+        let client = reqwest::Client::builder().no_proxy().build().unwrap();
+        let csrf_resp = client
+            .post(format!("http://127.0.0.1:{port}/v1/session/exit"))
+            .header("Origin", "https://evil.example")
+            .header("Content-Type", "application/json")
+            .body("{}")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(csrf_resp.status().as_u16(), 403);
+
+        let ct_resp = client
+            .post(format!("http://127.0.0.1:{port}/v1/session/exit"))
+            .header("Content-Type", "text/plain")
+            .body("{}")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(ct_resp.status().as_u16(), 415);
+
+        let host_resp = client
+            .get(format!("http://127.0.0.1:{port}/health"))
+            .header("Host", "rebind.evil.example:18321")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(host_resp.status().as_u16(), 403);
+
+        mgr.shutdown_sync();
+    });
+}

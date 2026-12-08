@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 use std::fs::File;
-use std::io::{Read, Seek, SeekFrom};
+use std::io::{BufRead, BufReader, Read, Seek, SeekFrom};
 use std::path::Path;
 
 use flate2::read::ZlibDecoder;
@@ -15,6 +15,11 @@ const MAX_SINGLE_RPY_BYTES: usize = 16 * 1024 * 1024;
 const MAX_TOTAL_RPY_BYTES: usize = 128 * 1024 * 1024;
 const MAX_PICKLE_OPS: usize = 8_000_000;
 const MAX_PICKLE_STACK: usize = 16_384;
+/// Arena 对象节点、嵌套深度与总字节分配预算，阻断 DUP+TUPLE 指数内存炸弹和深度栈溢出。
+const MAX_PICKLE_NODES: usize = 2_000_000;
+const MAX_PICKLE_DEPTH: u16 = 64;
+const MAX_PICKLE_ALLOC_BYTES: usize = 128 * 1024 * 1024;
+const MAX_RPA_HEADER_LINE_BYTES: usize = 256;
 
 #[derive(Debug, Clone)]
 pub struct RpaScriptFile {
@@ -34,43 +39,106 @@ enum SafeGlobal {
     Bytes,
 }
 
-#[derive(Debug, Clone)]
-enum PickleVal {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct NodeId(usize);
+
+#[derive(Debug)]
+enum PickleNode {
     None,
     Int(i128),
     Str(String),
     Bytes(Vec<u8>),
-    List(Vec<PickleVal>),
-    Tuple(Vec<PickleVal>),
-    Dict(Vec<(PickleVal, PickleVal)>),
+    List(Vec<NodeId>),
+    Tuple(Vec<NodeId>),
+    Dict(Vec<(NodeId, NodeId)>),
     Global(SafeGlobal),
-    Mark,
 }
 
-impl PickleVal {
-    fn into_string_lossy(self) -> Option<String> {
-        match self {
-            PickleVal::Str(s) => Some(s),
-            PickleVal::Bytes(b) => Some(String::from_utf8_lossy(&b).into_owned()),
+struct PickleArena {
+    nodes: Vec<PickleNode>,
+    depths: Vec<u16>,
+    alloc_bytes: usize,
+}
+
+impl PickleArena {
+    fn new() -> Self {
+        Self {
+            nodes: Vec::with_capacity(256),
+            depths: Vec::with_capacity(256),
+            alloc_bytes: 0,
+        }
+    }
+
+    fn charge_bytes(&mut self, bytes: usize) -> CoreResult<()> {
+        self.alloc_bytes = self.alloc_bytes.saturating_add(bytes);
+        if self.alloc_bytes > MAX_PICKLE_ALLOC_BYTES {
+            return Err(CoreError::user("RPA 索引对象内存占用超过安全上限，已拒绝解析。"));
+        }
+        Ok(())
+    }
+
+    fn alloc(&mut self, node: PickleNode, depth: u16, extra_bytes: usize) -> CoreResult<NodeId> {
+        if depth > MAX_PICKLE_DEPTH {
+            return Err(CoreError::user("RPA 索引对象嵌套层级过深，已拒绝解析。"));
+        }
+        if self.nodes.len() >= MAX_PICKLE_NODES {
+            return Err(CoreError::user("RPA 索引对象数量超过安全上限，已拒绝解析。"));
+        }
+        self.charge_bytes(std::mem::size_of::<PickleNode>().saturating_add(extra_bytes))?;
+        let id = NodeId(self.nodes.len());
+        self.nodes.push(node);
+        self.depths.push(depth);
+        Ok(id)
+    }
+
+    fn depth(&self, id: NodeId) -> u16 {
+        self.depths[id.0]
+    }
+
+    fn get(&self, id: NodeId) -> &PickleNode {
+        &self.nodes[id.0]
+    }
+
+    fn get_mut(&mut self, id: NodeId) -> &mut PickleNode {
+        &mut self.nodes[id.0]
+    }
+
+    fn as_string_lossy(&self, id: NodeId) -> Option<String> {
+        match self.get(id) {
+            PickleNode::Str(s) => Some(s.clone()),
+            PickleNode::Bytes(b) => Some(String::from_utf8_lossy(b).into_owned()),
             _ => None,
         }
     }
 
-    fn as_u64(&self) -> Option<u64> {
-        match self {
-            PickleVal::Int(v) if *v >= 0 => u64::try_from(*v).ok(),
+    fn as_u64(&self, id: NodeId) -> Option<u64> {
+        match self.get(id) {
+            PickleNode::Int(v) if *v >= 0 => u64::try_from(*v).ok(),
             _ => None,
         }
     }
 
-    fn into_bytes(self) -> Option<Vec<u8>> {
-        match self {
-            PickleVal::Bytes(b) => Some(b),
-            PickleVal::Str(s) => Some(s.into_bytes()),
-            PickleVal::None => Some(Vec::new()),
+    fn as_bytes(&self, id: NodeId) -> Option<Vec<u8>> {
+        match self.get(id) {
+            PickleNode::Bytes(b) => Some(b.clone()),
+            PickleNode::Str(s) => {
+                // Python 2 / RPA-3.0 prefix 常以 Latin-1 单字节编码存放在字符串里。
+                if s.chars().all(|c| (c as u32) <= 0xFF) {
+                    Some(s.chars().map(|c| c as u8).collect())
+                } else {
+                    Some(s.as_bytes().to_vec())
+                }
+            }
+            PickleNode::None => Some(Vec::new()),
             _ => None,
         }
     }
+}
+
+#[derive(Debug, Clone, Copy)]
+enum StackItem {
+    Val(NodeId),
+    Mark,
 }
 
 struct PickleReader<'a> {
@@ -164,84 +232,110 @@ fn resolve_safe_global(module: &str, name: &str) -> CoreResult<SafeGlobal> {
     }
 }
 
-fn apply_safe_reduce(func: SafeGlobal, args: Vec<PickleVal>) -> CoreResult<PickleVal> {
+fn encode_str_with_encoding(s: &str, encoding: &str) -> CoreResult<Vec<u8>> {
+    if matches!(
+        encoding,
+        "latin1" | "latin-1" | "iso-8859-1" | "iso8859-1"
+    ) {
+        let mut out = Vec::with_capacity(s.chars().count());
+        for ch in s.chars() {
+            let code = ch as u32;
+            if code > 0xFF {
+                return Err(CoreError::user("RPA 索引 latin1 字节前缀越界。"));
+            }
+            out.push(code as u8);
+        }
+        Ok(out)
+    } else {
+        Ok(s.as_bytes().to_vec())
+    }
+}
+
+fn apply_safe_reduce(
+    arena: &mut PickleArena,
+    func: SafeGlobal,
+    args: &[NodeId],
+) -> CoreResult<NodeId> {
     match func {
         SafeGlobal::CodecsEncode => {
             if args.len() != 2 {
                 return Err(CoreError::user("RPA 索引 _codecs.encode 参数个数无效。"));
             }
-            let encoding = args[1]
-                .clone()
-                .into_string_lossy()
+            let encoding = arena
+                .as_string_lossy(args[1])
                 .unwrap_or_default()
                 .to_ascii_lowercase();
-            match &args[0] {
-                PickleVal::Bytes(b) => Ok(PickleVal::Bytes(b.clone())),
-                PickleVal::Str(s) => {
-                    if matches!(encoding.as_str(), "latin1" | "latin-1" | "iso-8859-1" | "iso8859-1")
-                    {
-                        let mut out = Vec::with_capacity(s.chars().count());
-                        for ch in s.chars() {
-                            let code = ch as u32;
-                            if code > 0xFF {
-                                return Err(CoreError::user("RPA 索引 latin1 字节前缀越界。"));
-                            }
-                            out.push(code as u8);
-                        }
-                        Ok(PickleVal::Bytes(out))
-                    } else {
-                        Ok(PickleVal::Bytes(s.as_bytes().to_vec()))
-                    }
-                }
-                _ => Err(CoreError::user("RPA 索引 _codecs.encode 参数类型无效。")),
-            }
+            let bytes = match arena.get(args[0]) {
+                PickleNode::Bytes(b) => b.clone(),
+                PickleNode::Str(s) => encode_str_with_encoding(s, &encoding)?,
+                _ => return Err(CoreError::user("RPA 索引 _codecs.encode 参数类型无效。")),
+            };
+            let len = bytes.len();
+            arena.alloc(PickleNode::Bytes(bytes), 0, len)
         }
         SafeGlobal::Bytes => {
             if args.is_empty() {
-                return Ok(PickleVal::Bytes(Vec::new()));
+                return arena.alloc(PickleNode::Bytes(Vec::new()), 0, 0);
             }
-            match &args[0] {
-                PickleVal::Bytes(b) => Ok(PickleVal::Bytes(b.clone())),
-                PickleVal::Str(s) => Ok(PickleVal::Bytes(s.as_bytes().to_vec())),
-                PickleVal::List(items) | PickleVal::Tuple(items) => {
-                    let mut out = Vec::with_capacity(items.len());
-                    for item in items {
-                        let v = item
-                            .as_u64()
+            let encoding = args
+                .get(1)
+                .and_then(|&id| arena.as_string_lossy(id))
+                .unwrap_or_default()
+                .to_ascii_lowercase();
+            let bytes = match arena.get(args[0]) {
+                PickleNode::Bytes(b) => b.clone(),
+                PickleNode::Str(s) => encode_str_with_encoding(s, &encoding)?,
+                PickleNode::List(items) | PickleNode::Tuple(items) => {
+                    let ids = items.clone();
+                    let mut out = Vec::with_capacity(ids.len());
+                    for item_id in ids {
+                        let v = arena
+                            .as_u64(item_id)
                             .and_then(|n| u8::try_from(n).ok())
                             .ok_or_else(|| CoreError::user("RPA 索引 bytes 列表元素无效。"))?;
                         out.push(v);
                     }
-                    Ok(PickleVal::Bytes(out))
+                    out
                 }
-                _ => Err(CoreError::user("RPA 索引 bytes 构造参数无效。")),
-            }
+                _ => return Err(CoreError::user("RPA 索引 bytes 构造参数无效。")),
+            };
+            let len = bytes.len();
+            arena.alloc(PickleNode::Bytes(bytes), 0, len)
         }
     }
 }
 
-fn pop_to_mark(stack: &mut Vec<PickleVal>) -> CoreResult<Vec<PickleVal>> {
+fn pop_val(stack: &mut Vec<StackItem>, err_msg: &str) -> CoreResult<NodeId> {
+    match stack.pop() {
+        Some(StackItem::Val(id)) => Ok(id),
+        _ => Err(CoreError::user(err_msg)),
+    }
+}
+
+fn pop_to_mark(stack: &mut Vec<StackItem>) -> CoreResult<Vec<NodeId>> {
     let mut items = Vec::new();
     while let Some(v) = stack.pop() {
-        if matches!(v, PickleVal::Mark) {
-            items.reverse();
-            return Ok(items);
+        match v {
+            StackItem::Mark => {
+                items.reverse();
+                return Ok(items);
+            }
+            StackItem::Val(id) => items.push(id),
         }
-        items.push(v);
     }
     Err(CoreError::user("RPA 索引 Pickle 缺少 Mark 边界。"))
 }
 
+/// 按 Python `raw-unicode-escape` 规范解码 Protocol 0 的 `V` (UNICODE) 行：
+/// 非转义字节直接按 Latin-1（0x00..=0xFF）映射为 Unicode 码位，保留原始字节前缀（如 UTF-8 BOM）。
 fn decode_raw_unicode_escape(raw: &[u8]) -> String {
-    let s = String::from_utf8_lossy(raw);
-    let bytes = s.as_bytes();
-    let mut out = String::with_capacity(s.len());
+    let mut out = String::with_capacity(raw.len());
     let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i] == b'\\' && i + 1 < bytes.len() {
-            match bytes[i + 1] {
-                b'u' if i + 6 <= bytes.len() => {
-                    if let Ok(hex) = std::str::from_utf8(&bytes[i + 2..i + 6])
+    while i < raw.len() {
+        if raw[i] == b'\\' && i + 1 < raw.len() {
+            match raw[i + 1] {
+                b'u' if i + 6 <= raw.len() => {
+                    if let Ok(hex) = std::str::from_utf8(&raw[i + 2..i + 6])
                         && let Ok(code) = u32::from_str_radix(hex, 16)
                         && let Some(ch) = char::from_u32(code)
                     {
@@ -250,8 +344,8 @@ fn decode_raw_unicode_escape(raw: &[u8]) -> String {
                         continue;
                     }
                 }
-                b'U' if i + 10 <= bytes.len() => {
-                    if let Ok(hex) = std::str::from_utf8(&bytes[i + 2..i + 10])
+                b'U' if i + 10 <= raw.len() => {
+                    if let Ok(hex) = std::str::from_utf8(&raw[i + 2..i + 10])
                         && let Ok(code) = u32::from_str_radix(hex, 16)
                         && let Some(ch) = char::from_u32(code)
                     {
@@ -268,14 +362,14 @@ fn decode_raw_unicode_escape(raw: &[u8]) -> String {
                 _ => {}
             }
         }
-        let ch = s[i..].chars().next().unwrap_or('\u{FFFD}');
-        out.push(ch);
-        i += ch.len_utf8();
+        out.push(char::from(raw[i]));
+        i += 1;
     }
     out
 }
 
-fn decode_pickle_quoted_string(raw: &[u8]) -> String {
+/// 解码 Protocol 0 `S` (STRING) 字节串字面量，完整支持 `\n` / `\r` / `\t` / `\'` / `\"` / `\xHH` / 八进制转义。
+fn decode_pickle_quoted_bytes(raw: &[u8]) -> Vec<u8> {
     let trimmed = if raw.len() >= 2
         && ((raw[0] == b'\'' && raw[raw.len() - 1] == b'\'')
             || (raw[0] == b'"' && raw[raw.len() - 1] == b'"'))
@@ -284,15 +378,104 @@ fn decode_pickle_quoted_string(raw: &[u8]) -> String {
     } else {
         raw
     };
-    decode_raw_unicode_escape(trimmed)
+    let mut out = Vec::with_capacity(trimmed.len());
+    let mut i = 0;
+    while i < trimmed.len() {
+        if trimmed[i] == b'\\' && i + 1 < trimmed.len() {
+            match trimmed[i + 1] {
+                b'\\' => {
+                    out.push(b'\\');
+                    i += 2;
+                    continue;
+                }
+                b'\'' => {
+                    out.push(b'\'');
+                    i += 2;
+                    continue;
+                }
+                b'"' => {
+                    out.push(b'"');
+                    i += 2;
+                    continue;
+                }
+                b'n' => {
+                    out.push(b'\n');
+                    i += 2;
+                    continue;
+                }
+                b'r' => {
+                    out.push(b'\r');
+                    i += 2;
+                    continue;
+                }
+                b't' => {
+                    out.push(b'\t');
+                    i += 2;
+                    continue;
+                }
+                b'a' => {
+                    out.push(0x07);
+                    i += 2;
+                    continue;
+                }
+                b'b' => {
+                    out.push(0x08);
+                    i += 2;
+                    continue;
+                }
+                b'f' => {
+                    out.push(0x0c);
+                    i += 2;
+                    continue;
+                }
+                b'v' => {
+                    out.push(0x0b);
+                    i += 2;
+                    continue;
+                }
+                b'x' if i + 4 <= trimmed.len() => {
+                    if let Ok(hex) = std::str::from_utf8(&trimmed[i + 2..i + 4])
+                        && let Ok(val) = u8::from_str_radix(hex, 16)
+                    {
+                        out.push(val);
+                        i += 4;
+                        continue;
+                    }
+                }
+                b'0'..=b'7' => {
+                    let mut val = (trimmed[i + 1] - b'0') as u16;
+                    let mut step = 2;
+                    while step < 4 && i + step < trimmed.len() {
+                        let b = trimmed[i + step];
+                        if (b'0'..=b'7').contains(&b) {
+                            val = (val << 3) | ((b - b'0') as u16);
+                            step += 1;
+                        } else {
+                            break;
+                        }
+                    }
+                    out.push((val & 0xFF) as u8);
+                    i += step;
+                    continue;
+                }
+                _ => {}
+            }
+        }
+        out.push(trimmed[i]);
+        i += 1;
+    }
+    out
 }
 
-/// 仅支持 RPA-3.0 索引所需的安全 Pickle 子集解析器，拒绝一切未放行的全局对象。
-fn load_safe_pickle(data: &[u8]) -> CoreResult<PickleVal> {
+/// 仅支持 RPA-3.0 索引所需的安全 Pickle 子集解析器（基于 Arena 引用模型）：
+/// - 拒绝一切未放行的全局对象
+/// - DUP/PUT/GET 仅复制索引，消除指数级内存炸弹并完整保留可变容器别名语义
+/// - 显式限制操作数、栈深、嵌套深度、节点数与总字节分配预算，消除递归栈溢出
+fn load_safe_pickle(data: &[u8]) -> CoreResult<(PickleArena, NodeId)> {
     let mut reader = PickleReader::new(data);
-    let mut stack: Vec<PickleVal> = Vec::with_capacity(64);
-    let mut memo: HashMap<u32, PickleVal> = HashMap::new();
-    let mut next_memo_id: u32 = 0;
+    let mut arena = PickleArena::new();
+    let mut stack: Vec<StackItem> = Vec::with_capacity(64);
+    let mut memo: HashMap<u32, NodeId> = HashMap::new();
 
     for _ in 0..MAX_PICKLE_OPS {
         if stack.len() > MAX_PICKLE_STACK {
@@ -313,12 +496,11 @@ fn load_safe_pickle(data: &[u8]) -> CoreResult<PickleVal> {
             }
             // STOP
             b'.' => {
-                return stack
-                    .pop()
-                    .ok_or_else(|| CoreError::user("RPA 索引 Pickle 返回空结果。"));
+                let root = pop_val(&mut stack, "RPA 索引 Pickle 返回空结果。")?;
+                return Ok((arena, root));
             }
             // MARK
-            b'(' => stack.push(PickleVal::Mark),
+            b'(' => stack.push(StackItem::Mark),
             // POP
             b'0' => {
                 stack
@@ -331,17 +513,25 @@ fn load_safe_pickle(data: &[u8]) -> CoreResult<PickleVal> {
             }
             // DUP
             b'2' => {
-                let top = stack
+                let top = *stack
                     .last()
-                    .cloned()
                     .ok_or_else(|| CoreError::user("RPA 索引栈下溢。"))?;
                 stack.push(top);
             }
             // NONE
-            b'N' => stack.push(PickleVal::None),
+            b'N' => {
+                let id = arena.alloc(PickleNode::None, 0, 0)?;
+                stack.push(StackItem::Val(id));
+            }
             // NEWTRUE / NEWFALSE
-            0x88 => stack.push(PickleVal::Int(1)),
-            0x89 => stack.push(PickleVal::Int(0)),
+            0x88 => {
+                let id = arena.alloc(PickleNode::Int(1), 0, 0)?;
+                stack.push(StackItem::Val(id));
+            }
+            0x89 => {
+                let id = arena.alloc(PickleNode::Int(0), 0, 0)?;
+                stack.push(StackItem::Val(id));
+            }
             // INT
             b'I' => {
                 let line = std::str::from_utf8(reader.read_line()?)
@@ -350,14 +540,24 @@ fn load_safe_pickle(data: &[u8]) -> CoreResult<PickleVal> {
                     .trim()
                     .parse()
                     .map_err(|_| CoreError::user("RPA 索引整数格式无效。"))?;
-                stack.push(PickleVal::Int(val));
+                let id = arena.alloc(PickleNode::Int(val), 0, 0)?;
+                stack.push(StackItem::Val(id));
             }
             // BININT
-            b'J' => stack.push(PickleVal::Int(i128::from(reader.read_i32_le()?))),
+            b'J' => {
+                let id = arena.alloc(PickleNode::Int(i128::from(reader.read_i32_le()?)), 0, 0)?;
+                stack.push(StackItem::Val(id));
+            }
             // BININT1
-            b'K' => stack.push(PickleVal::Int(i128::from(reader.read_u8()?))),
+            b'K' => {
+                let id = arena.alloc(PickleNode::Int(i128::from(reader.read_u8()?)), 0, 0)?;
+                stack.push(StackItem::Val(id));
+            }
             // BININT2
-            b'M' => stack.push(PickleVal::Int(i128::from(reader.read_u16_le()?))),
+            b'M' => {
+                let id = arena.alloc(PickleNode::Int(i128::from(reader.read_u16_le()?)), 0, 0)?;
+                stack.push(StackItem::Val(id));
+            }
             // LONG
             b'L' => {
                 let line = std::str::from_utf8(reader.read_line()?)
@@ -366,13 +566,15 @@ fn load_safe_pickle(data: &[u8]) -> CoreResult<PickleVal> {
                 let val: i128 = cleaned
                     .parse()
                     .map_err(|_| CoreError::user("RPA 索引长整数格式无效。"))?;
-                stack.push(PickleVal::Int(val));
+                let id = arena.alloc(PickleNode::Int(val), 0, 0)?;
+                stack.push(StackItem::Val(id));
             }
             // LONG1
             0x8a => {
                 let n = usize::from(reader.read_u8()?);
                 let bytes = reader.read_exact(n)?;
-                stack.push(PickleVal::Int(decode_twos_complement_le(bytes)?));
+                let id = arena.alloc(PickleNode::Int(decode_twos_complement_le(bytes)?), 0, 0)?;
+                stack.push(StackItem::Val(id));
             }
             // LONG4
             0x8b => {
@@ -381,12 +583,16 @@ fn load_safe_pickle(data: &[u8]) -> CoreResult<PickleVal> {
                     return Err(CoreError::user("RPA 索引长整数长度为负。"));
                 }
                 let bytes = reader.read_exact(n as usize)?;
-                stack.push(PickleVal::Int(decode_twos_complement_le(bytes)?));
+                let id = arena.alloc(PickleNode::Int(decode_twos_complement_le(bytes)?), 0, 0)?;
+                stack.push(StackItem::Val(id));
             }
             // STRING
             b'S' => {
                 let line = reader.read_line()?;
-                stack.push(PickleVal::Str(decode_pickle_quoted_string(line)));
+                let decoded = decode_pickle_quoted_bytes(line);
+                let len = decoded.len();
+                let id = arena.alloc(PickleNode::Bytes(decoded), 0, len)?;
+                stack.push(StackItem::Val(id));
             }
             // BINSTRING
             b'T' => {
@@ -395,150 +601,230 @@ fn load_safe_pickle(data: &[u8]) -> CoreResult<PickleVal> {
                     return Err(CoreError::user("RPA 索引字符串长度为负。"));
                 }
                 let bytes = reader.read_exact(n as usize)?;
-                stack.push(PickleVal::Bytes(bytes.to_vec()));
+                let id = arena.alloc(PickleNode::Bytes(bytes.to_vec()), 0, bytes.len())?;
+                stack.push(StackItem::Val(id));
             }
             // SHORT_BINSTRING
             b'U' => {
                 let n = usize::from(reader.read_u8()?);
                 let bytes = reader.read_exact(n)?;
-                stack.push(PickleVal::Bytes(bytes.to_vec()));
+                let id = arena.alloc(PickleNode::Bytes(bytes.to_vec()), 0, bytes.len())?;
+                stack.push(StackItem::Val(id));
             }
             // UNICODE
             b'V' => {
                 let line = reader.read_line()?;
-                stack.push(PickleVal::Str(decode_raw_unicode_escape(line)));
+                let s = decode_raw_unicode_escape(line);
+                let len = s.len();
+                let id = arena.alloc(PickleNode::Str(s), 0, len)?;
+                stack.push(StackItem::Val(id));
             }
             // BINUNICODE
             b'X' => {
                 let n = reader.read_u32_le()? as usize;
                 let bytes = reader.read_exact(n)?;
-                stack.push(PickleVal::Str(
-                    String::from_utf8_lossy(bytes).into_owned(),
-                ));
+                let s = String::from_utf8_lossy(bytes).into_owned();
+                let len = s.len();
+                let id = arena.alloc(PickleNode::Str(s), 0, len)?;
+                stack.push(StackItem::Val(id));
             }
             // SHORT_BINUNICODE
             0x8c => {
                 let n = usize::from(reader.read_u8()?);
                 let bytes = reader.read_exact(n)?;
-                stack.push(PickleVal::Str(
-                    String::from_utf8_lossy(bytes).into_owned(),
-                ));
+                let s = String::from_utf8_lossy(bytes).into_owned();
+                let len = s.len();
+                let id = arena.alloc(PickleNode::Str(s), 0, len)?;
+                stack.push(StackItem::Val(id));
             }
             // BINUNICODE8
             0x8d => {
                 let n = usize::try_from(reader.read_u64_le()?)
                     .map_err(|_| CoreError::user("RPA 索引字符串长度越界。"))?;
                 let bytes = reader.read_exact(n)?;
-                stack.push(PickleVal::Str(
-                    String::from_utf8_lossy(bytes).into_owned(),
-                ));
+                let s = String::from_utf8_lossy(bytes).into_owned();
+                let len = s.len();
+                let id = arena.alloc(PickleNode::Str(s), 0, len)?;
+                stack.push(StackItem::Val(id));
             }
             // BINBYTES
             b'B' => {
                 let n = reader.read_u32_le()? as usize;
                 let bytes = reader.read_exact(n)?;
-                stack.push(PickleVal::Bytes(bytes.to_vec()));
+                let id = arena.alloc(PickleNode::Bytes(bytes.to_vec()), 0, bytes.len())?;
+                stack.push(StackItem::Val(id));
             }
             // SHORT_BINBYTES
             b'C' => {
                 let n = usize::from(reader.read_u8()?);
                 let bytes = reader.read_exact(n)?;
-                stack.push(PickleVal::Bytes(bytes.to_vec()));
+                let id = arena.alloc(PickleNode::Bytes(bytes.to_vec()), 0, bytes.len())?;
+                stack.push(StackItem::Val(id));
             }
             // BINBYTES8 / BYTEARRAY8
             0x8e | 0x96 => {
                 let n = usize::try_from(reader.read_u64_le()?)
                     .map_err(|_| CoreError::user("RPA 索引字节长度越界。"))?;
                 let bytes = reader.read_exact(n)?;
-                stack.push(PickleVal::Bytes(bytes.to_vec()));
+                let id = arena.alloc(PickleNode::Bytes(bytes.to_vec()), 0, bytes.len())?;
+                stack.push(StackItem::Val(id));
             }
             // EMPTY_LIST
-            b']' => stack.push(PickleVal::List(Vec::new())),
+            b']' => {
+                let id = arena.alloc(PickleNode::List(Vec::new()), 1, 0)?;
+                stack.push(StackItem::Val(id));
+            }
             // LIST
             b'l' => {
                 let items = pop_to_mark(&mut stack)?;
-                stack.push(PickleVal::List(items));
+                let depth = items
+                    .iter()
+                    .map(|&id| arena.depth(id))
+                    .max()
+                    .unwrap_or(0)
+                    .saturating_add(1);
+                let extra = items.len().saturating_mul(std::mem::size_of::<NodeId>());
+                let id = arena.alloc(PickleNode::List(items), depth, extra)?;
+                stack.push(StackItem::Val(id));
             }
             // APPEND
             b'a' => {
-                let val = stack
-                    .pop()
-                    .ok_or_else(|| CoreError::user("RPA 索引 APPEND 缺少元素。"))?;
-                match stack.last_mut() {
-                    Some(PickleVal::List(list)) => list.push(val),
+                let val = pop_val(&mut stack, "RPA 索引 APPEND 缺少元素。")?;
+                let Some(&StackItem::Val(list_id)) = stack.last() else {
+                    return Err(CoreError::user("RPA 索引 APPEND 目标不是列表。"));
+                };
+                let new_depth = arena.depth(val).saturating_add(1);
+                if new_depth > MAX_PICKLE_DEPTH {
+                    return Err(CoreError::user("RPA 索引列表嵌套层级过深，已拒绝解析。"));
+                }
+                arena.charge_bytes(std::mem::size_of::<NodeId>())?;
+                if arena.depths[list_id.0] < new_depth {
+                    arena.depths[list_id.0] = new_depth;
+                }
+                match arena.get_mut(list_id) {
+                    PickleNode::List(list) => list.push(val),
                     _ => return Err(CoreError::user("RPA 索引 APPEND 目标不是列表。")),
                 }
             }
             // APPENDS
             b'e' => {
                 let items = pop_to_mark(&mut stack)?;
-                match stack.last_mut() {
-                    Some(PickleVal::List(list)) => list.extend(items),
+                let Some(&StackItem::Val(list_id)) = stack.last() else {
+                    return Err(CoreError::user("RPA 索引 APPENDS 目标不是列表。"));
+                };
+                let max_child = items.iter().map(|&id| arena.depth(id)).max().unwrap_or(0);
+                let new_depth = max_child.saturating_add(1);
+                if new_depth > MAX_PICKLE_DEPTH {
+                    return Err(CoreError::user("RPA 索引列表嵌套层级过深，已拒绝解析。"));
+                }
+                arena.charge_bytes(items.len().saturating_mul(std::mem::size_of::<NodeId>()))?;
+                if arena.depths[list_id.0] < new_depth {
+                    arena.depths[list_id.0] = new_depth;
+                }
+                match arena.get_mut(list_id) {
+                    PickleNode::List(list) => list.extend(items),
                     _ => return Err(CoreError::user("RPA 索引 APPENDS 目标不是列表。")),
                 }
             }
             // EMPTY_TUPLE
-            b')' => stack.push(PickleVal::Tuple(Vec::new())),
+            b')' => {
+                let id = arena.alloc(PickleNode::Tuple(Vec::new()), 1, 0)?;
+                stack.push(StackItem::Val(id));
+            }
             // TUPLE
             b't' => {
                 let items = pop_to_mark(&mut stack)?;
-                stack.push(PickleVal::Tuple(items));
+                let depth = items
+                    .iter()
+                    .map(|&id| arena.depth(id))
+                    .max()
+                    .unwrap_or(0)
+                    .saturating_add(1);
+                let extra = items.len().saturating_mul(std::mem::size_of::<NodeId>());
+                let id = arena.alloc(PickleNode::Tuple(items), depth, extra)?;
+                stack.push(StackItem::Val(id));
             }
             // TUPLE1
             0x85 => {
-                let a = stack
-                    .pop()
-                    .ok_or_else(|| CoreError::user("RPA 索引 TUPLE1 栈下溢。"))?;
-                stack.push(PickleVal::Tuple(vec![a]));
+                let a = pop_val(&mut stack, "RPA 索引 TUPLE1 栈下溢。")?;
+                let depth = arena.depth(a).saturating_add(1);
+                let id = arena.alloc(PickleNode::Tuple(vec![a]), depth, std::mem::size_of::<NodeId>())?;
+                stack.push(StackItem::Val(id));
             }
             // TUPLE2
             0x86 => {
-                let b = stack
-                    .pop()
-                    .ok_or_else(|| CoreError::user("RPA 索引 TUPLE2 栈下溢。"))?;
-                let a = stack
-                    .pop()
-                    .ok_or_else(|| CoreError::user("RPA 索引 TUPLE2 栈下溢。"))?;
-                stack.push(PickleVal::Tuple(vec![a, b]));
+                let b = pop_val(&mut stack, "RPA 索引 TUPLE2 栈下溢。")?;
+                let a = pop_val(&mut stack, "RPA 索引 TUPLE2 栈下溢。")?;
+                let depth = arena.depth(a).max(arena.depth(b)).saturating_add(1);
+                let id = arena.alloc(
+                    PickleNode::Tuple(vec![a, b]),
+                    depth,
+                    2 * std::mem::size_of::<NodeId>(),
+                )?;
+                stack.push(StackItem::Val(id));
             }
             // TUPLE3
             0x87 => {
-                let c = stack
-                    .pop()
-                    .ok_or_else(|| CoreError::user("RPA 索引 TUPLE3 栈下溢。"))?;
-                let b = stack
-                    .pop()
-                    .ok_or_else(|| CoreError::user("RPA 索引 TUPLE3 栈下溢。"))?;
-                let a = stack
-                    .pop()
-                    .ok_or_else(|| CoreError::user("RPA 索引 TUPLE3 栈下溢。"))?;
-                stack.push(PickleVal::Tuple(vec![a, b, c]));
+                let c = pop_val(&mut stack, "RPA 索引 TUPLE3 栈下溢。")?;
+                let b = pop_val(&mut stack, "RPA 索引 TUPLE3 栈下溢。")?;
+                let a = pop_val(&mut stack, "RPA 索引 TUPLE3 栈下溢。")?;
+                let depth = arena
+                    .depth(a)
+                    .max(arena.depth(b))
+                    .max(arena.depth(c))
+                    .saturating_add(1);
+                let id = arena.alloc(
+                    PickleNode::Tuple(vec![a, b, c]),
+                    depth,
+                    3 * std::mem::size_of::<NodeId>(),
+                )?;
+                stack.push(StackItem::Val(id));
             }
             // EMPTY_DICT
-            b'}' => stack.push(PickleVal::Dict(Vec::new())),
+            b'}' => {
+                let id = arena.alloc(PickleNode::Dict(Vec::new()), 1, 0)?;
+                stack.push(StackItem::Val(id));
+            }
             // DICT
             b'd' => {
                 let items = pop_to_mark(&mut stack)?;
                 if items.len() % 2 != 0 {
                     return Err(CoreError::user("RPA 索引字典键值不配对。"));
                 }
+                let depth = items
+                    .iter()
+                    .map(|&id| arena.depth(id))
+                    .max()
+                    .unwrap_or(0)
+                    .saturating_add(1);
                 let mut pairs = Vec::with_capacity(items.len() / 2);
                 let mut iter = items.into_iter();
                 while let (Some(k), Some(v)) = (iter.next(), iter.next()) {
                     pairs.push((k, v));
                 }
-                stack.push(PickleVal::Dict(pairs));
+                let extra = pairs
+                    .len()
+                    .saturating_mul(std::mem::size_of::<(NodeId, NodeId)>());
+                let id = arena.alloc(PickleNode::Dict(pairs), depth, extra)?;
+                stack.push(StackItem::Val(id));
             }
             // SETITEM
             b's' => {
-                let v = stack
-                    .pop()
-                    .ok_or_else(|| CoreError::user("RPA 索引 SETITEM 缺少值。"))?;
-                let k = stack
-                    .pop()
-                    .ok_or_else(|| CoreError::user("RPA 索引 SETITEM 缺少键。"))?;
-                match stack.last_mut() {
-                    Some(PickleVal::Dict(pairs)) => pairs.push((k, v)),
+                let v = pop_val(&mut stack, "RPA 索引 SETITEM 缺少值。")?;
+                let k = pop_val(&mut stack, "RPA 索引 SETITEM 缺少键。")?;
+                let Some(&StackItem::Val(dict_id)) = stack.last() else {
+                    return Err(CoreError::user("RPA 索引 SETITEM 目标不是字典。"));
+                };
+                let new_depth = arena.depth(k).max(arena.depth(v)).saturating_add(1);
+                if new_depth > MAX_PICKLE_DEPTH {
+                    return Err(CoreError::user("RPA 索引字典嵌套层级过深，已拒绝解析。"));
+                }
+                arena.charge_bytes(std::mem::size_of::<(NodeId, NodeId)>())?;
+                if arena.depths[dict_id.0] < new_depth {
+                    arena.depths[dict_id.0] = new_depth;
+                }
+                match arena.get_mut(dict_id) {
+                    PickleNode::Dict(pairs) => pairs.push((k, v)),
                     _ => return Err(CoreError::user("RPA 索引 SETITEM 目标不是字典。")),
                 }
             }
@@ -548,8 +834,22 @@ fn load_safe_pickle(data: &[u8]) -> CoreResult<PickleVal> {
                 if items.len() % 2 != 0 {
                     return Err(CoreError::user("RPA 索引 SETITEMS 键值不配对。"));
                 }
-                match stack.last_mut() {
-                    Some(PickleVal::Dict(pairs)) => {
+                let Some(&StackItem::Val(dict_id)) = stack.last() else {
+                    return Err(CoreError::user("RPA 索引 SETITEMS 目标不是字典。"));
+                };
+                let max_child = items.iter().map(|&id| arena.depth(id)).max().unwrap_or(0);
+                let new_depth = max_child.saturating_add(1);
+                if new_depth > MAX_PICKLE_DEPTH {
+                    return Err(CoreError::user("RPA 索引字典嵌套层级过深，已拒绝解析。"));
+                }
+                arena.charge_bytes(
+                    (items.len() / 2).saturating_mul(std::mem::size_of::<(NodeId, NodeId)>()),
+                )?;
+                if arena.depths[dict_id.0] < new_depth {
+                    arena.depths[dict_id.0] = new_depth;
+                }
+                match arena.get_mut(dict_id) {
+                    PickleNode::Dict(pairs) => {
                         let mut iter = items.into_iter();
                         while let (Some(k), Some(v)) = (iter.next(), iter.next()) {
                             pairs.push((k, v));
@@ -566,35 +866,33 @@ fn load_safe_pickle(data: &[u8]) -> CoreResult<PickleVal> {
                     .trim()
                     .parse()
                     .map_err(|_| CoreError::user("RPA 索引 PUT 键无效。"))?;
-                let top = stack
-                    .last()
-                    .cloned()
-                    .ok_or_else(|| CoreError::user("RPA 索引 PUT 栈为空。"))?;
+                let Some(&StackItem::Val(top)) = stack.last() else {
+                    return Err(CoreError::user("RPA 索引 PUT 栈为空。"));
+                };
                 memo.insert(idx, top);
             }
             b'q' => {
                 let idx = u32::from(reader.read_u8()?);
-                let top = stack
-                    .last()
-                    .cloned()
-                    .ok_or_else(|| CoreError::user("RPA 索引 BINPUT 栈为空。"))?;
+                let Some(&StackItem::Val(top)) = stack.last() else {
+                    return Err(CoreError::user("RPA 索引 BINPUT 栈为空。"));
+                };
                 memo.insert(idx, top);
             }
             b'r' => {
                 let idx = reader.read_u32_le()?;
-                let top = stack
-                    .last()
-                    .cloned()
-                    .ok_or_else(|| CoreError::user("RPA 索引 LONG_BINPUT 栈为空。"))?;
+                let Some(&StackItem::Val(top)) = stack.last() else {
+                    return Err(CoreError::user("RPA 索引 LONG_BINPUT 栈为空。"));
+                };
                 memo.insert(idx, top);
             }
             0x94 => {
-                let top = stack
-                    .last()
-                    .cloned()
-                    .ok_or_else(|| CoreError::user("RPA 索引 MEMOIZE 栈为空。"))?;
-                memo.insert(next_memo_id, top);
-                next_memo_id = next_memo_id.saturating_add(1);
+                let Some(&StackItem::Val(top)) = stack.last() else {
+                    return Err(CoreError::user("RPA 索引 MEMOIZE 栈为空。"));
+                };
+                // 按 Python pickle 规范使用当前 memo.len() 作为新键。
+                let idx = u32::try_from(memo.len())
+                    .map_err(|_| CoreError::user("RPA 索引 Memo 容量超限。"))?;
+                memo.insert(idx, top);
             }
             // GET / BINGET / LONG_BINGET
             b'g' => {
@@ -604,27 +902,24 @@ fn load_safe_pickle(data: &[u8]) -> CoreResult<PickleVal> {
                     .trim()
                     .parse()
                     .map_err(|_| CoreError::user("RPA 索引 GET 键无效。"))?;
-                let val = memo
+                let &val = memo
                     .get(&idx)
-                    .cloned()
                     .ok_or_else(|| CoreError::user("RPA 索引引用了不存在的 Memo 项。"))?;
-                stack.push(val);
+                stack.push(StackItem::Val(val));
             }
             b'h' => {
                 let idx = u32::from(reader.read_u8()?);
-                let val = memo
+                let &val = memo
                     .get(&idx)
-                    .cloned()
                     .ok_or_else(|| CoreError::user("RPA 索引引用了不存在的 Memo 项。"))?;
-                stack.push(val);
+                stack.push(StackItem::Val(val));
             }
             b'j' => {
                 let idx = reader.read_u32_le()?;
-                let val = memo
+                let &val = memo
                     .get(&idx)
-                    .cloned()
                     .ok_or_else(|| CoreError::user("RPA 索引引用了不存在的 Memo 项。"))?;
-                stack.push(val);
+                stack.push(StackItem::Val(val));
             }
             // GLOBAL
             b'c' => {
@@ -633,37 +928,36 @@ fn load_safe_pickle(data: &[u8]) -> CoreResult<PickleVal> {
                 let name = std::str::from_utf8(reader.read_line()?)
                     .map_err(|_| CoreError::user("RPA 索引 GLOBAL 符号名无效。"))?;
                 let safe = resolve_safe_global(module.trim(), name.trim())?;
-                stack.push(PickleVal::Global(safe));
+                let id = arena.alloc(PickleNode::Global(safe), 0, 0)?;
+                stack.push(StackItem::Val(id));
             }
             // STACK_GLOBAL
             0x93 => {
-                let name = stack
-                    .pop()
-                    .and_then(PickleVal::into_string_lossy)
+                let name_id = pop_val(&mut stack, "RPA 索引 STACK_GLOBAL 符号名无效。")?;
+                let module_id = pop_val(&mut stack, "RPA 索引 STACK_GLOBAL 模块名无效。")?;
+                let name = arena
+                    .as_string_lossy(name_id)
                     .ok_or_else(|| CoreError::user("RPA 索引 STACK_GLOBAL 符号名无效。"))?;
-                let module = stack
-                    .pop()
-                    .and_then(PickleVal::into_string_lossy)
+                let module = arena
+                    .as_string_lossy(module_id)
                     .ok_or_else(|| CoreError::user("RPA 索引 STACK_GLOBAL 模块名无效。"))?;
                 let safe = resolve_safe_global(module.trim(), name.trim())?;
-                stack.push(PickleVal::Global(safe));
+                let id = arena.alloc(PickleNode::Global(safe), 0, 0)?;
+                stack.push(StackItem::Val(id));
             }
             // REDUCE
             b'R' => {
-                let args_val = stack
-                    .pop()
-                    .ok_or_else(|| CoreError::user("RPA 索引 REDUCE 缺少参数。"))?;
-                let func_val = stack
-                    .pop()
-                    .ok_or_else(|| CoreError::user("RPA 索引 REDUCE 缺少函数。"))?;
-                let PickleVal::Global(func) = func_val else {
+                let args_id = pop_val(&mut stack, "RPA 索引 REDUCE 缺少参数。")?;
+                let func_id = pop_val(&mut stack, "RPA 索引 REDUCE 缺少函数。")?;
+                let &PickleNode::Global(func) = arena.get(func_id) else {
                     return Err(CoreError::user("RPA 索引 REDUCE 目标不受允许。"));
                 };
-                let PickleVal::Tuple(args) = args_val else {
-                    return Err(CoreError::user("RPA 索引 REDUCE 参数不是元组。"));
+                let args = match arena.get(args_id) {
+                    PickleNode::Tuple(items) => items.clone(),
+                    _ => return Err(CoreError::user("RPA 索引 REDUCE 参数不是元组。")),
                 };
-                let out = apply_safe_reduce(func, args)?;
-                stack.push(out);
+                let out = apply_safe_reduce(&mut arena, func, &args)?;
+                stack.push(StackItem::Val(out));
             }
             other => {
                 return Err(CoreError::user(format!(
@@ -705,14 +999,12 @@ pub fn read_rpa_scripts(archive_path: &Path) -> CoreResult<RpaScanResult> {
     let mut file = File::open(archive_path)?;
     let file_len = file.metadata()?.len();
 
-    let mut header_buf = [0u8; 64];
-    let n = file.read(&mut header_buf)?;
-    let header_slice = &header_buf[..n];
-    let first_line = header_slice
-        .split(|&b| b == b'\n')
-        .next()
-        .unwrap_or(header_slice);
-    let header_str = std::str::from_utf8(first_line)
+    let mut header_line = Vec::with_capacity(64);
+    {
+        let mut reader = BufReader::new((&mut file).take(MAX_RPA_HEADER_LINE_BYTES as u64));
+        reader.read_until(b'\n', &mut header_line)?;
+    }
+    let header_str = std::str::from_utf8(&header_line)
         .map_err(|_| CoreError::user("RPA 文件头编码无效。"))?
         .trim();
 
@@ -724,8 +1016,13 @@ pub fn read_rpa_scripts(archive_path: &Path) -> CoreResult<RpaScanResult> {
     }
     let index_offset = u64::from_str_radix(parts[1], 16)
         .map_err(|_| CoreError::user("RPA-3.0 索引偏移量无效。"))?;
-    let header_key = u64::from_str_radix(parts[2], 16)
-        .map_err(|_| CoreError::user("RPA-3.0 索引密钥无效。"))?;
+    // 按 Ren'Py 官方 loader 规范把头部所有十六进制子密钥依次异或合成最终密钥。
+    let mut header_key = 0u64;
+    for key_part in &parts[2..] {
+        let subkey = u64::from_str_radix(key_part, 16)
+            .map_err(|_| CoreError::user("RPA-3.0 索引密钥无效。"))?;
+        header_key ^= subkey;
+    }
 
     if index_offset >= file_len {
         return Err(CoreError::user("RPA-3.0 索引偏移超出文件末尾。"));
@@ -748,16 +1045,16 @@ pub fn read_rpa_scripts(archive_path: &Path) -> CoreResult<RpaScanResult> {
         return Err(CoreError::user("RPA-3.0 解压后索引体积超过安全上限。"));
     }
 
-    let root = load_safe_pickle(&raw_index)?;
-    let PickleVal::Dict(entries) = root else {
+    let (arena, root_id) = load_safe_pickle(&raw_index)?;
+    let PickleNode::Dict(entries) = arena.get(root_id) else {
         return Err(CoreError::user("RPA-3.0 索引根节点不是字典。"));
     };
 
     let mut result = RpaScanResult::default();
     let mut total_extracted_bytes = 0usize;
 
-    for (key_val, segs_val) in entries {
-        let Some(raw_name) = key_val.into_string_lossy() else {
+    for &(key_id, segs_id) in entries {
+        let Some(raw_name) = arena.as_string_lossy(key_id) else {
             continue;
         };
         let Ok(rel_path) = normalize_archive_rel_path(&raw_name) else {
@@ -782,15 +1079,15 @@ pub fn read_rpa_scripts(archive_path: &Path) -> CoreResult<RpaScanResult> {
             continue;
         }
 
-        let segs = match segs_val {
-            PickleVal::List(l) | PickleVal::Tuple(l) => l,
+        let segs = match arena.get(segs_id) {
+            PickleNode::List(l) | PickleNode::Tuple(l) => l,
             _ => continue,
         };
 
         let mut content_bytes = Vec::new();
-        for seg in segs {
-            let fields = match seg {
-                PickleVal::Tuple(t) | PickleVal::List(t) => t,
+        for &seg_id in segs {
+            let fields = match arena.get(seg_id) {
+                PickleNode::Tuple(t) | PickleNode::List(t) => t,
                 _ => {
                     return Err(CoreError::user(format!(
                         "RPA 条目段结构无效：{rel_path}"
@@ -802,17 +1099,17 @@ pub fn read_rpa_scripts(archive_path: &Path) -> CoreResult<RpaScanResult> {
                     "RPA 条目段缺少偏移或长度：{rel_path}"
                 )));
             }
-            let raw_offset = fields[0]
-                .as_u64()
+            let raw_offset = arena
+                .as_u64(fields[0])
                 .ok_or_else(|| CoreError::user(format!("RPA 条目偏移量无效：{rel_path}")))?;
-            let raw_length = fields[1]
-                .as_u64()
+            let raw_length = arena
+                .as_u64(fields[1])
                 .ok_or_else(|| CoreError::user(format!("RPA 条目长度无效：{rel_path}")))?;
             let offset = raw_offset ^ header_key;
             let length = raw_length ^ header_key;
 
             if fields.len() >= 3
-                && let Some(prefix) = fields[2].clone().into_bytes()
+                && let Some(prefix) = arena.as_bytes(fields[2])
             {
                 if content_bytes.len().saturating_add(prefix.len()) > MAX_SINGLE_RPY_BYTES {
                     return Err(CoreError::user(format!(

@@ -106,11 +106,16 @@ pub fn export_chunks_to_dir(
         _ => "txt",
     };
 
+    // 必须先做全路径防符号链接/目录联接校验，再创建目录，避免穿透联接在外部建目录。
+    no_links(output_dir)?;
     if output_dir.exists() {
-        no_links(output_dir)?;
+        if !output_dir.is_dir() {
+            return Err(CoreError::user("所选导出路径不是文件夹。"));
+        }
     } else {
         std::fs::create_dir_all(output_dir)?;
     }
+    no_links(output_dir)?;
 
     let mut files: Vec<String> = Vec::with_capacity(chunks.len());
     let mut exported_items = 0usize;

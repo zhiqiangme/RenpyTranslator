@@ -69,10 +69,16 @@ fn numbered_line_regex() -> &'static Regex {
 
 fn printf_regex() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
+    // 去掉空格标志与 Python printf 不存在的 `b` 转换符，消除 "100% sure" / "50% off" / "90% done" / "50% better" 误报。
     RE.get_or_init(|| {
-        Regex::new(r"%(?:\([A-Za-z_]\w*\))?[#0\- +]?(?:\d+|\*)?(?:\.(?:\d+|\*))?[diouxXeEfFgGcrsab%]")
+        Regex::new(r"%(?:\([A-Za-z_]\w*\))?[#0\-+]?(?:\d+|\*)?(?:\.(?:\d+|\*))?[diouxXeEfFgGcrs%]")
             .unwrap()
     })
+}
+
+fn speaker_tag_leak_regex() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| Regex::new(r"<\s*说话人\s*[:：][^>\n]+>").unwrap())
 }
 
 /// 清理 JSON 对象/数组闭合前的多余尾随逗号（网页 AI 常见小瑕疵），不破坏字符串字面量内部。
@@ -297,40 +303,177 @@ fn try_parse_jsonl(clean: &str) -> Option<RawParsed> {
     None
 }
 
-fn extract_json_candidates(clean: &str) -> Vec<String> {
-    let mut out = Vec::new();
-    out.push(clean.to_string());
-
+/// 解析所有 Markdown 围栏代码块；多个同类型 JSON 代码块自动合并，避免丢失第 2..N 块。
+fn try_parse_fenced_json_blocks(clean: &str) -> Option<RawParsed> {
+    let mut parsed_blocks: Vec<RawParsed> = Vec::new();
     for caps in fence_regex().captures_iter(clean) {
         if let Some(m) = caps.get(1) {
             let block = m.as_str().trim();
-            if !block.is_empty() {
-                out.push(block.to_string());
+            if block.is_empty() {
+                continue;
+            }
+            if let Some(val) = parse_json_tolerant(block)
+                && let Some(hit) = extract_from_json_value(&val)
+            {
+                parsed_blocks.push(hit);
             }
         }
     }
+    if parsed_blocks.is_empty() {
+        return None;
+    }
+    if parsed_blocks.len() == 1 {
+        return parsed_blocks.into_iter().next();
+    }
 
-    if let (Some(s), Some(e)) = (clean.find('{'), clean.rfind('}'))
-        && e > s
-    {
-        out.push(clean[s..=e].to_string());
+    let first_is_idx = matches!(parsed_blocks[0], RawParsed::ByIndex { .. });
+    if first_is_idx && parsed_blocks.iter().all(|b| matches!(b, RawParsed::ByIndex { .. })) {
+        let mut merged = Vec::new();
+        let format = match &parsed_blocks[0] {
+            RawParsed::ByIndex { format, .. } => format.clone(),
+            _ => unreachable!(),
+        };
+        for b in parsed_blocks {
+            if let RawParsed::ByIndex { items, .. } = b {
+                merged.extend(items);
+            }
+        }
+        return Some(RawParsed::ByIndex {
+            format,
+            items: merged,
+        });
     }
-    if let (Some(s), Some(e)) = (clean.find('['), clean.rfind(']'))
-        && e > s
-    {
-        out.push(clean[s..=e].to_string());
+
+    let first_is_src = matches!(parsed_blocks[0], RawParsed::BySource { .. });
+    if first_is_src && parsed_blocks.iter().all(|b| matches!(b, RawParsed::BySource { .. })) {
+        let mut merged = Vec::new();
+        let format = match &parsed_blocks[0] {
+            RawParsed::BySource { format, .. } => format.clone(),
+            _ => unreachable!(),
+        };
+        for b in parsed_blocks {
+            if let RawParsed::BySource { items, .. } = b {
+                merged.extend(items);
+            }
+        }
+        return Some(RawParsed::BySource {
+            format,
+            items: merged,
+        });
     }
+
+    parsed_blocks.into_iter().next()
+}
+
+/// 在无代码块围栏的正文中按括号平衡扫描 JSON 对象/数组片段，
+/// 跳过散落在 AI 说明里的 `{i}` / `{b}` 等 Ren'Py 标签。
+fn extract_balanced_json_candidates(clean: &str) -> Vec<String> {
+    let bytes = clean.as_bytes();
+    let mut out = Vec::new();
+    let mut i = 0;
+
+    while i < bytes.len() {
+        let open = bytes[i];
+        if open != b'{' && open != b'[' {
+            i += 1;
+            continue;
+        }
+        let close = if open == b'{' { b'}' } else { b']' };
+        let mut depth = 0usize;
+        let mut in_str = false;
+        let mut esc = false;
+        let mut j = i;
+        let mut matched_end = None;
+
+        while j < bytes.len() {
+            let b = bytes[j];
+            if in_str {
+                if esc {
+                    esc = false;
+                } else if b == b'\\' {
+                    esc = true;
+                } else if b == b'"' {
+                    in_str = false;
+                }
+            } else if b == b'"' {
+                in_str = true;
+            } else if b == open {
+                depth += 1;
+            } else if b == close {
+                depth = depth.saturating_sub(1);
+                if depth == 0 {
+                    matched_end = Some(j);
+                    break;
+                }
+            }
+            j += 1;
+        }
+
+        if let Some(end) = matched_end {
+            let slice = &clean[i..=end];
+            if slice.len() >= 4 {
+                out.push(slice.to_string());
+            }
+            i = end + 1;
+        } else {
+            i += 1;
+        }
+    }
+    // 优先尝试最长的平衡 JSON 块，避免前面短小的示例片段劫持真正的大译文块。
+    out.sort_by_key(|s| std::cmp::Reverse(s.len()));
     out
+}
+
+fn looks_like_closing_note_header(trimmed: &str) -> bool {
+    let lower = trimmed.to_ascii_lowercase();
+    trimmed == "---"
+        || trimmed == "***"
+        || trimmed.starts_with("说明：")
+        || trimmed.starts_with("说明:")
+        || trimmed.starts_with("备注：")
+        || trimmed.starts_with("备注:")
+        || trimmed.starts_with("注意：")
+        || trimmed.starts_with("注意:")
+        || trimmed.starts_with("翻译说明")
+        || trimmed.starts_with("修改说明")
+        || trimmed.starts_with("【说明")
+        || trimmed.starts_with("【备注")
+        || lower.starts_with("note:")
+        || lower.starts_with("notes:")
+        || lower.starts_with("explanation:")
+}
+
+fn looks_like_closing_chatter(trimmed: &str) -> bool {
+    let lower = trimmed.to_ascii_lowercase();
+    trimmed.starts_with("希望")
+        || trimmed.starts_with("以上")
+        || trimmed.starts_with("如有")
+        || trimmed.starts_with("如果")
+        || trimmed.starts_with("需要")
+        || trimmed.starts_with("已完成")
+        || lower.starts_with("hope this helps")
+        || lower.starts_with("let me know")
 }
 
 fn try_parse_numbered_lines(clean: &str) -> Option<RawParsed> {
     let re = numbered_line_regex();
     let mut items: Vec<(usize, String)> = Vec::new();
+    let mut saw_blank_since_item = false;
 
     for raw_line in clean.lines() {
         let trimmed = raw_line.trim();
         if trimmed.starts_with("```") {
             continue;
+        }
+        if trimmed.is_empty() {
+            if !items.is_empty() {
+                saw_blank_since_item = true;
+            }
+            continue;
+        }
+        // 已开始收录编号条目后遇到“说明：/备注：/---”等收尾说明标题，立即停止，避免把说明里的 `1. 已保留标签` 当成译文覆盖 #1。
+        if !items.is_empty() && looks_like_closing_note_header(trimmed) {
+            break;
         }
         if let Some(caps) = re.captures(raw_line) {
             let num_str = caps
@@ -344,16 +487,19 @@ fn try_parse_numbered_lines(clean: &str) -> Option<RawParsed> {
             {
                 let text = caps.get(4).map(|m| m.as_str()).unwrap_or("").trim();
                 items.push((idx, text.to_string()));
+                saw_blank_since_item = false;
                 continue;
             }
         }
-        if let Some((_, last_text)) = items.last_mut()
-            && !trimmed.is_empty()
-        {
+        if let Some((_, last_text)) = items.last_mut() {
+            if saw_blank_since_item && looks_like_closing_chatter(trimmed) {
+                break;
+            }
             if !last_text.is_empty() {
                 last_text.push('\n');
             }
             last_text.push_str(trimmed);
+            saw_blank_since_item = false;
         }
     }
 
@@ -367,10 +513,40 @@ fn try_parse_numbered_lines(clean: &str) -> Option<RawParsed> {
     }
 }
 
-/// 提取 Ren'Py `{...}` 标签列表（自动忽略 `{{` / `}}` 转义字面花括号）。
-fn extract_renpy_tags(text: &str) -> Vec<String> {
+const PAIRED_RENPY_TAGS: [&str; 15] = [
+    "b",
+    "i",
+    "u",
+    "s",
+    "a",
+    "k",
+    "color",
+    "size",
+    "font",
+    "alpha",
+    "outlinecolor",
+    "cps",
+    "rt",
+    "rb",
+    "plain",
+];
+
+fn renpy_tag_base_name(tag_inner: &str) -> (&str, bool) {
+    let trimmed = tag_inner.trim();
+    if let Some(rest) = trimmed.strip_prefix('/') {
+        (rest.split('=').next().unwrap_or("").trim(), true)
+    } else {
+        (trimmed.split('=').next().unwrap_or("").trim(), false)
+    }
+}
+
+/// 提取 Ren'Py `{...}` 标签并校验语法闭合与配对嵌套顺序（防范 `{/b}你好{b}` 等会在 Ren'Py 崩错的标签）。
+fn inspect_renpy_tags(text: &str) -> (Vec<String>, bool, bool) {
     let chars: Vec<char> = text.chars().collect();
     let mut tags = Vec::new();
+    let mut stack: Vec<String> = Vec::new();
+    let mut syntax_invalid = false;
+    let mut nesting_invalid = false;
     let mut i = 0;
     while i < chars.len() {
         if chars[i] == '{' {
@@ -380,28 +556,56 @@ fn extract_renpy_tags(text: &str) -> Vec<String> {
             }
             let start = i;
             i += 1;
-            while i < chars.len() && chars[i] != '}' {
+            while i < chars.len() && chars[i] != '}' && chars[i] != '{' {
                 i += 1;
             }
             if i < chars.len() && chars[i] == '}' {
                 let tag: String = chars[start..=i].iter().collect();
+                let inner: String = chars[start + 1..i].iter().collect();
+                let (base, is_close) = renpy_tag_base_name(&inner);
+                let base_lower = base.to_ascii_lowercase();
+                if PAIRED_RENPY_TAGS.contains(&base_lower.as_str()) {
+                    if is_close {
+                        if let Some(pos) = stack.iter().rposition(|t| t == &base_lower) {
+                            if pos + 1 != stack.len() {
+                                nesting_invalid = true;
+                            }
+                            stack.remove(pos);
+                        } else {
+                            nesting_invalid = true;
+                        }
+                    } else {
+                        stack.push(base_lower);
+                    }
+                }
                 tags.push(tag);
                 i += 1;
+            } else {
+                syntax_invalid = true;
             }
-        } else if chars[i] == '}' && i + 1 < chars.len() && chars[i + 1] == '}' {
-            i += 2;
+        } else if chars[i] == '}' {
+            if i + 1 < chars.len() && chars[i + 1] == '}' {
+                i += 2;
+            } else {
+                syntax_invalid = true;
+                i += 1;
+            }
         } else {
             i += 1;
         }
     }
+    if !stack.is_empty() {
+        nesting_invalid = true;
+    }
     tags.sort();
-    tags
+    (tags, syntax_invalid, nesting_invalid)
 }
 
-/// 提取 Ren'Py `[...]` 变量插值列表（自动忽略 `[[` / `]]` 转义方括号）。
-fn extract_renpy_vars(text: &str) -> Vec<String> {
+/// 提取 Ren'Py `[...]` 变量插值列表（自动忽略 `[[` / `]]` 转义方括号），并检查未闭合/孤立方括号。
+fn inspect_renpy_vars(text: &str) -> (Vec<String>, bool) {
     let chars: Vec<char> = text.chars().collect();
     let mut vars = Vec::new();
+    let mut syntax_invalid = false;
     let mut i = 0;
     while i < chars.len() {
         if chars[i] == '[' {
@@ -411,22 +615,67 @@ fn extract_renpy_vars(text: &str) -> Vec<String> {
             }
             let start = i;
             i += 1;
-            while i < chars.len() && chars[i] != ']' {
+            while i < chars.len() && chars[i] != ']' && chars[i] != '[' {
                 i += 1;
             }
             if i < chars.len() && chars[i] == ']' {
                 let var: String = chars[start..=i].iter().collect();
                 vars.push(var);
                 i += 1;
+            } else {
+                syntax_invalid = true;
             }
-        } else if chars[i] == ']' && i + 1 < chars.len() && chars[i + 1] == ']' {
-            i += 2;
+        } else if chars[i] == ']' {
+            if i + 1 < chars.len() && chars[i + 1] == ']' {
+                i += 2;
+            } else {
+                syntax_invalid = true;
+                i += 1;
+            }
         } else {
             i += 1;
         }
     }
     vars.sort();
-    vars
+    (vars, syntax_invalid)
+}
+
+/// 剥离 Ren'Py `{...}` 标签与 `[...]` 变量后提取纯文本，供回显检测避免被标签干扰。
+fn strip_renpy_markup(text: &str) -> String {
+    let chars: Vec<char> = text.chars().collect();
+    let mut out = String::with_capacity(text.len());
+    let mut i = 0;
+    while i < chars.len() {
+        if chars[i] == '{' {
+            if i + 1 < chars.len() && chars[i + 1] == '{' {
+                out.push('{');
+                i += 2;
+                continue;
+            }
+            while i < chars.len() && chars[i] != '}' {
+                i += 1;
+            }
+            if i < chars.len() {
+                i += 1;
+            }
+        } else if chars[i] == '[' {
+            if i + 1 < chars.len() && chars[i + 1] == '[' {
+                out.push('[');
+                i += 2;
+                continue;
+            }
+            while i < chars.len() && chars[i] != ']' {
+                i += 1;
+            }
+            if i < chars.len() {
+                i += 1;
+            }
+        } else {
+            out.push(chars[i]);
+            i += 1;
+        }
+    }
+    out
 }
 
 /// 提取 printf 占位符（忽略 `%%` 字面百分号）。
@@ -442,30 +691,56 @@ fn extract_printf_placeholders(text: &str) -> Vec<String> {
     out
 }
 
-/// 判断英文专有名词是否作为完整单词出现在原文中，避免 `Jin` 误匹配 `Hyunjin`。
-fn contains_ascii_word(haystack: &str, needle: &str) -> bool {
+/// 大小写不敏感地判断英文专有名词是否作为完整单词出现（在中文语境如“跟着Keitaro走”同样成立，
+/// 同时可避免 `Yoshi` 误匹配 `Yoshinori` 或 `Jin` 误匹配 `Hyunjin`）。
+fn contains_ascii_word_ci(haystack: &str, needle: &str) -> bool {
     if needle.is_empty() {
         return false;
     }
-    let bytes = haystack.as_bytes();
+    let hay_lower = haystack.to_ascii_lowercase();
+    let ndl_lower = needle.to_ascii_lowercase();
+    let bytes = hay_lower.as_bytes();
     let mut start = 0usize;
-    while let Some(rel) = haystack[start..].find(needle) {
+    while let Some(rel) = hay_lower[start..].find(&ndl_lower) {
         let pos = start + rel;
-        let end = pos + needle.len();
+        let end = pos + ndl_lower.len();
         let left_ok = pos == 0 || !bytes[pos - 1].is_ascii_alphanumeric();
         let right_ok = end == bytes.len() || !bytes[end].is_ascii_alphanumeric();
         if left_ok && right_ok {
             return true;
         }
-        start = pos + needle.len().max(1);
-        if start >= haystack.len() {
+        start = pos + 1;
+        while start < hay_lower.len() && !hay_lower.is_char_boundary(start) {
+            start += 1;
+        }
+        if start >= hay_lower.len() {
             break;
         }
     }
     false
 }
 
-/// 对单条译文执行质量护栏校验（空译文、Ren'Py 标签、方括号变量、printf 占位符、保护人名、原样复读）。
+fn looks_like_ai_refusal(translation: &str) -> bool {
+    let trimmed = translation.trim();
+    let lower = trimmed.to_ascii_lowercase();
+    const REFUSAL_PATTERNS: [&str; 12] = [
+        "i cannot fulfill",
+        "i can't fulfill",
+        "i cannot translate",
+        "i can't translate",
+        "i'm sorry, but i can",
+        "i apologize, but i cannot",
+        "as an ai",
+        "抱歉，我无法",
+        "对不起，我无法",
+        "无法翻译此类",
+        "无法翻译这段",
+        "作为人工智能",
+    ];
+    REFUSAL_PATTERNS.iter().any(|p| lower.contains(p))
+}
+
+/// 对单条译文执行质量护栏校验（空译文、Ren'Py 标签与嵌套、方括号变量、printf 占位符、保护人名、说话人标签泄漏、拒答与原样复读）。
 pub fn validate_entry(
     source: &str,
     translation: &str,
@@ -482,9 +757,15 @@ pub fn validate_entry(
         return warnings;
     }
 
-    let src_tags = extract_renpy_tags(source);
-    let tr_tags = extract_renpy_tags(translation);
-    if src_tags != tr_tags {
+    let (src_tags, _, _) = inspect_renpy_tags(source);
+    let (tr_tags, tr_tag_syntax_bad, tr_tag_nesting_bad) = inspect_renpy_tags(translation);
+    if tr_tag_syntax_bad {
+        warnings.push(QualityWarning {
+            code: "tag_mismatch".to_string(),
+            severity: "warning".to_string(),
+            message: "译文存在未闭合的 `{` 或孤立的 `}`，在 Ren'Py 中可能引发渲染报错。".to_string(),
+        });
+    } else if src_tags != tr_tags {
         warnings.push(QualityWarning {
             code: "tag_mismatch".to_string(),
             severity: "warning".to_string(),
@@ -502,11 +783,23 @@ pub fn validate_entry(
                 }
             ),
         });
+    } else if tr_tag_nesting_bad {
+        warnings.push(QualityWarning {
+            code: "tag_mismatch".to_string(),
+            severity: "warning".to_string(),
+            message: "译文中的 Ren'Py 成对标签顺序颠倒或嵌套未闭合（如 {/b}...{b}），可能导致游戏报错。".to_string(),
+        });
     }
 
-    let src_vars = extract_renpy_vars(source);
-    let tr_vars = extract_renpy_vars(translation);
-    if src_vars != tr_vars {
+    let (src_vars, _) = inspect_renpy_vars(source);
+    let (tr_vars, tr_var_syntax_bad) = inspect_renpy_vars(translation);
+    if tr_var_syntax_bad {
+        warnings.push(QualityWarning {
+            code: "var_mismatch".to_string(),
+            severity: "warning".to_string(),
+            message: "译文存在未闭合的 `[` 或孤立的 `]`，在 Ren'Py 中可能引发插值报错。".to_string(),
+        });
+    } else if src_vars != tr_vars {
         warnings.push(QualityWarning {
             code: "var_mismatch".to_string(),
             severity: "warning".to_string(),
@@ -554,7 +847,8 @@ pub fn validate_entry(
         if trimmed.is_empty() {
             continue;
         }
-        if contains_ascii_word(source, trimmed) && !translation.contains(trimmed) {
+        if contains_ascii_word_ci(source, trimmed) && !contains_ascii_word_ci(translation, trimmed)
+        {
             missing_names.push(trimmed.to_string());
         }
     }
@@ -566,11 +860,29 @@ pub fn validate_entry(
         });
     }
 
-    let ascii_letters = source.chars().filter(|c| c.is_ascii_alphabetic()).count();
+    if speaker_tag_leak_regex().is_match(trimmed_tr) {
+        warnings.push(QualityWarning {
+            code: "speaker_tag_leak".to_string(),
+            severity: "warning".to_string(),
+            message: "译文误保留了提示词中的 `<说话人: ...>` 上下文标签，请删除。".to_string(),
+        });
+    }
+
+    if looks_like_ai_refusal(trimmed_tr) {
+        warnings.push(QualityWarning {
+            code: "refusal".to_string(),
+            severity: "warning".to_string(),
+            message: "译文疑似为 AI 拒答/安全提示，请人工核对或换模型重翻。".to_string(),
+        });
+    }
+
+    let plain_src = strip_renpy_markup(source);
+    let plain_tr = strip_renpy_markup(trimmed_tr);
+    let ascii_letters = plain_src.chars().filter(|c| c.is_ascii_alphabetic()).count();
     let is_pure_protected_name = protected_names
         .iter()
-        .any(|n| n.trim().eq_ignore_ascii_case(source.trim()));
-    if trimmed_tr == source.trim() && ascii_letters >= 4 && !is_pure_protected_name {
+        .any(|n| n.trim().eq_ignore_ascii_case(plain_src.trim()));
+    if plain_tr.trim() == plain_src.trim() && ascii_letters >= 4 && !is_pure_protected_name {
         warnings.push(QualityWarning {
             code: "echo".to_string(),
             severity: "warning".to_string(),
@@ -593,18 +905,35 @@ pub fn parse_and_validate(
         return Err(CoreError::user("请先粘贴 AI 的回复文本，或选择要导入的结果文件。"));
     }
 
+    // 解析优先级：标准 JSONL -> 整段合法 JSON -> Markdown 代码块（多块自动合并）-> 纯文本编号行 -> 平衡括号扫描 JSON。
+    // 将纯文本编号行置于贪婪子串 JSON 扫描之前，避免编号回复中夹带 `["Yes"]` 或 `{"1": "示例"}` 时劫持整篇解析。
     let parsed = try_parse_jsonl(clean)
+        .or_else(|| parse_json_tolerant(clean).and_then(|val| extract_from_json_value(&val)))
+        .or_else(|| try_parse_fenced_json_blocks(clean))
         .or_else(|| {
-            for candidate in extract_json_candidates(clean) {
-                if let Some(val) = parse_json_tolerant(&candidate)
-                    && let Some(hit) = extract_from_json_value(&val)
-                {
-                    return Some(hit);
+            let numbered = try_parse_numbered_lines(clean);
+            let balanced_json = extract_balanced_json_candidates(clean)
+                .into_iter()
+                .find_map(|cand| parse_json_tolerant(&cand).and_then(|v| extract_from_json_value(&v)));
+            match (numbered, balanced_json) {
+                (Some(n), Some(j)) => {
+                    let n_len = match &n {
+                        RawParsed::ByIndex { items, .. } => items.len(),
+                        RawParsed::BySource { items, .. } => items.len(),
+                        RawParsed::Positional { items, .. } => items.len(),
+                    };
+                    let j_len = match &j {
+                        RawParsed::ByIndex { items, .. } => items.len(),
+                        RawParsed::BySource { items, .. } => items.len(),
+                        RawParsed::Positional { items, .. } => items.len(),
+                    };
+                    if j_len > n_len { Some(j) } else { Some(n) }
                 }
+                (Some(n), None) => Some(n),
+                (None, Some(j)) => Some(j),
+                (None, None) => None,
             }
-            None
         })
-        .or_else(|| try_parse_numbered_lines(clean))
         .ok_or_else(|| {
             CoreError::user(
                 "未能识别回复格式。支持 JSON 编号映射（{\"1\": \"译文\"}）、JSON 数组、[1] 编号行以及标准 JSONL。",
@@ -620,31 +949,26 @@ pub fn parse_and_validate(
     let expected_set: HashSet<usize> = expected_items.iter().map(|i| i.index).collect();
 
     let detected_format: String;
-    let mut format_note = String::new();
+    let format_note = String::new();
     let mut entries = Vec::<ParsedEntry>::new();
     let mut out_of_range_indices = Vec::<usize>::new();
     let mut matched_expected = HashSet::<usize>::new();
 
     match parsed {
-        RawParsed::ByIndex { format, mut items } => {
+        RawParsed::ByIndex { format, items } => {
             detected_format = format;
-            // 若当前分片不是从 #1 开始，但 AI 自动重排成了 1..=len，自动对齐到本片真实编号范围。
-            let hits_expected = items.iter().any(|(idx, _)| expected_set.contains(idx));
-            let all_within_relative = !expected_items.is_empty()
+            // 严禁在编号全不命中当前分片时静默重编号：防止把第 1 片贴进第 2 片，或把补翻子集 1..N 误覆盖第 2 片前 N 条。
+            if !expected_set.is_empty()
                 && !items.is_empty()
-                && expected_items.first().is_some_and(|first| first.index > 1)
-                && items
-                    .iter()
-                    .all(|(idx, _)| *idx >= 1 && *idx <= expected_items.len());
-            if !hits_expected && all_within_relative {
-                for (idx, _) in &mut items {
-                    *idx = expected_items[*idx - 1].index;
-                }
-                format_note = format!(
-                    "检测到 AI 将本片重新从 1 开始编号，已自动对齐至本片范围 #{} ~ #{}。",
-                    expected_items.first().map(|i| i.index).unwrap_or(1),
-                    expected_items.last().map(|i| i.index).unwrap_or(1)
-                );
+                && !items.iter().any(|(idx, _)| expected_set.contains(idx))
+            {
+                let got_min = items.iter().map(|(i, _)| *i).min().unwrap_or(0);
+                let got_max = items.iter().map(|(i, _)| *i).max().unwrap_or(0);
+                let exp_first = expected_items.first().map(|i| i.index).unwrap_or(0);
+                let exp_last = expected_items.last().map(|i| i.index).unwrap_or(0);
+                return Err(CoreError::user(format!(
+                    "解析结果中的编号（#{got_min} ~ #{got_max}）与当前分片（#{exp_first} ~ #{exp_last}）完全不匹配，已拦截以防错位覆盖。请确认是否切到了正确分片，或要求 AI 保持当前分片原始编号。"
+                )));
             }
 
             // 同编号重复出现时以最后一次为准，防止 AI 自我纠正后出现重复项。
@@ -689,11 +1013,20 @@ pub fn parse_and_validate(
         }
         RawParsed::BySource { format, items } => {
             detected_format = format;
-            let mut seen_src = HashSet::<String>::new();
+            // 同原文重复出现时与 ByIndex / load_jsonl_map 一致：后者覆盖前者，同时保留首次出现顺序。
+            let mut dedup_map: HashMap<String, String> = HashMap::new();
+            let mut order: Vec<String> = Vec::new();
             for (src, tr) in items {
-                if src.trim().is_empty() || !seen_src.insert(src.clone()) {
+                if src.trim().is_empty() {
                     continue;
                 }
+                if !dedup_map.contains_key(&src) {
+                    order.push(src.clone());
+                }
+                dedup_map.insert(src, tr);
+            }
+            for src in order {
+                let tr = dedup_map.remove(&src).unwrap_or_default();
                 if let Some(q) = queue_by_source.get(src.as_str()) {
                     if expected_set.contains(&q.index) {
                         matched_expected.insert(q.index);

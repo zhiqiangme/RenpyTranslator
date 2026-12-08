@@ -7,9 +7,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use crate::config::{AppPaths, game_data_dir, validate_game_root};
-use crate::fs_guard::{atomic_write, no_links, normalize_absolute, trim_trailing_sep};
+use crate::fs_guard::{atomic_write, is_inside, no_links, normalize_absolute, trim_trailing_sep};
 use crate::install::merge_translations;
-use crate::pretranslate::extractor::load_jsonl_map;
+use crate::pretranslate::extractor::load_jsonl_ordered;
 use crate::{CoreError, CoreResult};
 
 #[derive(Debug, Clone, Deserialize)]
@@ -49,6 +49,7 @@ fn sanitize_folder_slug(raw: &str) -> String {
 
 fn resolve_standalone_pack_dir(
     paths: &AppPaths,
+    valid_game_root: &Path,
     game_name: &str,
     custom_output_dir: Option<&str>,
 ) -> CoreResult<PathBuf> {
@@ -57,12 +58,12 @@ fn resolve_standalone_pack_dir(
     let folder_name = format!("{slug}-{stamp}");
 
     let raw_custom = custom_output_dir.unwrap_or("").trim().trim_matches('"');
-    let target = if raw_custom.is_empty() {
+    let mut target = if raw_custom.is_empty() {
         paths.pretranslate_packs_dir().join(&folder_name)
     } else {
         let base = trim_trailing_sep(&normalize_absolute(Path::new(raw_custom))?);
+        no_links(&base)?;
         if base.exists() {
-            no_links(&base)?;
             if !base.is_dir() {
                 return Err(CoreError::user("所选输出路径不是文件夹。"));
             }
@@ -80,6 +81,38 @@ fn resolve_standalone_pack_dir(
         }
     };
 
+    if is_inside(valid_game_root, &target) {
+        return Err(CoreError::user(
+            "独立预译文副本不能导出到游戏目录内部，请选择游戏目录之外的文件夹。",
+        ));
+    }
+
+    // 同一秒重复导出时自动追加序号，避免覆盖前次生成的副本。
+    if target.exists() {
+        let has_entries = fs::read_dir(&target)
+            .map(|mut it| it.next().is_some())
+            .unwrap_or(true);
+        if has_entries {
+            let parent = target
+                .parent()
+                .map(Path::to_path_buf)
+                .unwrap_or_else(|| paths.pretranslate_packs_dir());
+            let stem = target
+                .file_name()
+                .and_then(|s| s.to_str())
+                .unwrap_or(&folder_name)
+                .to_string();
+            for seq in 2..=999 {
+                let candidate = parent.join(format!("{stem}-{seq}"));
+                if !candidate.exists() {
+                    target = candidate;
+                    break;
+                }
+            }
+        }
+    }
+
+    no_links(&target)?;
     fs::create_dir_all(&target)?;
     no_links(&target)?;
     Ok(target)
@@ -97,13 +130,13 @@ pub fn generate_standalone_pack(
     let valid_root = validate_game_root(&game_root.to_string_lossy())?;
     let data_dir = game_data_dir(&valid_root)?;
 
-    // 合并优先级：运行时缓存 < 原游戏已有预译文 < 本次预译文草稿（最新高质量译文优先）。
+    // 合并优先级：运行时缓存（自动剔除英文原样回显）< 原游戏已有预译文 < 本次预译文草稿。
     let mut merged: HashMap<String, String> = HashMap::new();
     let mut existing_order: Vec<String> = Vec::new();
 
     if options.merge_existing_cache {
-        let cache_map = load_jsonl_map(&data_dir.join("cache.jsonl"))?;
-        for (src, tr) in cache_map {
+        let cache_entries = load_jsonl_ordered(&data_dir.join("cache.jsonl"), true)?;
+        for (src, tr) in cache_entries {
             if !merged.contains_key(&src) {
                 existing_order.push(src.clone());
             }
@@ -112,8 +145,8 @@ pub fn generate_standalone_pack(
     }
 
     if options.merge_existing_pretranslated {
-        let pre_map = load_jsonl_map(&data_dir.join("pretranslated.jsonl"))?;
-        for (src, tr) in pre_map {
+        let pre_entries = load_jsonl_ordered(&data_dir.join("pretranslated.jsonl"), false)?;
+        for (src, tr) in pre_entries {
             if !merged.contains_key(&src) {
                 existing_order.push(src.clone());
             }
@@ -176,6 +209,7 @@ pub fn generate_standalone_pack(
 
     let out_dir = resolve_standalone_pack_dir(
         paths,
+        &valid_root,
         game_name,
         options.custom_output_dir.as_deref(),
     )?;
