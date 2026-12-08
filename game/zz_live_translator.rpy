@@ -663,6 +663,14 @@ init 999 python:
         host = _live_translator_api_host()
         return host in (u"127.0.0.1", u"localhost", u"::1", u"[::1]")
 
+    def _live_translator_post(requests, url, is_loopback, **kwargs):
+        if not is_loopback:
+            return requests.post(url, **kwargs)
+        # proxies 中的 http/https 空值仍可能回退到 ALL_PROXY。
+        with requests.Session() as session:
+            session.trust_env = False
+            return session.post(url, **kwargs)
+
     def _live_translator_local_exit_endpoint():
         base_url = _live_translator_to_text(
             _live_translator_config.get("base_url", "")
@@ -690,14 +698,15 @@ init 999 python:
         try:
             import requests
             pid = _live_translator_os_module.getpid()
-            requests.post(
+            _live_translator_post(
+                requests,
                 url,
+                True,
                 data=_live_translator_json_module.dumps({"pid": pid}).encode("utf-8"),
                 headers={
                     "Content-Type": "application/json",
                     "X-Renpy-Pid": str(pid)
                 },
-                proxies={"http": None, "https": None},
                 timeout=0.4
             )
         except Exception:
@@ -1018,11 +1027,10 @@ init 999 python:
                 "headers": headers,
                 "timeout": timeout_seconds
             }
-            if is_loopback:
-                # 本机回环请求绕过系统代理，避免全局代理软件拦截 127.0.0.1。
-                post_kwargs["proxies"] = {"http": None, "https": None}
-            response = requests.post(
+            response = _live_translator_post(
+                requests,
                 _live_translator_endpoint(),
+                is_loopback,
                 **post_kwargs
             )
         except (requests.exceptions.Timeout, requests.exceptions.ConnectionError) as error:

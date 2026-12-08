@@ -13,7 +13,7 @@ import threading
 import time
 from collections import deque
 from types import SimpleNamespace
-from unittest.mock import Mock, patch
+from unittest.mock import MagicMock, Mock, patch
 
 
 def load_functions():
@@ -27,7 +27,7 @@ def load_functions():
         "_live_translator_confirm_message", "_live_translator_enqueue",
         "_live_translator_worker", "_live_translator_api_host",
         "_live_translator_is_loopback", "_live_translator_local_exit_endpoint",
-        "_live_translator_notify_local_exit", "_live_translator_runtime_api_ready",
+        "_live_translator_notify_local_exit", "_live_translator_runtime_api_ready", "_live_translator_post",
         "_live_translator_apply_provider_options", "_live_translator_config_number",
         "_live_translator_error_text", "_live_translator_fail_batch",
         "_live_translator_take_batch", "_live_translator_work_once", "_live_translator_split_batch",
@@ -178,6 +178,9 @@ class RuntimeTests(unittest.TestCase):
         self.requests = Mock()
         self.requests.exceptions.Timeout = TimeoutError
         self.requests.exceptions.ConnectionError = ConnectionError
+        self.requests.Session.return_value = MagicMock()
+        self.local_session = self.requests.Session.return_value.__enter__.return_value
+        self.local_session.post.return_value = self.requests.post.return_value
         self.module_patch = patch.dict("sys.modules", {"requests": self.requests})
         self.module_patch.start()
         self.addCleanup(self.module_patch.stop)
@@ -635,14 +638,24 @@ class RuntimeTests(unittest.TestCase):
         self.scope["_live_translator_enqueue"]("Hello")
         self.run_one_batch()
 
-        headers = self.requests.post.call_args.kwargs["headers"]
+        headers = self.local_session.post.call_args.kwargs["headers"]
         self.assertNotIn("Authorization", headers)
         self.assertEqual(headers.get("X-Renpy-Pid"), str(os.getpid()))
-        self.assertEqual(
-            self.requests.post.call_args.kwargs.get("proxies"),
-            {"http": None, "https": None},
-        )
+        self.assertIs(self.local_session.trust_env, False)
+        self.requests.post.assert_not_called()
         self.assertEqual(self.scope["_live_translator_runtime_cache"], {"Hello": "你好"})
+
+    def test_loopback_exit_uses_direct_session(self):
+        self.scope["_live_translator_config"]["base_url"] = "http://[::1]:18321/v1/chat/completions"
+        self.scope["_live_translator_notify_local_exit"]()
+        self.scope["_live_translator_notify_local_exit"]()
+
+        self.assertIs(self.local_session.trust_env, False)
+        self.local_session.post.assert_called_once()
+        call = self.local_session.post.call_args
+        self.assertEqual(call.args[0], "http://[::1]:18321/v1/session/exit")
+        self.assertEqual(json.loads(call.kwargs["data"]), {"pid": os.getpid()})
+        self.requests.post.assert_not_called()
 
     def test_ipv6_loopback_and_think_block_stripping(self):
         self.scope["_live_translator_config"]["base_url"] = "http://[::1]:18321/v1"
