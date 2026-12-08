@@ -52,7 +52,7 @@ pub fn focus_existing_window() {
     use std::ffi::OsStr;
     use std::os::windows::ffi::OsStrExt;
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        FindWindowW, IsIconic, MB_ICONINFORMATION, MB_OK, MessageBoxW, SW_RESTORE,
+        FindWindowW, IsIconic, MB_ICONINFORMATION, MB_OK, MessageBoxW, SW_RESTORE, SW_SHOW,
         SetForegroundWindow, ShowWindow,
     };
 
@@ -63,6 +63,8 @@ pub fn focus_existing_window() {
     let hwnd = unsafe { FindWindowW(std::ptr::null(), title.as_ptr()) };
     if !hwnd.is_null() {
         unsafe {
+            // 窗口开启本地模型进入托盘后处于隐藏态（WS_VISIBLE == 0），必须先 SW_SHOW 再置前。
+            ShowWindow(hwnd, SW_SHOW);
             if IsIconic(hwnd) != 0 {
                 ShowWindow(hwnd, SW_RESTORE);
             }

@@ -174,6 +174,22 @@ impl AppPaths {
         self.resources.join("providers.json")
     }
 
+    pub fn bundled_local_models_path(&self) -> PathBuf {
+        self.resources.join("local-models.json")
+    }
+
+    pub fn local_model_settings_path(&self) -> PathBuf {
+        self.home.join("local_model.json")
+    }
+
+    pub fn default_local_models_dir(&self) -> PathBuf {
+        self.home.join("models")
+    }
+
+    pub fn default_local_runtime_dir(&self) -> PathBuf {
+        self.home.join("runtime")
+    }
+
     pub fn bundled_translations_dir(&self) -> PathBuf {
         self.resources
             .join("translations")
@@ -457,12 +473,13 @@ pub fn validate_custom_font(raw_font: &str, game_root: Option<&Path>) -> CoreRes
     Ok(candidate.to_string_lossy().replace('\\', "/"))
 }
 
-/// 窗口拖放路径识别结果：支持拖入游戏根目录（或其中的 .exe / game 子目录）、本地字体文件或 JSONL 汉化包目录。
+/// 窗口拖放路径识别结果：支持拖入游戏根目录（或其中的 .exe / game 子目录）、本地字体文件、GGUF 模型或 JSONL 汉化包目录。
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum DroppedItem {
     GameRoot { root: String },
     FontFile { path: String },
+    GgufModel { path: String },
     TranslationPack { directory: String },
 }
 
@@ -480,10 +497,19 @@ pub fn inspect_dropped_path(raw: &str, current_game_root: Option<&Path>) -> Core
         return Err(CoreError::user("拖入的文件或文件夹不存在。"));
     }
 
-    // 1. 字体文件优先识别
+    // 1. 字体文件与 GGUF 本地模型优先识别
     if full.is_file() && is_supported_font_extension(&full) {
         let font_path = validate_custom_font(&full.to_string_lossy(), current_game_root)?;
         return Ok(DroppedItem::FontFile { path: font_path });
+    }
+    if full.is_file()
+        && full
+            .extension()
+            .and_then(|e| e.to_str())
+            .is_some_and(|e| e.eq_ignore_ascii_case("gguf"))
+    {
+        let info = crate::local_model::validate_gguf_file(&full)?;
+        return Ok(DroppedItem::GgufModel { path: info.path });
     }
 
     // 2. 检查本身或其上最多两级父目录是否为包含 game + renpy 的游戏根目录
@@ -521,7 +547,7 @@ pub fn inspect_dropped_path(raw: &str, current_game_root: Option<&Path>) -> Core
     }
 
     Err(CoreError::user(
-        "未能识别拖入的内容：请拖入 Ren'Py 游戏目录（或游戏 .exe）、本地字体文件（.ttf / .otf / .ttc）或含 JSONL 的汉化包文件夹。",
+        "未能识别拖入的内容：请拖入 Ren'Py 游戏目录（或游戏 .exe）、本地字体文件（.ttf / .otf / .ttc）、本地模型（.gguf）或含 JSONL 的汉化包文件夹。",
     ))
 }
 

@@ -7,6 +7,8 @@ import { api, errorMessage } from '@/lib/api';
 import {
   CANCELLED_ERR_MSG,
   CUSTOM_FONT_PRESET,
+  LOCAL_MODEL_ID,
+  LOCAL_PROVIDER_ID,
   type ApiKeyDraft,
   type ApiTestResult,
   type BackupEntry,
@@ -14,6 +16,10 @@ import {
   type CacheStats,
   type ConfigFormInput,
   type ConfigView,
+  type LocalDownloadProgress,
+  type LocalModelPageSnapshot,
+  type LocalModelSettings,
+  type LocalRuntimeSnapshot,
   type LogEntry,
   type LogLevel,
   type ModelOption,
@@ -21,6 +27,7 @@ import {
   type ParamsView,
   type ProviderCatalog,
   type ReleaseInfo,
+  type RuntimeBackend,
   type ThemeMode,
   type ThemeState,
   type ToastItem,
@@ -30,6 +37,7 @@ import {
 import {
   findProviderByUrl,
   formatTimeStamp,
+  isLocalGatewayUrl,
   samePathIgnoreCase,
 } from '@/lib/utils';
 import { BackupRestoreDialog } from '@/components/dialogs/BackupRestoreDialog';
@@ -42,6 +50,7 @@ import { AdvancedPage } from '@/pages/AdvancedPage';
 import { ApiPage } from '@/pages/ApiPage';
 import { DataLogPage } from '@/pages/DataLogPage';
 import { GamesPage } from '@/pages/GamesPage';
+import { LocalModelPage } from '@/pages/LocalModelPage';
 import { UpdatePage } from '@/pages/UpdatePage';
 
 const EMPTY_KEY: ApiKeyDraft = { address: '', value: '' };
@@ -149,6 +158,25 @@ export function App() {
   const [lastTestResult, setLastTestResult] = React.useState<ApiTestResult | null>(null);
   const [params, setParams] = React.useState<ParamsView>(EMPTY_PARAMS);
 
+  // 本地模型托管状态
+  const [localSnapshot, setLocalSnapshot] = React.useState<LocalModelPageSnapshot | null>(null);
+  const [localDownloadProgress, setLocalDownloadProgress] =
+    React.useState<LocalDownloadProgress | null>(null);
+  const [lastLocalTest, setLastLocalTest] = React.useState<ApiTestResult | null>(null);
+  const localPort = localSnapshot?.settings.port ?? 18321;
+  const localPortRef = React.useRef(localPort);
+  localPortRef.current = localPort;
+  const localEnabled = Boolean(localSnapshot?.settings.enabled);
+  const localActiveModelName = React.useMemo(() => {
+    if (!localSnapshot) return '';
+    const activeId = localSnapshot.settings.active_model_id;
+    if (!activeId) return '';
+    const preset = localSnapshot.presets.find((p) => p.id === activeId);
+    if (preset) return preset.name;
+    const custom = localSnapshot.custom_models.find((c) => c.id === activeId);
+    return custom?.name ?? activeId;
+  }, [localSnapshot]);
+
   // 更新页状态
   const [release, setRelease] = React.useState<ReleaseInfo | null>(null);
   const [updateStatus, setUpdateStatus] = React.useState('更新来源：zhiqiangme/RenpyTranslator');
@@ -199,13 +227,21 @@ export function App() {
   }, []);
 
   const applyConfigToForm = React.useCallback(
-    (cfg: ConfigView, activeCatalog: ProviderCatalog) => {
-      const matched = findProviderByUrl(activeCatalog, cfg.base_url);
+    (cfg: ConfigView, activeCatalog: ProviderCatalog, portForLocal?: number) => {
+      const effectivePort = portForLocal ?? localPortRef.current;
+      const usesLocal = isLocalGatewayUrl(cfg.base_url, effectivePort);
+      const matched = usesLocal ? null : findProviderByUrl(activeCatalog, cfg.base_url);
       setSavedConfig(cfg);
-      setSelectedProviderId(matched ? matched.id : 'custom');
+      setSelectedProviderId(usesLocal ? LOCAL_PROVIDER_ID : matched ? matched.id : 'custom');
       setBaseUrl(cfg.base_url);
       setModel(cfg.model);
-      setModelOptions(matched ? matched.models : []);
+      setModelOptions(
+        usesLocal
+          ? [{ id: LOCAL_MODEL_ID, label: '本机托管' }]
+          : matched
+            ? matched.models
+            : []
+      );
       setLiveModelsLoaded(false);
       setModelFetchStatus('');
       setDraftKey(EMPTY_KEY);
@@ -217,6 +253,22 @@ export function App() {
       setParams(cfg.params);
     },
     []
+  );
+
+  const syncFormToLocalModel = React.useCallback(
+    (port: number) => {
+      const targetUrl = `http://127.0.0.1:${port}/v1`;
+      setSelectedProviderId(LOCAL_PROVIDER_ID);
+      setBaseUrl(targetUrl);
+      setModel(LOCAL_MODEL_ID);
+      setModelOptions([{ id: LOCAL_MODEL_ID, label: '本机托管' }]);
+      setLiveModelsLoaded(false);
+      setModelFetchStatus('');
+      setDraftKey(EMPTY_KEY);
+      setClearKey(hasEncryptedKey);
+      setLastTestResult(null);
+    },
+    [hasEncryptedKey]
   );
 
   // 仅当已加载具体游戏目录时才将表单改动视为“未保存配置”
@@ -239,18 +291,25 @@ export function App() {
 
   const handleDiscardApiChanges = React.useCallback(() => {
     if (!savedConfig) return;
-    const matched = findProviderByUrl(catalog, savedConfig.base_url);
-    setSelectedProviderId(matched ? matched.id : 'custom');
+    const usesLocal = isLocalGatewayUrl(savedConfig.base_url, localPort);
+    const matched = usesLocal ? null : findProviderByUrl(catalog, savedConfig.base_url);
+    setSelectedProviderId(usesLocal ? LOCAL_PROVIDER_ID : matched ? matched.id : 'custom');
     setBaseUrl(savedConfig.base_url);
     setModel(savedConfig.model);
     if (!liveModelsLoaded) {
-      setModelOptions(matched ? matched.models : []);
+      setModelOptions(
+        usesLocal
+          ? [{ id: LOCAL_MODEL_ID, label: '本机托管' }]
+          : matched
+            ? matched.models
+            : []
+      );
     }
     setDraftKey(EMPTY_KEY);
     setClearKey(false);
     setLastTestResult(null);
     pushToast('已还原未保存的 API 改动', 'info');
-  }, [catalog, liveModelsLoaded, pushToast, savedConfig]);
+  }, [catalog, liveModelsLoaded, localPort, pushToast, savedConfig]);
 
   const handleDiscardAdvancedChanges = React.useCallback(() => {
     if (!savedConfig) return;
@@ -258,10 +317,12 @@ export function App() {
     pushToast('已还原未保存的高级设置改动', 'info');
   }, [pushToast, savedConfig]);
 
-  // 启动初始化 + 后台静默刷新模型清单 + 监听更新进度和系统深浅色变化
+  // 启动初始化 + 后台静默刷新模型清单 + 监听更新进度、本地模型事件和系统深浅色变化
   React.useEffect(() => {
     let mounted = true;
     let unlistenProgress: (() => void) | undefined;
+    let unlistenLocalStatus: (() => void) | undefined;
+    let unlistenLocalDownload: (() => void) | undefined;
 
     const init = async () => {
       try {
@@ -273,7 +334,8 @@ export function App() {
         setNoticeInstallSuccess(data.notice_install_success);
         setGamesHistory(data.games_history);
         setCatalog(data.catalog);
-        applyConfigToForm(data.config, data.catalog);
+        setLocalSnapshot(data.local_snapshot);
+        applyConfigToForm(data.config, data.catalog, data.local_snapshot.settings.port);
 
         // 等待两帧确保主题样式应用完毕后再显示窗口，杜绝深色启动白屏闪屏。
         requestAnimationFrame(() => {
@@ -288,11 +350,13 @@ export function App() {
           if (mounted && refreshed.updated && refreshed.catalog) {
             const nextCat = refreshed.catalog;
             setCatalog(nextCat);
+            const port = data.local_snapshot.settings.port;
             setBaseUrl((curUrl) => {
-              const matched = findProviderByUrl(nextCat, curUrl);
-              setSelectedProviderId(matched ? matched.id : 'custom');
+              const usesLocal = isLocalGatewayUrl(curUrl, port);
+              const matched = usesLocal ? null : findProviderByUrl(nextCat, curUrl);
+              setSelectedProviderId(usesLocal ? LOCAL_PROVIDER_ID : matched ? matched.id : 'custom');
               setLiveModelsLoaded((isLive) => {
-                if (!isLive) {
+                if (!isLive && !usesLocal) {
                   setModelOptions(matched ? matched.models : []);
                 }
                 return isLive;
@@ -320,6 +384,30 @@ export function App() {
       })
       .catch(() => {});
 
+    listen<LocalRuntimeSnapshot>('local-status', (event) => {
+      if (!mounted) return;
+      setLocalSnapshot((prev) => (prev ? { ...prev, engine: event.payload } : prev));
+      // 同步拉取最新日志与状态，保证引擎报错与倒计时实时可见。
+      void api
+        .localGetSnapshot()
+        .then((snap) => {
+          if (mounted) setLocalSnapshot(snap);
+        })
+        .catch(() => {});
+    })
+      .then((fn) => {
+        unlistenLocalStatus = fn;
+      })
+      .catch(() => {});
+
+    listen<LocalDownloadProgress>('local-download-progress', (event) => {
+      if (mounted) setLocalDownloadProgress(event.payload);
+    })
+      .then((fn) => {
+        unlistenLocalDownload = fn;
+      })
+      .catch(() => {});
+
     const media = window.matchMedia('(prefers-color-scheme: dark)');
     const onSystemThemeChange = () => {
       void api
@@ -334,6 +422,8 @@ export function App() {
     return () => {
       mounted = false;
       unlistenProgress?.();
+      unlistenLocalStatus?.();
+      unlistenLocalDownload?.();
       media.removeEventListener('change', onSystemThemeChange);
     };
   }, [appendLog, applyConfigToForm, applyThemeClass]);
@@ -350,7 +440,9 @@ export function App() {
 
     closePendingRef.current = true;
     try {
-      if (anyConfigDirty) {
+      // 开启本地模型托管时点关闭直接缩入托盘，不丢失窗口内未保存的编辑态；
+      // 仅在真正退出（未开启本地模型）时提醒未保存更改。
+      if (!localEnabled && anyConfigDirty) {
         const { confirmed } = await showNotice({
           mode: 'confirm',
           tone: 'info',
@@ -361,7 +453,14 @@ export function App() {
         });
         if (!confirmed) return;
       }
-      if (!(await api.finishWindowClose())) {
+      const res = await api.finishWindowClose();
+      if (res.minimized_to_tray) {
+        if (res.show_tray_hint) {
+          appendLog('本地模型已开启，管理器已隐藏至系统托盘（右键托盘图标可完全退出）。');
+        }
+        return;
+      }
+      if (!res.closed) {
         pushToast(CLOSE_BLOCKED_MESSAGE, 'warning');
       }
     } catch (err) {
@@ -417,6 +516,7 @@ export function App() {
       } finally {
         setBusyTask(null);
         setUpdateProgress(null);
+        setLocalDownloadProgress(null);
         void api.setBusy(false);
       }
     },
@@ -557,6 +657,13 @@ export function App() {
           setActivePage('games');
           appendLog(`已拖入自定义字体：${item.path}`, 'success');
           pushToast(`已选择自定义字体：${item.path}`, 'success');
+        } else if (item.kind === 'gguf_model') {
+          const snap = await api.localImportGguf(item.path, true);
+          setLocalSnapshot(snap);
+          syncFormToLocalModel(snap.settings.port);
+          setActivePage('local');
+          appendLog(`已拖入本地 GGUF 模型：${item.path}`, 'success');
+          pushToast('已导入本地 GGUF 模型并设为当前模型', 'success');
         } else if (item.kind === 'translation_pack') {
           const valid = await api.validateTranslationDir(item.directory);
           setPackIndex(2);
@@ -668,12 +775,15 @@ export function App() {
       appendLog(`汉化成功。${imported}`, 'success');
 
       if (noticeInstallSuccess) {
+        const usesLocal = isLocalGatewayUrl(result.loaded.config.base_url, localPort);
         const { neverAgain } = await showNotice({
           mode: 'alert',
           tone: 'success',
           title: '汉化成功！',
           body: `${imported}\n请重新启动游戏后生效。`,
-          tip: '游戏运行时无需打开本管理器，它只在安装、升级或修复汉化时使用。',
+          tip: usesLocal
+            ? '当前游戏使用本机模型翻译，玩游戏时请保持本管理器在系统托盘运行（退出游戏后将自动释放显存）。'
+            : '游戏运行时无需打开本管理器，它只在安装、升级或修复汉化时使用。',
           showNeverAgain: true,
         });
         if (neverAgain) {
@@ -730,6 +840,12 @@ export function App() {
   };
 
   const handleSelectProvider = (providerId: string) => {
+    if (providerId === LOCAL_PROVIDER_ID) {
+      syncFormToLocalModel(localPort);
+      setActivePage('local');
+      pushToast('已切换为使用本机模型，请在此页完成配置', 'info');
+      return;
+    }
     setSelectedProviderId(providerId);
     const provider = catalog.items.find((p) => p.id === providerId);
     setLiveModelsLoaded(false);
@@ -742,6 +858,247 @@ export function App() {
     changeApiAddress(provider.url);
     setModel(provider.model);
     setModelOptions(provider.models);
+  };
+
+  // ─── 本地模型托管交互 ────────────────────────────────────────────────────────
+
+  const handleSaveLocalSettings = (next: LocalModelSettings, syncGameMode = false) => {
+    void runTask('local-save', async () => {
+      const snap = await api.localSaveSettings(next);
+      setLocalSnapshot(snap);
+      if (syncGameMode) {
+        syncFormToLocalModel(snap.settings.port);
+      }
+      const msg = next.enabled
+        ? '本地模型设置已保存（关闭窗口将自动进入托盘）。'
+        : '本地模型托管已关闭，显存与内存已释放。';
+      appendLog(msg, 'success');
+      pushToast(msg, 'success');
+    });
+  };
+
+  const handleApplyLocalToCurrentGame = () => {
+    if (!loadedRoot || !localSnapshot) return;
+    void runTask('save-config', async () => {
+      let currentSnap = localSnapshot;
+      if (!currentSnap.settings.enabled) {
+        currentSnap = await api.localSaveSettings({
+          ...currentSnap.settings,
+          enabled: true,
+        });
+        setLocalSnapshot(currentSnap);
+      }
+      const localUrl = `http://127.0.0.1:${currentSnap.settings.port}/v1`;
+      const updated = await api.saveConfig({
+        ...buildFormInput(),
+        base_url: localUrl,
+        model: LOCAL_MODEL_ID,
+        new_api_key: EMPTY_KEY,
+        clear_key: true,
+      });
+      applyConfigToForm(updated, catalog, currentSnap.settings.port);
+      appendLog('已将当前游戏切换为使用本机模型并保存配置，重启游戏生效。', 'success');
+      pushToast('已应用本机模型到当前游戏并保存', 'success');
+    });
+  };
+
+  const handleLocalDetectHardware = () => {
+    void runTask('local-detect', async () => {
+      const snap = await api.localDetectHardware();
+      setLocalSnapshot(snap);
+      appendLog(snap.recommendation.summary, 'info');
+      pushToast('硬件检测已更新', 'success');
+    });
+  };
+
+  const handleLocalRefreshCatalog = () => {
+    void runTask('local-refresh-catalog', async () => {
+      const res = await api.localRefreshCatalog(true);
+      const snap = await api.localGetSnapshot();
+      setLocalSnapshot(snap);
+      appendLog(res.message, 'success');
+      pushToast(res.message, res.updated ? 'success' : 'info');
+    });
+  };
+
+  const handleLocalDownloadRuntime = (backend: RuntimeBackend) => {
+    void runTask('local-download-runtime', async () => {
+      appendLog(`开始下载 llama.cpp 推理引擎（${backend}）…`);
+      const snap = await api.localDownloadRuntime(backend);
+      setLocalSnapshot(snap);
+      appendLog(`推理引擎已就绪（${snap.runtime.version}）。`, 'success');
+      pushToast('推理引擎下载完成', 'success');
+    });
+  };
+
+  const handleBrowseCustomServer = () => {
+    if (!localSnapshot) return;
+    void runTask('local-save', async () => {
+      const picked = await openDialog({
+        directory: false,
+        multiple: false,
+        title: '选择已有 llama-server.exe',
+        filters: [{ name: '可执行文件', extensions: ['exe'] }],
+      });
+      if (typeof picked === 'string' && picked) {
+        const snap = await api.localSaveSettings({
+          ...localSnapshot.settings,
+          custom_server_path: picked,
+        });
+        setLocalSnapshot(snap);
+        appendLog(`已指定自定义 llama-server.exe：${picked}`, 'success');
+        pushToast('已设置自定义推理引擎路径', 'success');
+      }
+    });
+  };
+
+  const handleBrowseModelsDir = () => {
+    if (!localSnapshot) return;
+    void runTask('local-save', async () => {
+      const picked = await openDialog({
+        directory: true,
+        multiple: false,
+        title: '选择本地模型下载与存放目录',
+      });
+      if (typeof picked === 'string' && picked) {
+        const snap = await api.localSaveSettings({
+          ...localSnapshot.settings,
+          models_dir: picked,
+        });
+        setLocalSnapshot(snap);
+        appendLog(`本地模型存放目录已更改为：${picked}`, 'success');
+        pushToast('已更新模型存放目录', 'success');
+      }
+    });
+  };
+
+  const handleLocalDownloadModel = (modelId: string) => {
+    void runTask('local-download-model', async () => {
+      appendLog(`开始下载本地模型（${modelId}）…`);
+      const snap = await api.localDownloadModel(modelId);
+      setLocalSnapshot(snap);
+      if (snap.settings.active_model_id === modelId) {
+        syncFormToLocalModel(snap.settings.port);
+      }
+      appendLog('本地模型下载并校验完成。', 'success');
+      pushToast('模型下载完成', 'success');
+    });
+  };
+
+  const handleLocalCancelDownload = () => {
+    void api.localCancelDownload();
+  };
+
+  const handleLocalImportGguf = () => {
+    void runTask('local-import-gguf', async () => {
+      const picked = await openDialog({
+        directory: false,
+        multiple: false,
+        title: '选择已有 GGUF 模型文件（不复制文件，仅记录路径）',
+        filters: [
+          { name: 'GGUF 模型', extensions: ['gguf'] },
+          { name: '所有文件（兼容 Ollama blob）', extensions: ['*'] },
+        ],
+      });
+      if (typeof picked === 'string' && picked) {
+        const snap = await api.localImportGguf(picked, true);
+        setLocalSnapshot(snap);
+        syncFormToLocalModel(snap.settings.port);
+        appendLog(`已导入已有 GGUF 模型并设为当前模型：${picked}`, 'success');
+        pushToast('已导入模型路径并同步切换为本机模型', 'success');
+      }
+    });
+  };
+
+  const handleLocalScanExisting = () => {
+    void runTask('local-scan', async () => {
+      const res = await api.localScanExistingModels();
+      setLocalSnapshot(res.snapshot);
+      const msg =
+        res.added_count > 0
+          ? `扫描完成：发现 ${res.total_found} 个 GGUF 模型，新导入 ${res.added_count} 个。`
+          : res.total_found > 0
+            ? `扫描完成：找到的 ${res.total_found} 个模型均已在列表中。`
+            : '未在 Ollama / LM Studio 或模型目录中发现新的 GGUF 模型。';
+      appendLog(msg, res.added_count > 0 ? 'success' : 'info');
+      pushToast(msg, res.added_count > 0 ? 'success' : 'info');
+    });
+  };
+
+  const handleLocalRemoveModel = (
+    modelId: string,
+    modelName: string,
+    canDeleteFile: boolean,
+    isPreset: boolean
+  ) => {
+    void runTask('local-remove-model', async () => {
+      const { confirmed, neverAgain: deleteDisk } = await showNotice({
+        mode: 'confirm',
+        tone: 'danger',
+        title: isPreset ? '删除已下载模型' : '移除模型记录',
+        body: isPreset
+          ? `确认从磁盘删除已下载的模型「${modelName}」？删除后如需使用可重新下载。`
+          : `确认从列表中移除模型「${modelName}」？`,
+        checkboxLabel:
+          !isPreset && canDeleteFile ? '同时删除软件模型目录内的磁盘文件' : undefined,
+        checkboxWarning:
+          !isPreset && canDeleteFile
+            ? '外部目录（如 Ollama / LM Studio）的文件永远不会被删除。'
+            : undefined,
+        confirmText: isPreset ? '确认删除' : '确认移除',
+      });
+      if (!confirmed) return;
+
+      const snap = await api.localRemoveModel(modelId, isPreset || deleteDisk);
+      setLocalSnapshot(snap);
+      appendLog(`已移除本地模型：${modelName}`, 'info');
+      pushToast(`已移除 ${modelName}`, 'info');
+    });
+  };
+
+  const handleLocalStartServer = () => {
+    void runTask('local-start', async () => {
+      appendLog('正在将本地模型加载到显存…');
+      const snap = await api.localStartServer();
+      setLocalSnapshot(snap);
+      appendLog('本地模型已加载并就绪。', 'success');
+      pushToast('本地模型已就绪', 'success');
+    });
+  };
+
+  const handleLocalStopServer = () => {
+    void runTask('local-stop', async () => {
+      const snap = await api.localStopServer();
+      setLocalSnapshot(snap);
+      appendLog('已释放显存与内存（磁盘模型保留，下次开游戏将自动唤醒）。', 'success');
+      pushToast('已释放显存与内存', 'info');
+    });
+  };
+
+  const handleLocalTestTranslation = () => {
+    void runTask('local-test', async () => {
+      appendLog('正在向本机模型发送 Hello 英译中测试（若未加载将自动唤醒）…');
+      const res = await api.localTestTranslation();
+      setLastLocalTest(res);
+      const snap = await api.localGetSnapshot();
+      setLocalSnapshot(snap);
+      appendLog(`本机英译中测试通过（${res.elapsed_ms} ms）：“${res.translation}”`, 'success');
+      pushToast(`测试通过（${res.elapsed_ms} ms）：${res.translation}`, 'success');
+    });
+  };
+
+  const handleLocalRefreshSnapshot = () => {
+    void api
+      .localGetSnapshot()
+      .then(setLocalSnapshot)
+      .catch((err) => appendLog(errorMessage(err), 'error'));
+  };
+
+  const handleLocalClearLogs = () => {
+    void api
+      .localClearLogs()
+      .then(setLocalSnapshot)
+      .catch((err) => appendLog(errorMessage(err), 'error'));
   };
 
   const handleRefreshCatalog = () => {
@@ -787,11 +1144,14 @@ export function App() {
 
   const handleTestApi = () => {
     void runTask('test-api', async () => {
+      const isLocal = selectedProviderId === LOCAL_PROVIDER_ID || isLocalGatewayUrl(baseUrl, localPort);
       const { confirmed } = await showNotice({
         mode: 'confirm',
         tone: 'info',
         title: '测试连接',
-        body: '将向所填接口发送一条 Hello 翻译请求，可能产生少量费用，是否继续？',
+        body: isLocal
+          ? '将向本机托管模型发送一条 Hello 翻译请求（如模型处于待机将自动加载），是否继续？'
+          : '将向所填接口发送一条 Hello 翻译请求，可能产生少量费用，是否继续？',
         confirmText: '开始测试',
       });
       if (!confirmed) return;
@@ -1000,6 +1360,7 @@ export function App() {
           onSelectPage={setActivePage}
           collapsed={sidebarCollapsed}
           hasUpdate={Boolean(release?.available)}
+          localPhase={localSnapshot?.engine.phase}
           dirtyPages={{ api: apiDirty, advanced: advancedDirty }}
           disabled={busyTask === 'apply-update'}
         />
@@ -1065,17 +1426,28 @@ export function App() {
                 clearKey={clearKey}
                 hasEncryptedKey={hasEncryptedKey}
                 lastTestResult={lastTestResult}
+                localPort={localPort}
+                localEnabled={localEnabled}
+                localActiveModelName={localActiveModelName}
                 onNavigateGames={() => setActivePage('games')}
+                onNavigateLocal={() => setActivePage('local')}
                 onLoadPendingRoot={() => handleReloadOrSelectGame()}
                 onSelectProvider={handleSelectProvider}
                 onRefreshCatalog={handleRefreshCatalog}
                 onBaseUrlChange={(v) => {
                   changeApiAddress(v);
                   setLastTestResult(null);
-                  const matched = findProviderByUrl(catalog, v);
-                  setSelectedProviderId(matched ? matched.id : 'custom');
+                  const usesLocal = isLocalGatewayUrl(v, localPort);
+                  const matched = usesLocal ? null : findProviderByUrl(catalog, v);
+                  setSelectedProviderId(usesLocal ? LOCAL_PROVIDER_ID : matched ? matched.id : 'custom');
                   if (!liveModelsLoaded) {
-                    setModelOptions(matched ? matched.models : []);
+                    setModelOptions(
+                      usesLocal
+                        ? [{ id: LOCAL_MODEL_ID, label: '本机托管' }]
+                        : matched
+                          ? matched.models
+                          : []
+                    );
                   }
                 }}
                 onModelChange={(v) => {
@@ -1095,6 +1467,42 @@ export function App() {
                 onDiscard={handleDiscardApiChanges}
                 onTestApi={handleTestApi}
                 onCancelNetwork={handleCancelNetwork}
+              />
+            )}
+
+            {activePage === 'local' && localSnapshot && (
+              <LocalModelPage
+                busy={busy}
+                busyTask={busyTask}
+                loadedRoot={loadedRoot}
+                pendingRoot={gameRoot}
+                gameStatus={gameStatus}
+                gameUsesLocal={
+                  selectedProviderId === LOCAL_PROVIDER_ID || isLocalGatewayUrl(baseUrl, localPort)
+                }
+                snapshot={localSnapshot}
+                downloadProgress={localDownloadProgress}
+                lastLocalTest={lastLocalTest}
+                onNavigateGames={() => setActivePage('games')}
+                onLoadPendingRoot={() => handleReloadOrSelectGame()}
+                onSaveSettings={handleSaveLocalSettings}
+                onApplyToCurrentGame={handleApplyLocalToCurrentGame}
+                onDetectHardware={handleLocalDetectHardware}
+                onRefreshCatalog={handleLocalRefreshCatalog}
+                onDownloadRuntime={handleLocalDownloadRuntime}
+                onBrowseCustomServer={handleBrowseCustomServer}
+                onBrowseModelsDir={handleBrowseModelsDir}
+                onDownloadModel={handleLocalDownloadModel}
+                onCancelDownload={handleLocalCancelDownload}
+                onImportGguf={handleLocalImportGguf}
+                onScanExistingModels={handleLocalScanExisting}
+                onRemoveModel={handleLocalRemoveModel}
+                onStartServer={handleLocalStartServer}
+                onStopServer={handleLocalStopServer}
+                onTestLocalTranslation={handleLocalTestTranslation}
+                onRefreshSnapshot={handleLocalRefreshSnapshot}
+                onClearLogs={handleLocalClearLogs}
+                onOpenDir={(kind) => void runTask('open-dir', () => api.localOpenDir(kind))}
               />
             )}
 
@@ -1183,7 +1591,7 @@ export function App() {
               松开鼠标即可识别并导入
             </div>
             <div className="text-[12.5px] text-[var(--text-secondary)] max-w-[340px]">
-              支持 Ren&apos;Py 游戏目录（或游戏 .exe）、本地中文字体（.ttf / .otf / .ttc）及含 JSONL 的汉化包文件夹
+              支持 Ren&apos;Py 游戏目录（或游戏 .exe）、本地中文字体（.ttf / .otf / .ttc）、本地模型（.gguf）及含 JSONL 的汉化包文件夹
             </div>
           </div>
         </div>

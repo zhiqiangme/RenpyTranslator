@@ -80,7 +80,7 @@ try {
     Get-ChildItem -LiteralPath (Join-Path $repo "translations/camp-buddy-scoutmaster") -Filter "*.jsonl" | ForEach-Object {
         Copy-Item -LiteralPath $_.FullName -Destination $resBundled -Force
     }
-    foreach ($file in @("config.default.json", "providers.json", "LICENSE")) {
+    foreach ($file in @("config.default.json", "providers.json", "local-models.json", "LICENSE")) {
         Copy-Item -LiteralPath (Join-Path $repo $file) -Destination $resRoot -Force
     }
     [IO.File]::WriteAllText((Join-Path $resRoot "version.txt"), "$Version`n", [Text.UTF8Encoding]::new($false))

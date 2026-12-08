@@ -1,4 +1,7 @@
-export type PageId = 'games' | 'api' | 'advanced' | 'update' | 'data';
+export type PageId = 'games' | 'api' | 'local' | 'advanced' | 'update' | 'data';
+
+export const LOCAL_PROVIDER_ID = '__local_managed__';
+export const LOCAL_MODEL_ID = 'local-managed';
 
 export type ThemeMode = 'system' | 'light' | 'dark';
 
@@ -23,7 +26,18 @@ export type BusyTask =
   | 'list-backups'
   | 'restore-backup'
   | 'export-log'
-  | 'open-dir';
+  | 'open-dir'
+  | 'local-save'
+  | 'local-detect'
+  | 'local-refresh-catalog'
+  | 'local-download-runtime'
+  | 'local-download-model'
+  | 'local-import-gguf'
+  | 'local-scan'
+  | 'local-remove-model'
+  | 'local-start'
+  | 'local-stop'
+  | 'local-test';
 
 export interface ThemeState {
   mode: ThemeMode;
@@ -100,6 +114,13 @@ export interface BootstrapPayload {
   games_history: string[];
   catalog: ProviderCatalog;
   config: ConfigView;
+  local_snapshot: LocalModelPageSnapshot;
+}
+
+export interface CloseWindowResult {
+  closed: boolean;
+  minimized_to_tray: boolean;
+  show_tray_hint: boolean;
 }
 
 export interface CacheStats {
@@ -128,6 +149,7 @@ export interface RestoreBackupResult {
 export type DroppedItem =
   | { kind: 'game_root'; root: string }
   | { kind: 'font_file'; path: string }
+  | { kind: 'gguf_model'; path: string }
   | { kind: 'translation_pack'; directory: string };
 
 export interface LoadedGamePayload {
@@ -232,3 +254,171 @@ export const SYSTEM_FONT_LABELS = [
 ] as const;
 
 export const CUSTOM_FONT_PRESET = SYSTEM_FONT_LABELS.length;
+
+// ─── 本地模型托管相关类型 ─────────────────────────────────────────────────────
+
+export type RuntimeBackend = 'vulkan' | 'cuda' | 'cpu';
+export type DownloadSource = 'mirror' | 'official';
+export type ModelFit = 'recommended' | 'fits_vram' | 'tight_offload' | 'too_large';
+
+export interface GpuInfo {
+  name: string;
+  vendor: string;
+  vram_mb: number;
+  shared_mem_mb: number;
+}
+
+export interface HardwareInfo {
+  cpu_name: string;
+  cpu_threads: number;
+  total_ram_mb: number;
+  avail_ram_mb: number;
+  gpus: GpuInfo[];
+  primary_gpu: GpuInfo | null;
+}
+
+export interface HardwareRecommendation {
+  recommended_backend: RuntimeBackend;
+  recommended_model_id: string;
+  usable_vram_mb: number;
+  summary: string;
+}
+
+export interface LocalModelPreset {
+  id: string;
+  name: string;
+  quant: string;
+  tier: string;
+  size_bytes: number;
+  min_vram_mb: number;
+  recommended_vram_min_mb: number;
+  recommended_vram_max_mb: number;
+  min_ram_mb: number;
+  uncensored: boolean;
+  disable_thinking: boolean;
+  recommended_batch_size: number;
+  repo: string;
+  filename: string;
+  sha256: string;
+  description: string;
+}
+
+export interface LocalModelCatalog {
+  schema_version: number;
+  updated_at: string;
+  models: LocalModelPreset[];
+  source: string;
+  from_cache: boolean;
+}
+
+export interface LocalCatalogRefreshResult {
+  updated: boolean;
+  skipped: boolean;
+  catalog: LocalModelCatalog | null;
+  message: string;
+}
+
+export interface CustomLocalModel {
+  id: string;
+  name: string;
+  path: string;
+  size_bytes: number;
+  source: string;
+  disable_thinking: boolean;
+}
+
+export interface LocalModelSettings {
+  enabled: boolean;
+  backend: RuntimeBackend;
+  port: number;
+  models_dir: string;
+  runtime_dir: string;
+  custom_server_path: string;
+  download_source: DownloadSource;
+  active_model_id: string;
+  custom_models: CustomLocalModel[];
+  unload_after_game_exit_enabled: boolean;
+  unload_after_game_exit_secs: number;
+  idle_unload_enabled: boolean;
+  idle_unload_minutes: number;
+  ctx_size: number;
+  gpu_layers: number;
+  disable_thinking: boolean;
+  tray_hint_shown: boolean;
+}
+
+export interface RuntimeStatus {
+  installed: boolean;
+  backend: RuntimeBackend;
+  server_path: string;
+  version: string;
+  is_custom_path: boolean;
+}
+
+export interface LocalRuntimeSnapshot {
+  phase: 'disabled' | 'standby' | 'starting' | 'running' | 'error' | string;
+  gateway_listening: boolean;
+  gateway_port: number;
+  loaded_model_id: string;
+  loaded_model_name: string;
+  loaded_model_path: string;
+  active_game_pids: number[];
+  exit_unload_countdown_secs: number | null;
+  idle_unload_countdown_secs: number | null;
+  last_error: string;
+  total_requests: number;
+  last_latency_ms: number | null;
+  last_tokens_per_sec: number | null;
+}
+
+export interface LocalLogEntry {
+  id: number;
+  time: string;
+  level: 'info' | 'success' | 'warning' | 'error' | string;
+  message: string;
+}
+
+export interface PresetModelView extends LocalModelPreset {
+  downloaded: boolean;
+  part_bytes: number;
+  local_path: string;
+  fit: ModelFit;
+  fit_label: string;
+  is_recommended: boolean;
+}
+
+export interface CustomModelView extends CustomLocalModel {
+  exists: boolean;
+  fit: ModelFit;
+  fit_label: string;
+  can_delete_file: boolean;
+}
+
+export interface LocalModelPageSnapshot {
+  hardware: HardwareInfo;
+  recommendation: HardwareRecommendation;
+  catalog: LocalModelCatalog;
+  settings: LocalModelSettings;
+  runtime: RuntimeStatus;
+  engine: LocalRuntimeSnapshot;
+  models_dir_free_bytes: number | null;
+  presets: PresetModelView[];
+  custom_models: CustomModelView[];
+  logs: LocalLogEntry[];
+}
+
+export interface LocalDownloadProgress {
+  kind: 'runtime' | 'model' | string;
+  target_id: string;
+  stage: 'fetching' | 'downloading' | 'verifying' | 'extracting' | 'done' | string;
+  downloaded: number;
+  total: number | null;
+  speed_bps: number;
+  message: string;
+}
+
+export interface ScanModelsResult {
+  added_count: number;
+  total_found: number;
+  snapshot: LocalModelPageSnapshot;
+}

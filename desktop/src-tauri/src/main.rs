@@ -1,17 +1,23 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod commands;
+mod local_commands;
+mod tray;
 mod window_chrome;
 
 use std::fs;
 use std::sync::atomic::Ordering;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 use chrono::Local;
 use renpy_translator_core::config::{AppPaths, AppThemeMode, THEME_SETTING_KEY, read_setting};
+use renpy_translator_core::local_model::catalog::load_local_catalog;
+use renpy_translator_core::local_model::gateway::LocalModelManager;
+use renpy_translator_core::local_model::hardware::detect_hardware;
+use renpy_translator_core::local_model::load_settings as load_local_settings;
 use renpy_translator_core::providers;
 use renpy_translator_core::updates::prune_updates;
-use tauri::{Manager, WindowEvent};
+use tauri::{Emitter, Manager, WindowEvent};
 
 use commands::{AppState, BackendState};
 
@@ -85,26 +91,60 @@ fn main() {
     let catalog = providers::load_catalog(&paths.home, &paths.bundled_providers_path());
     let default_cfg =
         renpy_translator_core::config::default_config(&paths).unwrap_or_default();
+    let local_catalog = load_local_catalog(&paths.home, &paths.bundled_local_models_path());
+    let local_settings = load_local_settings(&paths);
+    let local_hardware = detect_hardware();
+    let local_manager = LocalModelManager::new(local_settings.clone(), local_catalog.clone());
 
     let state = AppState {
         paths: paths.clone(),
         theme_override,
         busy: std::sync::atomic::AtomicBool::new(false),
         net_cancel: Mutex::new(None),
+        local_download_cancel: Mutex::new(None),
+        local_manager: Arc::clone(&local_manager),
         inner: Mutex::new(BackendState {
             theme_mode: initial_mode,
             loaded_root: String::new(),
             config: default_cfg,
             catalog,
             latest_release: None,
+            local_hardware,
+            local_catalog,
         }),
     };
+
+    let startup_local_settings = local_settings;
+    let startup_local_manager = Arc::clone(&local_manager);
 
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .manage(state)
         .setup(move |app| {
+            let app_handle = app.handle().clone();
+            let cb_manager = Arc::clone(&startup_local_manager);
+            startup_local_manager.set_status_callback(Arc::new(move |snap| {
+                let _ = app_handle.emit("local-status", &snap);
+                let enabled = cb_manager.current_settings().enabled;
+                tray::sync_tray(&app_handle, enabled, &snap, Arc::clone(&cb_manager));
+            }));
+
+            if startup_local_settings.enabled {
+                let snap = startup_local_manager.snapshot();
+                tray::sync_tray(
+                    app.handle(),
+                    true,
+                    &snap,
+                    Arc::clone(&startup_local_manager),
+                );
+                let mgr = Arc::clone(&startup_local_manager);
+                let settings = startup_local_settings.clone();
+                tauri::async_runtime::spawn(async move {
+                    let _ = mgr.apply_settings(settings).await;
+                });
+            }
+
             if let Some(window) = app.get_webview_window("main") {
                 window_chrome::apply_dwm_chrome(&window, initial_dark);
                 // 兜底防隐藏：即使前端初始化异常，最多 2 秒后仍显示窗口，避免进程无界面挂起。
@@ -155,6 +195,22 @@ fn main() {
             commands::open_directory,
             commands::check_update,
             commands::apply_update,
+            local_commands::local_get_snapshot,
+            local_commands::local_detect_hardware,
+            local_commands::local_refresh_catalog,
+            local_commands::local_save_settings,
+            local_commands::local_download_runtime,
+            local_commands::local_download_model,
+            local_commands::local_cancel_download,
+            local_commands::local_import_gguf,
+            local_commands::local_scan_existing_models,
+            local_commands::local_remove_model,
+            local_commands::local_start_server,
+            local_commands::local_stop_server,
+            local_commands::local_test_translation,
+            local_commands::local_clear_logs,
+            local_commands::local_open_dir,
+            local_commands::local_exit_app,
         ])
         .run(tauri::generate_context!())
         .expect("启动 Ren'Py 汉化管理器失败");
@@ -204,6 +260,15 @@ fn run_smoke_self_test(paths: &AppPaths) -> bool {
             return Err("Missing zz_live_translator.rpy in Resources".into());
         }
         log.push("PASS Bundled Ren'Py translator script present".into());
+
+        let local_catalog = load_local_catalog(&paths.home, &paths.bundled_local_models_path());
+        if local_catalog.models.is_empty() {
+            return Err("Bundled local models catalog is empty".into());
+        }
+        log.push(format!(
+            "PASS Local models catalog loaded ({} presets)",
+            local_catalog.models.len()
+        ));
         Ok(())
     })();
 

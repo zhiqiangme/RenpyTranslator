@@ -5,6 +5,7 @@ import type {
   BootstrapPayload,
   CacheStats,
   CatalogRefreshResult,
+  CloseWindowResult,
   ConfigFormInput,
   ConfigView,
   DroppedItem,
@@ -12,10 +13,15 @@ import type {
   InstallInput,
   InstallResult,
   LoadedGamePayload,
+  LocalCatalogRefreshResult,
+  LocalModelPageSnapshot,
+  LocalModelSettings,
   ModelOption,
   ParamsView,
   ReleaseInfo,
   RestoreBackupResult,
+  RuntimeBackend,
+  ScanModelsResult,
   ThemeMode,
   ThemeState,
 } from './types';
@@ -23,7 +29,7 @@ import type {
 export const api = {
   bootstrap: () => invoke<BootstrapPayload>('bootstrap'),
   windowReady: () => invoke<void>('window_ready'),
-  finishWindowClose: () => invoke<boolean>('finish_window_close'),
+  finishWindowClose: () => invoke<CloseWindowResult>('finish_window_close'),
   setThemeMode: (mode: ThemeMode) => invoke<ThemeState>('set_theme_mode', { mode }),
   refreshSystemTheme: () => invoke<ThemeState>('refresh_system_theme'),
   setInstallSuccessNotice: (enabled: boolean) =>
@@ -69,6 +75,29 @@ export const api = {
 
   checkUpdate: () => invoke<ReleaseInfo>('check_update'),
   applyUpdate: () => invoke<void>('apply_update'),
+
+  localGetSnapshot: () => invoke<LocalModelPageSnapshot>('local_get_snapshot'),
+  localDetectHardware: () => invoke<LocalModelPageSnapshot>('local_detect_hardware'),
+  localRefreshCatalog: (force: boolean) =>
+    invoke<LocalCatalogRefreshResult>('local_refresh_catalog', { force }),
+  localSaveSettings: (settings: LocalModelSettings) =>
+    invoke<LocalModelPageSnapshot>('local_save_settings', { settings }),
+  localDownloadRuntime: (backend: RuntimeBackend) =>
+    invoke<LocalModelPageSnapshot>('local_download_runtime', { backend }),
+  localDownloadModel: (modelId: string) =>
+    invoke<LocalModelPageSnapshot>('local_download_model', { modelId }),
+  localCancelDownload: () => invoke<boolean>('local_cancel_download'),
+  localImportGguf: (path: string, setActive: boolean) =>
+    invoke<LocalModelPageSnapshot>('local_import_gguf', { path, setActive }),
+  localScanExistingModels: () => invoke<ScanModelsResult>('local_scan_existing_models'),
+  localRemoveModel: (modelId: string, deleteFile: boolean) =>
+    invoke<LocalModelPageSnapshot>('local_remove_model', { modelId, deleteFile }),
+  localStartServer: () => invoke<LocalModelPageSnapshot>('local_start_server'),
+  localStopServer: () => invoke<LocalModelPageSnapshot>('local_stop_server'),
+  localTestTranslation: () => invoke<ApiTestResult>('local_test_translation'),
+  localClearLogs: () => invoke<LocalModelPageSnapshot>('local_clear_logs'),
+  localOpenDir: (kind: 'models' | 'runtime') => invoke<void>('local_open_dir', { kind }),
+  localExitApp: () => invoke<void>('local_exit_app'),
 };
 
 export function errorMessage(err: unknown): string {

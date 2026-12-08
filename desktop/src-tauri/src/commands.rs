@@ -3,7 +3,7 @@ use std::fs;
 use std::future::Future;
 use std::path::Path;
 use std::process::Command;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use renpy_translator_core::api::{
@@ -24,6 +24,10 @@ use renpy_translator_core::install::{
     list_backups as core_list_backups, merge_translations, restore_backup as core_restore_backup,
     validate_translation_directory,
 };
+use renpy_translator_core::local_model::catalog::LocalModelCatalog;
+use renpy_translator_core::local_model::gateway::LocalModelManager;
+use renpy_translator_core::local_model::hardware::HardwareInfo;
+use renpy_translator_core::local_model::{is_local_gateway_url, save_settings as save_local_settings};
 use renpy_translator_core::providers::{
     self, CatalogRefreshResult, ModelOption, ProviderCatalog, REMOTE_URLS,
 };
@@ -34,7 +38,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use tauri::{AppHandle, Emitter, State, WebviewWindow};
 
-use crate::window_chrome;
+use crate::local_commands::{LocalModelPageSnapshot, build_local_snapshot};
+use crate::{tray, window_chrome};
 
 pub const CANCELLED_ERR_MSG: &str = "已取消当前网络请求。";
 
@@ -46,6 +51,8 @@ pub struct BackendState {
     pub config: Map<String, Value>,
     pub catalog: ProviderCatalog,
     pub latest_release: Option<ReleaseInfo>,
+    pub local_hardware: HardwareInfo,
+    pub local_catalog: LocalModelCatalog,
 }
 
 pub struct AppState {
@@ -53,6 +60,8 @@ pub struct AppState {
     pub theme_override: Option<AppThemeMode>,
     pub busy: AtomicBool,
     pub net_cancel: Mutex<Option<(u64, tokio::sync::watch::Sender<bool>)>>,
+    pub local_download_cancel: Mutex<Option<(u64, tokio::sync::watch::Sender<bool>)>>,
+    pub local_manager: Arc<LocalModelManager>,
     pub inner: Mutex<BackendState>,
 }
 
@@ -100,6 +109,14 @@ pub struct BootstrapPayload {
     pub games_history: Vec<String>,
     pub catalog: ProviderCatalog,
     pub config: ConfigView,
+    pub local_snapshot: LocalModelPageSnapshot,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct CloseWindowResult {
+    pub closed: bool,
+    pub minimized_to_tray: bool,
+    pub show_tray_hint: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -259,6 +276,7 @@ fn build_validated_config(
     loaded_root: &str,
     base_config: &Map<String, Value>,
     input: &ConfigFormInput,
+    local_port: u16,
 ) -> CoreResult<(String, Map<String, Value>)> {
     let root = validate_game_root(&input.root)?;
     let root_str = root.to_string_lossy().to_string();
@@ -345,24 +363,36 @@ fn build_validated_config(
     );
 
     let entered_key = input.new_api_key.for_address(&input.base_url)?;
-    api::set_api_credentials(&mut next, &input.base_url, entered_key, input.clear_key)?;
+    // 切换至本机托管网关且未填新密钥时，自动清除旧云端密钥，既避免跨端点报错又防止旧密钥残留。
+    let effective_clear_key =
+        input.clear_key || (is_local_gateway_url(&input.base_url, local_port) && entered_key.trim().is_empty());
+    api::set_api_credentials(&mut next, &input.base_url, entered_key, effective_clear_key)?;
     Ok((root_str, next))
 }
 
 #[tauri::command]
 pub fn bootstrap(state: State<'_, AppState>) -> Result<BootstrapPayload, String> {
-    let inner = state.inner.lock().map_err(|_| "内部状态锁定失败。")?;
+    let (theme, catalog, config) = {
+        let inner = state.inner.lock().map_err(|_| "内部状态锁定失败。")?;
+        (
+            make_theme_state(inner.theme_mode),
+            inner.catalog.clone(),
+            config_view_from_map(&inner.config),
+        )
+    };
     let games_history = read_games_history(&state.paths.games_path()).unwrap_or_default();
     let notice_install_success = !hint_hidden(&state.paths.settings_path(), INSTALL_SUCCESS_HINT);
+    let local_snapshot = build_local_snapshot(&state)?;
 
     Ok(BootstrapPayload {
         manager_version: manager_version().to_string(),
         resource_version: state.paths.resource_version(),
-        theme: make_theme_state(inner.theme_mode),
+        theme,
         notice_install_success,
         games_history,
-        catalog: inner.catalog.clone(),
-        config: config_view_from_map(&inner.config),
+        catalog,
+        config,
+        local_snapshot,
     })
 }
 
@@ -375,15 +405,50 @@ pub fn window_ready(window: WebviewWindow) -> Result<(), String> {
 
 #[tauri::command]
 pub fn finish_window_close(
+    app: AppHandle,
     window: WebviewWindow,
     state: State<'_, AppState>,
-) -> Result<bool, String> {
+) -> Result<CloseWindowResult, String> {
     if state.busy.load(Ordering::SeqCst) {
-        return Ok(false);
+        return Ok(CloseWindowResult {
+            closed: false,
+            minimized_to_tray: false,
+            show_tray_hint: false,
+        });
     }
-    // 前端已确认退出，直接销毁窗口，避免再次触发 CloseRequested。
+
+    let mut local_settings = state.local_manager.current_settings();
+    if local_settings.enabled {
+        // 开启本地模型托管后，点击关闭按钮自动缩入系统托盘，方便后台继续托管服务及随时打开排查日志。
+        let snap = state.local_manager.snapshot();
+        tray::sync_tray(&app, true, &snap, Arc::clone(&state.local_manager));
+        let show_tray_hint = !local_settings.tray_hint_shown;
+        if show_tray_hint {
+            local_settings.tray_hint_shown = true;
+            let _ = save_local_settings(&state.paths, &local_settings);
+            let mgr = Arc::clone(&state.local_manager);
+            let s = local_settings.clone();
+            tauri::async_runtime::spawn(async move {
+                let _ = mgr.apply_settings(s).await;
+            });
+        }
+        window.hide().map_err(|e| e.to_string())?;
+        return Ok(CloseWindowResult {
+            closed: false,
+            minimized_to_tray: true,
+            show_tray_hint,
+        });
+    }
+
+    // 未开启本地模型时点击关闭直接彻底退出。
+    state.local_manager.shutdown_sync();
+    tray::remove_tray(&app);
     window.destroy().map_err(|e| e.to_string())?;
-    Ok(true)
+    Ok(CloseWindowResult {
+        closed: true,
+        minimized_to_tray: false,
+        show_tray_hint: false,
+    })
 }
 
 #[tauri::command]
@@ -563,7 +628,9 @@ pub async fn save_config(
         let inner = state.inner.lock().map_err(|_| "内部状态锁定失败。")?;
         (inner.loaded_root.clone(), inner.config.clone())
     };
-    let (root_str, next) = build_validated_config(&loaded_root, &base_cfg, &input).map_err(to_err)?;
+    let local_port = state.local_manager.current_settings().port;
+    let (root_str, next) =
+        build_validated_config(&loaded_root, &base_cfg, &input, local_port).map_err(to_err)?;
     let backups = state.paths.backups.clone();
     let next_to_write = next.clone();
 
@@ -591,8 +658,9 @@ pub async fn install_mod(
         let inner = state.inner.lock().map_err(|_| "内部状态锁定失败。")?;
         (inner.loaded_root.clone(), inner.config.clone())
     };
+    let local_port = state.local_manager.current_settings().port;
     let (root_str, next) =
-        build_validated_config(&loaded_root, &base_cfg, &input.form).map_err(to_err)?;
+        build_validated_config(&loaded_root, &base_cfg, &input.form, local_port).map_err(to_err)?;
 
     let bundled = input.pack_index == 1;
     let custom_dir = if input.pack_index == 2 {
@@ -754,7 +822,9 @@ pub async fn test_api(
         let inner = state.inner.lock().map_err(|_| "内部状态锁定失败。")?;
         (inner.loaded_root.clone(), inner.config.clone())
     };
-    let (_, next) = build_validated_config(&loaded_root, &base_cfg, &input).map_err(to_err)?;
+    let local_port = state.local_manager.current_settings().port;
+    let (_, next) =
+        build_validated_config(&loaded_root, &base_cfg, &input, local_port).map_err(to_err)?;
     let started = std::time::Instant::now();
     let translation = run_cancellable(&state, async move {
         api::test_connection(&next).await.map_err(to_err)
@@ -927,6 +997,9 @@ pub async fn apply_update(app: AppHandle, state: State<'_, AppState>) -> Result<
     .map_err(to_err)?;
 
     state.busy.store(false, Ordering::SeqCst);
+    // 更新前彻底关闭本地模型子进程与托盘，避免更新器等待退出或文件占用。
+    state.local_manager.shutdown_sync();
+    tray::remove_tray(&app);
     app.exit(0);
     Ok(())
 }

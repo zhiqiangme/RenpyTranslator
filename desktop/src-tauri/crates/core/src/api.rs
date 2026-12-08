@@ -479,22 +479,27 @@ pub fn openai_text(response: &Value) -> CoreResult<String> {
 
 /// 发送一条 Hello 翻译测试请求，验证服务商连接、鉴权与模组要求的 JSON 响应格式，并返回测试译文。
 pub async fn test_connection(config: &Map<String, Value>) -> CoreResult<String> {
+    let url = endpoint(&read_string(config, "base_url")?)?;
+    let parsed = Url::parse(&url).map_err(|_| CoreError::user("API 地址无效。"))?;
+    let host = parsed.host_str().unwrap_or("");
+    let anthropic = is_anthropic(host);
+    let loopback = is_loopback_url(&parsed);
+
     let secret_b64 = read_string(config, "api_key_encrypted")?;
-    if secret_b64.is_empty() {
-        return Err(CoreError::user("请填写 API Key。"));
-    }
-    let api_key = secret::unprotect(&secret_b64)?;
+    let api_key = if secret_b64.is_empty() {
+        if !loopback {
+            return Err(CoreError::user("请填写 API Key。"));
+        }
+        String::new()
+    } else {
+        secret::unprotect(&secret_b64)?
+    };
 
     let timeout = config
         .get("request_timeout_seconds")
         .and_then(Value::as_u64)
         .unwrap_or(60)
         .clamp(1, 300);
-
-    let url = endpoint(&read_string(config, "base_url")?)?;
-    let parsed = Url::parse(&url).map_err(|_| CoreError::user("API 地址无效。"))?;
-    let host = parsed.host_str().unwrap_or("");
-    let anthropic = is_anthropic(host);
 
     let client = reqwest::Client::builder()
         .redirect(Policy::none())
@@ -513,7 +518,9 @@ pub async fn test_connection(config: &Map<String, Value>) -> CoreResult<String> 
             .header("anthropic-version", ANTHROPIC_VERSION);
         anthropic_payload(config, USER_CONTENT)?
     } else {
-        req = req.header(AUTHORIZATION, format!("Bearer {api_key}"));
+        if !api_key.trim().is_empty() {
+            req = req.header(AUTHORIZATION, format!("Bearer {api_key}"));
+        }
         let mut p = Map::new();
         p.insert("model".into(), Value::String(read_string(config, "model")?));
         p.insert(

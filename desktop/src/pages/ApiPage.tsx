@@ -4,6 +4,7 @@ import {
   Eye,
   EyeOff,
   FlaskConical,
+  HardDrive,
   ListFilter,
   RefreshCw,
   Save,
@@ -24,11 +25,12 @@ import {
   SelectDropdown,
   type SelectOption,
 } from '@/components/ui/primitives';
-import type {
-  ApiTestResult,
-  BusyTask,
-  ModelOption,
-  ProviderCatalog,
+import {
+  LOCAL_PROVIDER_ID,
+  type ApiTestResult,
+  type BusyTask,
+  type ModelOption,
+  type ProviderCatalog,
 } from '@/lib/types';
 
 export interface ApiPageProps {
@@ -49,7 +51,11 @@ export interface ApiPageProps {
   clearKey: boolean;
   hasEncryptedKey: boolean;
   lastTestResult: ApiTestResult | null;
+  localPort: number;
+  localEnabled: boolean;
+  localActiveModelName: string;
   onNavigateGames: () => void;
+  onNavigateLocal: () => void;
   onLoadPendingRoot: () => void;
   onSelectProvider: (providerId: string) => void;
   onRefreshCatalog: () => void;
@@ -82,7 +88,11 @@ export function ApiPage({
   clearKey,
   hasEncryptedKey,
   lastTestResult,
+  localPort,
+  localEnabled,
+  localActiveModelName,
   onNavigateGames,
+  onNavigateLocal,
   onLoadPendingRoot,
   onSelectProvider,
   onRefreshCatalog,
@@ -98,11 +108,21 @@ export function ApiPage({
 }: ApiPageProps) {
   const [showKey, setShowKey] = React.useState(false);
 
-  const providerSelectOptions: SelectOption[] = catalog.items.map((p) => ({
-    value: p.id,
-    label: p.name,
-    description: p.url || undefined,
-  }));
+  const isLocalSelected = selectedProviderId === LOCAL_PROVIDER_ID;
+
+  const providerSelectOptions: SelectOption[] = [
+    {
+      value: LOCAL_PROVIDER_ID,
+      label: '使用本机模型',
+      badge: localEnabled ? '已启用' : '离线免费',
+      description: `http://127.0.0.1:${localPort}/v1${localActiveModelName ? ` · ${localActiveModelName}` : ''}`,
+    },
+    ...catalog.items.map((p) => ({
+      value: p.id,
+      label: p.name,
+      description: p.url || undefined,
+    })),
+  ];
 
   const modelSelectOptions: SelectOption[] = modelOptions.map((m) => ({
     value: m.id,
@@ -167,9 +187,31 @@ export function ApiPage({
           )}
         </div>
         <Hint className="mt-2.5">
-          预设仅作填写参考，实际可用地址与模型以服务商账户支持情况为准。
+          预设仅作填写参考，实际可用地址与模型以服务商账户支持情况为准。选择「使用本机模型」将直接跳转到本地模型配置页。
         </Hint>
       </Card>
+
+      {isLocalSelected && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-[var(--accent-subtle)] border border-[var(--accent-border)] px-4 py-3 text-[12.5px]">
+          <div className="flex items-start gap-2.5 min-w-0">
+            <HardDrive className="h-4 w-4 text-[var(--accent)] shrink-0 mt-0.5" />
+            <div className="min-w-0">
+              <div className="font-medium text-[var(--text-primary)]">
+                当前游戏已选择「使用本机模型」
+              </div>
+              <div className="text-[12px] text-[var(--text-secondary)] mt-0.5">
+                本机托管地址无需填写 API Key；
+                {localEnabled
+                  ? `网关监听于 127.0.0.1:${localPort}${localActiveModelName ? `（${localActiveModelName}）` : ''}。`
+                  : '本地托管总开关尚未开启，请前往「本地模型」页开启并选择模型。'}
+              </div>
+            </div>
+          </div>
+          <Button size="sm" variant="primary" onClick={onNavigateLocal}>
+            前往「本地模型」设置
+          </Button>
+        </div>
+      )}
 
       <Card>
         <SectionTitle>接口参数</SectionTitle>
@@ -230,7 +272,13 @@ export function ApiPage({
                 value={newApiKey}
                 disabled={busy || clearKey}
                 autoComplete="off"
-                placeholder={hasEncryptedKey ? '••••••••••••••••（地址相同时可留空）' : '请输入 API Key'}
+                placeholder={
+                  isLocalSelected
+                    ? '本机模型无需填写 API Key'
+                    : hasEncryptedKey
+                      ? '••••••••••••••••（地址相同时可留空）'
+                      : '请输入 API Key'
+                }
                 className="pr-9"
                 onChange={(e) => onNewApiKeyChange(e.target.value)}
               />

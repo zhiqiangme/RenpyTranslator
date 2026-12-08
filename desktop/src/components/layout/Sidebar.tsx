@@ -5,6 +5,7 @@ import {
   Database,
   DownloadCloud,
   FolderCog,
+  HardDrive,
   SlidersHorizontal,
 } from 'lucide-react';
 import type { PageId } from '@/lib/types';
@@ -13,6 +14,7 @@ import { cn } from '@/lib/utils';
 const NAV_ITEMS: { id: PageId; label: string; icon: React.ComponentType<{ className?: string }> }[] = [
   { id: 'games', label: '游戏管理', icon: FolderCog },
   { id: 'api', label: '模型 API', icon: Cpu },
+  { id: 'local', label: '本地模型', icon: HardDrive },
   { id: 'advanced', label: '高级设置', icon: SlidersHorizontal },
   { id: 'update', label: '更新', icon: DownloadCloud },
   { id: 'data', label: '数据与日志', icon: Database },
@@ -23,6 +25,7 @@ export function Sidebar({
   onSelectPage,
   collapsed,
   hasUpdate,
+  localPhase,
   dirtyPages,
   disabled,
 }: {
@@ -30,6 +33,7 @@ export function Sidebar({
   onSelectPage: (page: PageId) => void;
   collapsed: boolean;
   hasUpdate: boolean;
+  localPhase?: string;
   dirtyPages?: Partial<Record<PageId, boolean>>;
   disabled?: boolean;
 }) {
@@ -47,18 +51,31 @@ export function Sidebar({
             const active = activePage === item.id;
             const showUpdateDot = item.id === 'update' && hasUpdate;
             const showDirtyDot = Boolean(dirtyPages?.[item.id]);
+            const showLocalDot = item.id === 'local' && localPhase && localPhase !== 'disabled';
 
             const dotTone = showDirtyDot
               ? 'bg-[var(--warning)]'
               : showUpdateDot
                 ? 'bg-[var(--accent)]'
-                : null;
+                : showLocalDot
+                  ? localPhase === 'error'
+                    ? 'bg-[var(--danger)]'
+                    : localPhase === 'running'
+                      ? 'bg-[var(--success)]'
+                      : 'bg-[var(--accent)]'
+                  : null;
 
             const dotTitle = showDirtyDot
               ? '有未保存的配置更改'
               : showUpdateDot
                 ? '发现新版本可更新'
-                : undefined;
+                : showLocalDot
+                  ? localPhase === 'running'
+                    ? '本地模型已加载运行中'
+                    : localPhase === 'error'
+                      ? '本地模型异常，点击查看日志'
+                      : '本地网关待机中（0 显存）'
+                  : undefined;
 
             const button = (
               <button

@@ -1256,3 +1256,249 @@ fn restore_install_snapshot_removes_files_added_after_backup() {
         assert_eq!(fs::read_to_string(user_file).unwrap(), "keep this");
     }
 }
+
+#[test]
+fn local_model_catalog_hardware_scanner_and_gateway_contracts() {
+    use renpy_translator_core::config::{DroppedItem, inspect_dropped_path};
+    use renpy_translator_core::local_model::catalog::load_local_catalog;
+    use renpy_translator_core::local_model::gateway::{
+        LocalModelManager, prepare_local_chat_payload,
+    };
+    use renpy_translator_core::local_model::hardware::{
+        GpuInfo, HardwareInfo, detect_hardware, recommend_for_hardware,
+    };
+    use renpy_translator_core::local_model::scanner::{scan_directory_gguf, scan_ollama_models};
+    use renpy_translator_core::local_model::{
+        LOCAL_MODEL_ID, LocalModelSettings, RuntimeBackend, is_local_gateway_url, load_settings,
+        save_settings, validate_gguf_file,
+    };
+
+    let tmp = TempDirGuard::new("local-model");
+    let paths = test_paths(tmp.path());
+
+    // 1. 内置 local-models.json 能正确解析且包含多档无审查模型
+    let catalog = load_local_catalog(&paths.home, &paths.bundled_local_models_path());
+    assert!(catalog.models.len() >= 4);
+    assert!(catalog.models.iter().all(|m| m.uncensored));
+
+    // 2. 真机硬件检测不应崩溃且应拿到合理 CPU 线程与内存
+    let live_hw = detect_hardware();
+    assert!(live_hw.cpu_threads >= 1);
+    assert!(live_hw.total_ram_mb >= 1024);
+
+    // 3. 按不同显存档位推荐模型（扣减 2GB 游戏显存余量）
+    let make_hw = |vram_mb: u64, ram_mb: u64| HardwareInfo {
+        cpu_name: "Test CPU".into(),
+        cpu_threads: 16,
+        total_ram_mb: ram_mb,
+        avail_ram_mb: ram_mb / 2,
+        gpus: if vram_mb > 0 {
+            vec![GpuInfo {
+                name: "Test GPU".into(),
+                vendor: "NVIDIA".into(),
+                vram_mb,
+                shared_mem_mb: ram_mb / 2,
+            }]
+        } else {
+            Vec::new()
+        },
+        primary_gpu: if vram_mb > 0 {
+            Some(GpuInfo {
+                name: "Test GPU".into(),
+                vendor: "NVIDIA".into(),
+                vram_mb,
+                shared_mem_mb: ram_mb / 2,
+            })
+        } else {
+            None
+        },
+    };
+
+    let rec_cpu = recommend_for_hardware(&make_hw(0, 16384), &catalog.models);
+    assert_eq!(rec_cpu.recommended_backend, RuntimeBackend::Cpu);
+    assert_eq!(rec_cpu.recommended_model_id, "qwen3.5-4b-uncensored-q4km");
+
+    let rec_8g = recommend_for_hardware(&make_hw(8192, 16384), &catalog.models);
+    assert_eq!(rec_8g.recommended_backend, RuntimeBackend::Vulkan);
+    assert!(
+        rec_8g.recommended_model_id == "qwen3.5-9b-uncensored-q4km"
+            || rec_8g.recommended_model_id == "qwen3.5-4b-uncensored-q6k"
+    );
+
+    let rec_12g = recommend_for_hardware(&make_hw(12288, 32768), &catalog.models);
+    assert_eq!(rec_12g.recommended_backend, RuntimeBackend::Vulkan);
+    assert!(
+        rec_12g.recommended_model_id == "qwen3.5-9b-uncensored-q6k"
+            || rec_12g.recommended_model_id == "gemma-3-12b-abliterated-q4km"
+    );
+
+    // 4. GGUF 魔数校验 + 拖放识别 + LM Studio / Ollama 扫描
+    let make_fake_gguf = |file_path: &Path| {
+        if let Some(parent) = file_path.parent() {
+            fs::create_dir_all(parent).unwrap();
+        }
+        let mut bytes = vec![0u8; 32 * 1024];
+        bytes[0..4].copy_from_slice(b"GGUF");
+        bytes[4..8].copy_from_slice(&3u32.to_le_bytes());
+        fs::write(file_path, bytes).unwrap();
+    };
+
+    let good_gguf = tmp.path().join("scan").join("Qwen3.5-9B-Test-Q4_K_M.gguf");
+    let mmproj_gguf = tmp.path().join("scan").join("mmproj-model-f16.gguf");
+    let split2_gguf = tmp.path().join("scan").join("big-00002-of-00003.gguf");
+    let bad_gguf = tmp.path().join("scan").join("corrupted.gguf");
+    make_fake_gguf(&good_gguf);
+    make_fake_gguf(&mmproj_gguf);
+    make_fake_gguf(&split2_gguf);
+    fs::write(&bad_gguf, vec![0u8; 32 * 1024]).unwrap();
+
+    assert!(validate_gguf_file(&good_gguf).is_ok());
+    assert!(validate_gguf_file(&bad_gguf).is_err());
+
+    let dropped = inspect_dropped_path(&good_gguf.to_string_lossy(), None).unwrap();
+    assert!(matches!(dropped, DroppedItem::GgufModel { .. }));
+
+    let dir_found = scan_directory_gguf(&tmp.path().join("scan"), "lmstudio");
+    assert_eq!(dir_found.len(), 1);
+    assert!(dir_found[0].name.contains("Qwen3.5-9B-Test"));
+    assert!(dir_found[0].disable_thinking);
+
+    // 模拟 Ollama manifests + blobs（无 .gguf 扩展名）
+    let ollama_root = tmp.path().join("ollama");
+    let digest = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+    let blob_path = ollama_root.join("blobs").join(format!("sha256-{digest}"));
+    make_fake_gguf(&blob_path);
+    let manifest_path = ollama_root
+        .join("manifests")
+        .join("registry.ollama.ai")
+        .join("library")
+        .join("qwen3.5")
+        .join("9b");
+    fs::create_dir_all(manifest_path.parent().unwrap()).unwrap();
+    fs::write(
+        &manifest_path,
+        json!({
+            "layers": [
+                {
+                    "mediaType": "application/vnd.ollama.image.model",
+                    "digest": format!("sha256:{digest}")
+                }
+            ]
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let ollama_found = scan_ollama_models(&ollama_root);
+    assert_eq!(ollama_found.len(), 1);
+    assert_eq!(ollama_found[0].name, "qwen3.5:9b（Ollama）");
+    assert_eq!(ollama_found[0].source, "ollama");
+
+    // 5. 本地设置持久化与网关请求增强（JSON Schema 升级 + 关闭 thinking + repeat_penalty）
+    let mut settings = LocalModelSettings::with_defaults(&paths);
+    settings.enabled = true;
+    settings.unload_after_game_exit_secs = 60;
+    settings.idle_unload_enabled = true;
+    settings.idle_unload_minutes = 25;
+    save_settings(&paths, &settings).unwrap();
+    let reloaded = load_settings(&paths);
+    assert!(reloaded.enabled);
+    assert_eq!(reloaded.unload_after_game_exit_secs, 60);
+    assert_eq!(reloaded.idle_unload_minutes, 25);
+    assert!(is_local_gateway_url(&reloaded.gateway_base_url(), reloaded.port));
+
+    let raw_req = serde_json::to_vec(&json!({
+        "model": LOCAL_MODEL_ID,
+        "messages": [
+            { "role": "system", "content": "只返回 JSON，格式为 {\"translations\":[\"译文\"]}" },
+            { "role": "user", "content": "{\"texts\":[\"Hello\"]}" }
+        ],
+        "response_format": { "type": "json_object" },
+        "thinking": { "type": "disabled" }
+    }))
+    .unwrap();
+    let prepared: Value =
+        serde_json::from_slice(&prepare_local_chat_payload(&raw_req, true).unwrap()).unwrap();
+    assert!(prepared.get("thinking").is_none());
+    assert_eq!(
+        prepared["chat_template_kwargs"]["enable_thinking"],
+        Value::Bool(false)
+    );
+    assert_eq!(prepared["response_format"]["type"], "json_schema");
+    assert!(prepared["repeat_penalty"].as_f64().unwrap() > 1.0);
+
+    // 6. 本地网关启动待机 + /health /v1/models /v1/session/exit 端到端验证 + 回环免 Key test_connection
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    rt.block_on(async {
+        let probe = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let free_port = probe.local_addr().unwrap().port();
+        drop(probe);
+
+        let mut gw_settings = LocalModelSettings::with_defaults(&paths);
+        gw_settings.enabled = true;
+        gw_settings.port = free_port;
+        let mgr = LocalModelManager::new(gw_settings.clone(), catalog.clone());
+        let snap = mgr.apply_settings(gw_settings.clone()).await.unwrap();
+        assert_eq!(snap.phase, "standby");
+        assert!(snap.gateway_listening);
+
+        let client = reqwest::Client::new();
+        let health: Value = client
+            .get(format!("http://127.0.0.1:{free_port}/health"))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(health["phase"], "standby");
+
+        let models_resp: Value = client
+            .get(format!("http://127.0.0.1:{free_port}/v1/models"))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(models_resp["data"][0]["id"], LOCAL_MODEL_ID);
+
+        let exit_resp = client
+            .post(format!("http://127.0.0.1:{free_port}/v1/session/exit"))
+            .json(&json!({ "pid": 99999 }))
+            .send()
+            .await
+            .unwrap();
+        assert!(exit_resp.status().is_success());
+
+        mgr.shutdown_sync();
+
+        // 验证 api::test_connection 对本机回环地址允许空 API Key
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let mock_port = listener.local_addr().unwrap().port();
+        let server_task = tokio::spawn(async move {
+            use tokio::io::{AsyncReadExt, AsyncWriteExt};
+            if let Ok((mut sock, _)) = listener.accept().await {
+                let mut req_buf = [0u8; 4096];
+                let _ = sock.read(&mut req_buf).await;
+                let body = r#"{"choices":[{"message":{"content":"{\"translations\":[\"你好\"]}"}}]}"#;
+                let resp = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                    body.len(),
+                    body
+                );
+                let _ = sock.write_all(resp.as_bytes()).await;
+            }
+        });
+
+        let mut local_cfg = default_config(&paths).unwrap();
+        local_cfg.insert(
+            "base_url".into(),
+            Value::String(format!("http://127.0.0.1:{mock_port}/v1")),
+        );
+        local_cfg.insert("model".into(), Value::String(LOCAL_MODEL_ID.into()));
+        local_cfg.insert("api_key_encrypted".into(), Value::String(String::new()));
+        let translated = test_connection(&local_cfg).await.unwrap();
+        assert_eq!(translated, "你好");
+        let _ = server_task.await;
+    });
+}

@@ -9,7 +9,24 @@ export function cn(...inputs: ClassValue[]): string {
 export function formatBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+  if (bytes < 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`;
+}
+
+export function isLocalGatewayUrl(rawUrl: string, port: number): boolean {
+  const trimmed = rawUrl.trim().replace(/\/+$/, '');
+  if (!trimmed) return false;
+  try {
+    const parsed = new URL(trimmed);
+    const host = parsed.hostname.toLowerCase();
+    return (
+      parsed.protocol === 'http:' &&
+      (host === '127.0.0.1' || host === 'localhost') &&
+      Number(parsed.port) === port
+    );
+  } catch {
+    return false;
+  }
 }
 
 export function formatTimeStamp(date = new Date()): string {
