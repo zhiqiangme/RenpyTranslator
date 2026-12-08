@@ -1329,6 +1329,53 @@ fn external_llama_cpp_detection_and_settings() {
 }
 
 #[test]
+fn preset_integrity_checks_actual_size_and_upgrades_legacy_catalog() {
+    use renpy_translator_core::local_model::catalog::{
+        fallback_local_catalog, parse_local_catalog,
+    };
+    use renpy_translator_core::local_model::download::validate_preset_model;
+    use renpy_translator_core::local_model::validate_gguf_file;
+
+    let catalog = fallback_local_catalog();
+    let gemma = catalog
+        .models
+        .iter()
+        .find(|preset| preset.id == "gemma-3-12b-abliterated-q4km")
+        .unwrap();
+    let mut legacy = serde_json::to_value(gemma).unwrap();
+    legacy["filename"] = json!("gemma-3-12b-it-abliterated-Q4_K_M.gguf");
+    legacy["sha256"] = json!("");
+    legacy["size_bytes"] = json!(7840000000_u64);
+    let raw = json!({"schema_version": 1, "updated_at": "2026-12-08", "models": [legacy]});
+    assert_eq!(
+        parse_local_catalog(&raw.to_string(), "test", true)
+            .unwrap()
+            .models,
+        [gemma.clone()]
+    );
+
+    let tmp = TempDirGuard::new("truncated-preset");
+    let path = tmp.path().join(&gemma.filename);
+    let mut file = fs::File::create(&path).unwrap();
+    file.write_all(b"GGUF\x03\0\0\0").unwrap();
+    file.set_len(16 * 1024).unwrap();
+    drop(file);
+    assert!(validate_gguf_file(&path).is_ok());
+    assert_user_err(validate_preset_model(&path, gemma), "模型文件大小不匹配");
+
+    let mut test_preset = gemma.clone();
+    test_preset.size_bytes = 16 * 1024 + 1;
+    assert!(validate_preset_model(&path, &test_preset).is_err());
+    fs::OpenOptions::new()
+        .write(true)
+        .open(&path)
+        .unwrap()
+        .set_len(test_preset.size_bytes)
+        .unwrap();
+    assert!(validate_preset_model(&path, &test_preset).is_ok());
+}
+
+#[test]
 fn local_model_catalog_hardware_scanner_and_gateway_contracts() {
     use renpy_translator_core::config::{DroppedItem, inspect_dropped_path};
     use renpy_translator_core::local_model::catalog::load_local_catalog;

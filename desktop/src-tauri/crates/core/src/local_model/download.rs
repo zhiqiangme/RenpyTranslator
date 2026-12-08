@@ -13,6 +13,7 @@ use zip::ZipArchive;
 
 use crate::config::manager_version;
 use crate::fs_guard::{atomic_write, is_inside, no_links, normalize_absolute};
+use crate::providers::read_bounded_utf8;
 use crate::{CoreError, CoreResult};
 
 use super::catalog::LocalModelPreset;
@@ -21,8 +22,7 @@ use super::{
     validate_gguf_file,
 };
 
-const LLAMA_CPP_LATEST_RELEASE_API: &str =
-    "https://api.github.com/repos/ggml-org/llama.cpp/releases/latest";
+const LLAMA_CPP_RELEASES_API: &str = "https://api.github.com/repos/ggml-org/llama.cpp/releases";
 const MIN_FREE_SPACE_BUFFER_BYTES: u64 = 512 * 1024 * 1024;
 const PROGRESS_EMIT_INTERVAL_MS: u64 = 180;
 /// 下载响应单块读取超时（防止断流后无限挂起且无法触发取消）。
@@ -83,6 +83,12 @@ pub fn inspect_runtime(settings: &LocalModelSettings) -> RuntimeStatus {
     }
 
     let backend_dir = settings.runtime_root().join(settings.backend.as_str());
+    // 如果进程在两次目录重命名之间退出，备份仍是可用的旧版本。
+    let backend_dir = if backend_dir.exists() {
+        backend_dir
+    } else {
+        runtime_backup_dir(&backend_dir)
+    };
     let meta_path = backend_dir.join("runtime.json");
     if meta_path.is_file()
         && no_links(&meta_path).is_ok()
@@ -168,33 +174,16 @@ where
         .user_agent(format!("RenpyTranslator/{}", manager_version()))
         .build()?;
 
-    let resp = run_cancellable(&cancel_rx, client.get(LLAMA_CPP_LATEST_RELEASE_API).send())
-        .await??;
-    let status = resp.status();
-    if matches!(
-        status,
-        reqwest::StatusCode::FORBIDDEN | reqwest::StatusCode::TOO_MANY_REQUESTS
-    ) {
-        return Err(CoreError::user(
-            "GitHub 接口访问次数受限，请稍后重试，或手动下载 llama-server.exe 后指定路径。",
-        ));
-    }
-    let resp = resp.error_for_status()?;
-    let release: Value = run_cancellable(&cancel_rx, resp.json()).await??;
-    let tag = release
-        .get("tag_name")
-        .and_then(Value::as_str)
-        .unwrap_or("latest")
-        .to_string();
-    let assets = release
-        .get("assets")
-        .and_then(Value::as_array)
-        .ok_or_else(|| CoreError::user("无法解析 llama.cpp 发行附件列表。"))?;
-
-    let (main_asset_name, main_url, extra_cuda_asset) = select_llama_assets(assets, backend)?;
+    let (tag, (main_asset_name, main_url, extra_cuda_asset)) =
+        resolve_llama_release(&client, LLAMA_CPP_RELEASES_API, backend, &cancel_rx).await?;
 
     let backend_dir = runtime_root.join(backend.as_str());
+    let backup_dir = runtime_backup_dir(&backend_dir);
     no_links(&backend_dir)?;
+    no_links(&backup_dir)?;
+    if !backend_dir.exists() && backup_dir.is_dir() {
+        fs::rename(&backup_dir, &backend_dir)?;
+    }
     fs::create_dir_all(&backend_dir)?;
     no_links(&backend_dir)?;
 
@@ -247,19 +236,15 @@ where
         message: "正在解压推理引擎文件…".into(),
     });
 
-    // 在阻塞线程池完成安全解压、合入 cudart DLL 与替换旧引擎，避免阻塞 Tokio worker，
-    // 且只有在临时目录完整校验通过后才清理旧文件并删除 .part 压缩包。
-    let install_backend_dir = backend_dir.clone();
-    let install_zip_path = zip_path.clone();
-    let install_extra_zip = extra_zip_path.clone();
     let install_tag = tag.clone();
     let final_exe = tokio::task::spawn_blocking(move || {
         install_extracted_runtime(
-            &install_backend_dir,
-            &install_zip_path,
-            install_extra_zip.as_deref(),
+            &backend_dir,
+            &zip_path,
+            extra_zip_path.as_deref(),
             backend,
             &install_tag,
+            &cancel_rx,
         )
     })
     .await
@@ -284,14 +269,95 @@ where
     })
 }
 
-fn select_llama_assets(
-    assets: &[Value],
+type RuntimeAssets = (String, String, Option<(String, String)>);
+
+async fn resolve_llama_release(
+    client: &reqwest::Client,
+    releases_api: &str,
     backend: RuntimeBackend,
-) -> CoreResult<(String, String, Option<(String, String)>)> {
+    cancel_rx: &watch::Receiver<bool>,
+) -> CoreResult<(String, RuntimeAssets)> {
+    let release = fetch_release(client, &format!("{releases_api}/latest"), cancel_rx).await?;
+    let tag = release
+        .get("tag_name")
+        .and_then(Value::as_str)
+        .ok_or_else(|| CoreError::user("无法识别 llama.cpp 的发行标签。"))?;
+    let assets = release_assets(&release)?;
+    let missing_assets = match select_llama_assets(assets, backend) {
+        Ok(selected) => return Ok((tag.to_string(), selected)),
+        Err(err) => err,
+    };
+
+    // 新版正式发行只携带 nightly-tag.txt；旧版直接发布平台 ZIP。
+    let Some(pointer_url) = assets
+        .iter()
+        .find(|a| a["name"] == "nightly-tag.txt")
+        .and_then(|a| a["browser_download_url"].as_str())
+    else {
+        return Err(missing_assets);
+    };
+    let response = run_cancellable(cancel_rx, client.get(pointer_url).send())
+        .await??
+        .error_for_status()?;
+    let pointer = run_cancellable(
+        cancel_rx,
+        read_bounded_utf8(response, 64, "llama.cpp 构建标签体积异常。"),
+    )
+    .await??;
+    let build = pointer.trim();
+    if !build
+        .strip_prefix('b')
+        .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+    {
+        return Err(CoreError::user("llama.cpp 正式版引用了无效的构建标签。"));
+    }
+    let build_release =
+        fetch_release(client, &format!("{releases_api}/tags/{build}"), cancel_rx).await?;
+    let selected = select_llama_assets(release_assets(&build_release)?, backend)?;
+    Ok((format!("{tag} ({build})"), selected))
+}
+
+async fn fetch_release(
+    client: &reqwest::Client,
+    url: &str,
+    cancel_rx: &watch::Receiver<bool>,
+) -> CoreResult<Value> {
+    let resp = run_cancellable(cancel_rx, client.get(url).send()).await??;
+    if matches!(
+        resp.status(),
+        reqwest::StatusCode::FORBIDDEN | reqwest::StatusCode::TOO_MANY_REQUESTS
+    ) {
+        return Err(CoreError::user(
+            "GitHub 接口访问次数受限，请稍后重试，或手动下载 llama-server.exe 后指定路径。",
+        ));
+    }
+    let resp = resp.error_for_status()?;
+    let text = run_cancellable(
+        cancel_rx,
+        read_bounded_utf8(resp, 1024 * 1024, "llama.cpp 发行元数据体积异常。"),
+    )
+    .await??;
+    serde_json::from_str(&text).map_err(|_| CoreError::user("无法解析 llama.cpp 发行信息。"))
+}
+
+fn release_assets(release: &Value) -> CoreResult<&[Value]> {
+    release["assets"]
+        .as_array()
+        .map(Vec::as_slice)
+        .ok_or_else(|| CoreError::user("无法解析 llama.cpp 发行附件列表。"))
+}
+
+fn select_llama_assets(assets: &[Value], backend: RuntimeBackend) -> CoreResult<RuntimeAssets> {
     let items: Vec<(String, String)> = assets
         .iter()
         .filter_map(|a| {
             let name = a.get("name").and_then(Value::as_str)?.to_string();
+            if !name
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
+            {
+                return None;
+            }
             let url = a
                 .get("browser_download_url")
                 .and_then(Value::as_str)?
@@ -357,13 +423,22 @@ fn select_llama_assets(
                 .unwrap_or_default();
             let cudart = items.into_iter().find(|(n, _)| {
                 let l = n.to_ascii_lowercase();
-                l.starts_with("cudart-llama-")
-                    && l.ends_with("-x64.zip")
-                    && (cuda_tag.is_empty() || l.contains(&cuda_tag))
+                l.starts_with("cudart-llama-") && l.ends_with(&format!("-win-{cuda_tag}-x64.zip"))
             });
             Ok((main.0, main.1, cudart))
         }
     }
+}
+
+pub fn validate_preset_model(path: &Path, preset: &LocalModelPreset) -> CoreResult<()> {
+    let info = validate_gguf_file(path)?;
+    if info.size_bytes != preset.size_bytes {
+        return Err(CoreError::user(format!(
+            "模型文件大小不匹配（实际 {} 字节，应为 {} 字节），请重新下载。",
+            info.size_bytes, preset.size_bytes
+        )));
+    }
+    Ok(())
 }
 
 /// 下载预设 GGUF 模型（支持断点续传、磁盘空间检查、镜像切换、取消、GGUF 魔数与可选 SHA-256 校验）。
@@ -387,7 +462,7 @@ where
     no_links(&final_path)?;
     no_links(&part_path)?;
 
-    if final_path.is_file() && validate_gguf_file(&final_path).is_ok() {
+    if validate_preset_model(&final_path, preset).is_ok() {
         return Ok(final_path);
     }
 
@@ -446,14 +521,22 @@ where
     });
 
     let verify_part = part_path.clone();
-    let expected_sha = preset.sha256.trim().to_string();
+    let verify_preset = preset.clone();
     tokio::task::spawn_blocking(move || -> CoreResult<()> {
-        validate_gguf_file(&verify_part)?;
+        if let Err(err) = validate_preset_model(&verify_part, &verify_preset) {
+            let _ = fs::remove_file(&verify_part);
+            let _ = fs::remove_file(part_meta_path(&verify_part));
+            return Err(err);
+        }
+        let expected_sha = verify_preset.sha256.trim();
         if !expected_sha.is_empty() {
             let actual = sha256_file(&verify_part)?;
-            if !actual.eq_ignore_ascii_case(&expected_sha) {
+            if !actual.eq_ignore_ascii_case(expected_sha) {
                 let _ = fs::remove_file(&verify_part);
-                return Err(CoreError::user("模型文件 SHA-256 校验未通过，已清理损坏文件。"));
+                let _ = fs::remove_file(part_meta_path(&verify_part));
+                return Err(CoreError::user(
+                    "模型文件 SHA-256 校验未通过，已清理损坏文件。",
+                ));
             }
         }
         Ok(())
@@ -461,11 +544,9 @@ where
     .await
     .map_err(|e| CoreError::Other(format!("校验任务异常中止：{e}")))??;
 
+    check_cancelled(&cancel_rx)?;
     no_links(&final_path)?;
-    fs::rename(&part_path, &final_path).or_else(|_| {
-        fs::copy(&part_path, &final_path)?;
-        fs::remove_file(&part_path)
-    })?;
+    fs::rename(&part_path, &final_path)?;
     let _ = fs::remove_file(part_meta_path(&part_path));
 
     on_progress(LocalDownloadProgress {
@@ -741,12 +822,16 @@ fn install_extracted_runtime(
     extra_zip_path: Option<&Path>,
     backend: RuntimeBackend,
     tag: &str,
+    cancel_rx: &watch::Receiver<bool>,
 ) -> CoreResult<PathBuf> {
-    let extract_stage = backend_dir.join("_extract_stage");
+    let extract_stage = backend_dir.with_extension("staging");
+    no_links(&extract_stage)?;
     let main_stage = extract_stage.join("main");
     let cudart_stage = extract_stage.join("cudart");
     let ready_stage = extract_stage.join("ready");
-    let _ = fs::remove_dir_all(&extract_stage);
+    if extract_stage.exists() {
+        fs::remove_dir_all(&extract_stage)?;
+    }
     fs::create_dir_all(&main_stage)?;
     fs::create_dir_all(&ready_stage)?;
 
@@ -781,48 +866,6 @@ fn install_extracted_runtime(
         return Err(CoreError::user("解压后未找到 llama-server.exe。"));
     }
 
-    // 清理旧二进制（保留 .part 压缩包和 _extract_stage）；若旧进程仍占用文件则立即报错，避免新旧 DLL 混杂。
-    for entry in fs::read_dir(backend_dir)?.flatten() {
-        let p = entry.path();
-        if p == extract_stage || p == zip_path || extra_zip_path.is_some_and(|e| e == p) {
-            continue;
-        }
-        let is_meta_sidecar = p
-            .file_name()
-            .and_then(|n| n.to_str())
-            .is_some_and(|n| n.ends_with(".part.meta"));
-        if is_meta_sidecar {
-            continue;
-        }
-        let res = if p.is_dir() {
-            fs::remove_dir_all(&p)
-        } else {
-            fs::remove_file(&p)
-        };
-        if let Err(err) = res {
-            let _ = fs::remove_dir_all(&extract_stage);
-            return Err(CoreError::user(format!(
-                "无法替换旧版引擎文件 {}（可能仍有 llama-server.exe 正在运行，请先停止本地模型后再重试）：{err}",
-                p.file_name().and_then(|n| n.to_str()).unwrap_or_default()
-            )));
-        }
-    }
-
-    for entry in fs::read_dir(&ready_stage)?.flatten() {
-        let src = entry.path();
-        let Some(name) = src.file_name() else {
-            continue;
-        };
-        if src.is_file() {
-            move_or_copy_file(&src, &backend_dir.join(name))?;
-        }
-    }
-
-    let final_exe = backend_dir.join("llama-server.exe");
-    if !final_exe.is_file() {
-        return Err(CoreError::user("解压后未找到 llama-server.exe。"));
-    }
-
     let meta = RuntimeMeta {
         tag: tag.to_string(),
         backend,
@@ -830,18 +873,42 @@ fn install_extracted_runtime(
     };
     let meta_json =
         serde_json::to_string_pretty(&meta).map_err(|e| CoreError::Other(e.to_string()))?;
-    atomic_write(&backend_dir.join("runtime.json"), &meta_json)?;
+    atomic_write(&ready_stage.join("runtime.json"), &meta_json)?;
 
-    // 全部替换并写入元数据成功后再删除 .part 压缩包与临时目录。
-    let _ = fs::remove_file(zip_path);
-    let _ = fs::remove_file(part_meta_path(zip_path));
-    if let Some(extra_zip) = extra_zip_path {
-        let _ = fs::remove_file(extra_zip);
-        let _ = fs::remove_file(part_meta_path(extra_zip));
-    }
+    check_cancelled(cancel_rx)?;
+    replace_runtime_dir(backend_dir, &ready_stage)?;
     let _ = fs::remove_dir_all(&extract_stage);
+    Ok(backend_dir.join(meta.server_exe))
+}
 
-    Ok(final_exe)
+fn runtime_backup_dir(backend_dir: &Path) -> PathBuf {
+    backend_dir.with_extension("previous")
+}
+
+fn replace_runtime_dir(backend_dir: &Path, ready_dir: &Path) -> CoreResult<()> {
+    let backup = runtime_backup_dir(backend_dir);
+    no_links(backend_dir)?;
+    no_links(&backup)?;
+    if backup.exists() {
+        fs::remove_dir_all(&backup)?;
+    }
+    // 保留旧目录（含断点文件），直到新目录整体就位。
+    fs::rename(backend_dir, &backup).map_err(|err| {
+        CoreError::user(format!("无法移动旧版引擎目录，请停止本地模型后重试：{err}"))
+    })?;
+    if let Err(err) = fs::rename(ready_dir, backend_dir) {
+        if let Err(restore_err) = fs::rename(&backup, backend_dir) {
+            return Err(CoreError::user(format!(
+                "无法切换引擎目录：{err}。旧版保留在 {}，恢复目录失败：{restore_err}",
+                backup.display()
+            )));
+        }
+        return Err(CoreError::user(format!(
+            "无法切换引擎目录，已恢复旧版：{err}"
+        )));
+    }
+    let _ = fs::remove_dir_all(&backup);
+    Ok(())
 }
 
 fn collect_dlls_into(src_dir: &Path, dst_dir: &Path, depth: usize) -> CoreResult<()> {
@@ -919,4 +986,114 @@ fn extract_zip_safe(zip_path: &Path, destination: &Path) -> CoreResult<()> {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+    use tokio::net::TcpListener;
+
+    #[tokio::test]
+    async fn stable_release_resolves_all_windows_backends() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let origin = format!("http://{}", listener.local_addr().unwrap());
+        let client = reqwest::Client::builder()
+            .no_proxy()
+            .timeout(Duration::from_secs(5))
+            .build()
+            .unwrap();
+        let (_tx, rx) = watch::channel(false);
+        let assets = [
+            "llama-b12977-bin-win-cpu-x64.zip",
+            "llama-b12977-bin-win-vulkan-x64.zip",
+            "llama-b12977-bin-win-cuda-12.4-x64.zip",
+            "llama-b12977-bin-win-cuda-13.5-x64.zip",
+            "cudart-llama-bin-win-cuda-12.4-x64.zip",
+        ];
+        let stable = json!({"tag_name":"v1.1.1","assets":[
+            {"name":"nightly-tag.txt","browser_download_url":format!("{origin}/nightly-tag.txt")}
+        ]})
+        .to_string();
+        let build = json!({"tag_name":"b12977","assets":assets.map(|name|
+            json!({"name":name,"browser_download_url":format!("{origin}/{name}")})
+        )})
+        .to_string();
+        let server = tokio::spawn(async move {
+            for _ in 0..9 {
+                let (mut stream, _) = listener.accept().await.unwrap();
+                let mut request = String::new();
+                let mut reader = BufReader::new(&mut stream);
+                reader.read_line(&mut request).await.unwrap();
+                let body = match request.split_whitespace().nth(1).unwrap() {
+                    "/latest" => stable.as_str(),
+                    "/nightly-tag.txt" => "b12977\n",
+                    "/tags/b12977" => build.as_str(),
+                    path => panic!("unexpected path {path}"),
+                };
+                let mut header = String::new();
+                loop {
+                    reader.read_line(&mut header).await.unwrap();
+                    if header == "\r\n" {
+                        break;
+                    }
+                    assert!(!header.is_empty());
+                    header.clear();
+                }
+                let response = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                stream.write_all(response.as_bytes()).await.unwrap();
+            }
+        });
+
+        for (backend, expected) in [
+            RuntimeBackend::Cpu,
+            RuntimeBackend::Vulkan,
+            RuntimeBackend::Cuda,
+        ]
+        .into_iter()
+        .zip(assets)
+        {
+            let (tag, (name, _, extra)) = resolve_llama_release(&client, &origin, backend, &rx)
+                .await
+                .unwrap();
+            assert_eq!(tag, "v1.1.1 (b12977)");
+            assert_eq!(name, expected);
+            assert_eq!(
+                extra.map(|(name, _)| name),
+                (backend == RuntimeBackend::Cuda).then(|| assets[4].to_string())
+            );
+        }
+        server.await.unwrap();
+    }
+
+    #[test]
+    fn failed_runtime_switch_restores_old_directory() {
+        let root = std::env::temp_dir().join(format!("renpy-runtime-{}", uuid::Uuid::new_v4()));
+        let backend = root.join("cpu");
+        let ready = root.join("ready");
+        fs::create_dir_all(&backend).unwrap();
+        fs::write(backend.join("llama-server.exe"), b"old").unwrap();
+        fs::write(backend.join("old.dll"), b"old DLL").unwrap();
+        fs::write(backend.join("engine.zip.part"), b"download").unwrap();
+
+        let error = replace_runtime_dir(&backend, &ready).unwrap_err();
+        assert!(error.explain().contains("已恢复旧版"));
+        assert_eq!(fs::read(backend.join("llama-server.exe")).unwrap(), b"old");
+        assert!(backend.join("old.dll").is_file());
+        assert!(backend.join("engine.zip.part").is_file());
+
+        fs::create_dir(&ready).unwrap();
+        fs::write(ready.join("llama-server.exe"), b"new").unwrap();
+        fs::write(ready.join("runtime.json"), b"{}").unwrap();
+        replace_runtime_dir(&backend, &ready).unwrap();
+        assert_eq!(fs::read(backend.join("llama-server.exe")).unwrap(), b"new");
+        assert!(!backend.join("old.dll").exists());
+        assert!(backend.join("runtime.json").is_file());
+        assert!(!runtime_backup_dir(&backend).exists());
+        fs::remove_dir_all(root).unwrap();
+    }
 }

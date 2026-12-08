@@ -665,7 +665,7 @@ impl LocalModelManager {
                     preset.name
                 )));
             }
-            validate_gguf_file(&path)?;
+            super::download::validate_preset_model(&path, preset)?;
             return Ok(ActiveModelSpec {
                 id: preset.id.clone(),
                 name: preset.name.clone(),

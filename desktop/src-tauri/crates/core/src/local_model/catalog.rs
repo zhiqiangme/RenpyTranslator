@@ -1,6 +1,7 @@
 use std::collections::HashSet;
 use std::fs;
 use std::path::Path;
+use std::sync::OnceLock;
 use std::time::Duration;
 
 use chrono::{DateTime, Utc};
@@ -18,6 +19,7 @@ use crate::{CoreError, CoreResult};
 use super::{DownloadSource, is_safe_hf_repo, is_safe_preset_filename};
 
 pub const SUPPORTED_LOCAL_CATALOG_SCHEMA: i64 = 1;
+const BUNDLED_LOCAL_MODELS: &str = include_str!("../../../../../../local-models.json");
 
 pub const LOCAL_MODEL_REMOTE_URLS: [&str; 2] = [
     "https://cdn.jsdelivr.net/gh/zhiqiangme/RenpyTranslator@master/local-models.json",
@@ -30,6 +32,7 @@ pub struct LocalModelPreset {
     pub name: String,
     pub quant: String,
     pub tier: String,
+    /// Hugging Face 实际发布文件的字节数。
     pub size_bytes: u64,
     pub min_vram_mb: u64,
     pub recommended_vram_min_mb: u64,
@@ -110,7 +113,7 @@ pub fn parse_local_catalog(
     let mut models = Vec::with_capacity(list.len());
     let mut seen = HashSet::new();
     for item in list {
-        let preset: LocalModelPreset = serde_json::from_value(item.clone())
+        let mut preset: LocalModelPreset = serde_json::from_value(item.clone())
             .map_err(|err| CoreError::user(format!("本地模型清单项字段无效：{err}")))?;
         if preset.id.trim().is_empty()
             || preset.id.chars().any(char::is_whitespace)
@@ -146,6 +149,9 @@ pub fn parse_local_catalog(
                 preset.id
             )));
         }
+        if preset.sha256.trim().is_empty() {
+            upgrade_legacy_preset(&mut preset);
+        }
         models.push(preset);
     }
 
@@ -156,6 +162,29 @@ pub fn parse_local_catalog(
         source: source.to_string(),
         from_cache,
     })
+}
+
+fn upgrade_legacy_preset(preset: &mut LocalModelPreset) {
+    // 已缓存的 v1 清单可能仍含估算体积或旧的 Gemma 文件名。
+    // 只修正与内置清单确认是同一个上游文件的条目。
+    static BUNDLED_MODELS: OnceLock<Vec<LocalModelPreset>> = OnceLock::new();
+    let models = BUNDLED_MODELS.get_or_init(|| {
+        serde_json::from_str::<Value>(BUNDLED_LOCAL_MODELS)
+            .ok()
+            .and_then(|value| serde_json::from_value(value["models"].clone()).ok())
+            .unwrap_or_default()
+    });
+    if let Some(known) = models.iter().find(|known| {
+        known.id == preset.id
+            && known.repo == preset.repo
+            && (known.filename == preset.filename
+                || known.repo.starts_with("bartowski/mlabonne_")
+                    && known.filename.strip_prefix("mlabonne_") == Some(preset.filename.as_str()))
+    }) {
+        preset.filename.clone_from(&known.filename);
+        preset.sha256.clone_from(&known.sha256);
+        preset.size_bytes = known.size_bytes;
+    }
 }
 
 /// 严格加载内置 local-models.json（不回退缓存与硬编码兜底，供 --self-test 验收打包资源）。
@@ -369,68 +398,5 @@ fn write_meta(path: &Path, etag: &str, source: &str, checked_at_utc: DateTime<Ut
 }
 
 pub fn fallback_local_catalog() -> LocalModelCatalog {
-    LocalModelCatalog {
-        schema_version: SUPPORTED_LOCAL_CATALOG_SCHEMA,
-        updated_at: "内置兜底".to_string(),
-        source: "内置兜底".to_string(),
-        from_cache: false,
-        models: vec![
-            LocalModelPreset {
-                id: "qwen3.5-4b-uncensored-q4km".into(),
-                name: "Qwen3.5 4B 无审查版（Q4_K_M）".into(),
-                quant: "Q4_K_M".into(),
-                tier: "轻量档（核显 / ≤4G 显存）".into(),
-                size_bytes: 2_750_000_000,
-                min_vram_mb: 0,
-                recommended_vram_min_mb: 0,
-                recommended_vram_max_mb: 5500,
-                min_ram_mb: 8192,
-                uncensored: true,
-                disable_thinking: true,
-                recommended_batch_size: 4,
-                repo: "HauhauCS/Qwen3.5-4B-Uncensored-HauhauCS-Aggressive".into(),
-                filename: "Qwen3.5-4B-Uncensored-HauhauCS-Aggressive-Q4_K_M.gguf".into(),
-                sha256: String::new(),
-                description: "体积小、速度快，核显或 4GB 入门卡也能流畅跑英译中，无内容审查。"
-                    .into(),
-            },
-            LocalModelPreset {
-                id: "qwen3.5-9b-uncensored-q4km".into(),
-                name: "Qwen3.5 9B 无审查版（Q4_K_M）".into(),
-                quant: "Q4_K_M".into(),
-                tier: "均衡主力档（8G 显存）".into(),
-                size_bytes: 5_690_000_000,
-                min_vram_mb: 7500,
-                recommended_vram_min_mb: 7500,
-                recommended_vram_max_mb: 10500,
-                min_ram_mb: 12288,
-                uncensored: true,
-                disable_thinking: true,
-                recommended_batch_size: 6,
-                repo: "HauhauCS/Qwen3.5-9B-Uncensored-HauhauCS-Aggressive".into(),
-                filename: "Qwen3.5-9B-Uncensored-HauhauCS-Aggressive-Q4_K_M.gguf".into(),
-                sha256: String::new(),
-                description: "8GB 显存主力推荐，英译中语气自然、人名与 Ren'Py 标签保留稳定。"
-                    .into(),
-            },
-            LocalModelPreset {
-                id: "qwen3.5-9b-uncensored-q6k".into(),
-                name: "Qwen3.5 9B 无审查版（Q6_K）".into(),
-                quant: "Q6_K".into(),
-                tier: "高质推荐档（12G 显存）".into(),
-                size_bytes: 7_410_000_000,
-                min_vram_mb: 10000,
-                recommended_vram_min_mb: 10500,
-                recommended_vram_max_mb: 15500,
-                min_ram_mb: 16384,
-                uncensored: true,
-                disable_thinking: true,
-                recommended_batch_size: 8,
-                repo: "HauhauCS/Qwen3.5-9B-Uncensored-HauhauCS-Aggressive".into(),
-                filename: "Qwen3.5-9B-Uncensored-HauhauCS-Aggressive-Q6_K.gguf".into(),
-                sha256: String::new(),
-                description: "12GB 显存首选，高量化精度几乎无损，纯显存全速运行。".into(),
-            },
-        ],
-    }
+    parse_local_catalog(BUNDLED_LOCAL_MODELS, "内置兜底", false).expect("内置本地模型清单必须有效")
 }

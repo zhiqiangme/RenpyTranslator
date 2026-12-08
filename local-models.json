@@ -7,7 +7,7 @@
       "name": "Qwen3.5 4B 无审查版（Q4_K_M）",
       "quant": "Q4_K_M",
       "tier": "轻量档（核显 / ≤4G 显存）",
-      "size_bytes": 2750000000,
+      "size_bytes": 2707513696,
       "min_vram_mb": 0,
       "recommended_vram_min_mb": 0,
       "recommended_vram_max_mb": 5500,
@@ -17,7 +17,7 @@
       "recommended_batch_size": 4,
       "repo": "HauhauCS/Qwen3.5-4B-Uncensored-HauhauCS-Aggressive",
       "filename": "Qwen3.5-4B-Uncensored-HauhauCS-Aggressive-Q4_K_M.gguf",
-      "sha256": "",
+      "sha256": "79e28ecacf84e75b6056cf4059636d435aa9eb67795780f7b7dbc7d32a962741",
       "description": "体积小、速度快，核显或 4GB 入门卡也能流畅跑英译中，无内容审查。"
     },
     {
@@ -25,7 +25,7 @@
       "name": "Qwen3.5 4B 无审查版（Q6_K）",
       "quant": "Q6_K",
       "tier": "轻盈高精度档（6G 显存）",
-      "size_bytes": 3540000000,
+      "size_bytes": 3464055136,
       "min_vram_mb": 5000,
       "recommended_vram_min_mb": 5500,
       "recommended_vram_max_mb": 7500,
@@ -35,7 +35,7 @@
       "recommended_batch_size": 4,
       "repo": "HauhauCS/Qwen3.5-4B-Uncensored-HauhauCS-Aggressive",
       "filename": "Qwen3.5-4B-Uncensored-HauhauCS-Aggressive-Q6_K.gguf",
-      "sha256": "",
+      "sha256": "ba93c21300854075ab42655bc30dca82c7c6c958f511d1ec9ea2b3e750b4b75f",
       "description": "6GB 显存甜点，量化损失更小，给游戏留足显存的同时保持高 JSON 稳定性。"
     },
     {
@@ -43,7 +43,7 @@
       "name": "Qwen3.5 9B 无审查版（Q4_K_M）",
       "quant": "Q4_K_M",
       "tier": "均衡主力档（8G 显存）",
-      "size_bytes": 5690000000,
+      "size_bytes": 5627044224,
       "min_vram_mb": 7500,
       "recommended_vram_min_mb": 7500,
       "recommended_vram_max_mb": 10500,
@@ -53,7 +53,7 @@
       "recommended_batch_size": 6,
       "repo": "HauhauCS/Qwen3.5-9B-Uncensored-HauhauCS-Aggressive",
       "filename": "Qwen3.5-9B-Uncensored-HauhauCS-Aggressive-Q4_K_M.gguf",
-      "sha256": "",
+      "sha256": "2ca636d9e81d3d23ca9b60c234fe185d30ec082eeba69ce770fdb0c76559a4f5",
       "description": "8GB 显存主力推荐，英译中语气自然、人名与 Ren'Py 标签保留稳定且无审查。"
     },
     {
@@ -61,7 +61,7 @@
       "name": "Qwen3.5 9B 无审查版（Q6_K）",
       "quant": "Q6_K",
       "tier": "高质推荐档（12G 显存）",
-      "size_bytes": 7410000000,
+      "size_bytes": 7359259008,
       "min_vram_mb": 10000,
       "recommended_vram_min_mb": 10500,
       "recommended_vram_max_mb": 13500,
@@ -71,7 +71,7 @@
       "recommended_batch_size": 8,
       "repo": "HauhauCS/Qwen3.5-9B-Uncensored-HauhauCS-Aggressive",
       "filename": "Qwen3.5-9B-Uncensored-HauhauCS-Aggressive-Q6_K.gguf",
-      "sha256": "",
+      "sha256": "c0ba7beb68fd3fe47891bd549486d38dcf62d00817296ea314ad37017f5a4986",
       "description": "12GB 显存首选，高量化精度几乎无损，纯显存全速运行且保留游戏显存余量。"
     },
     {
@@ -79,7 +79,7 @@
       "name": "Gemma 3 12B 去审查版（Q4_K_M）",
       "quant": "Q4_K_M",
       "tier": "英文文采进阶档（12G+ 显存）",
-      "size_bytes": 7840000000,
+      "size_bytes": 7300778656,
       "min_vram_mb": 10500,
       "recommended_vram_min_mb": 13500,
       "recommended_vram_max_mb": 15500,
@@ -88,8 +88,8 @@
       "disable_thinking": false,
       "recommended_batch_size": 6,
       "repo": "bartowski/mlabonne_gemma-3-12b-it-abliterated-GGUF",
-      "filename": "gemma-3-12b-it-abliterated-Q4_K_M.gguf",
-      "sha256": "",
+      "filename": "mlabonne_gemma-3-12b-it-abliterated-Q4_K_M.gguf",
+      "sha256": "d1702ca02f33f97c4763cc23041e90b1586c6b8ee33fedc1c62e62045a845d2b",
       "description": "英文口语、情感与文学润色表现突出，去拒答处理（Abliterated）适合欧美视觉小说。"
     },
     {
@@ -97,7 +97,7 @@
       "name": "Gemma 3 12B 去审查版（Q6_K）",
       "quant": "Q6_K",
       "tier": "旗舰文采档（16G+ 显存）",
-      "size_bytes": 10370000000,
+      "size_bytes": 9660811936,
       "min_vram_mb": 14000,
       "recommended_vram_min_mb": 15500,
       "recommended_vram_max_mb": 999999,
@@ -106,8 +106,8 @@
       "disable_thinking": false,
       "recommended_batch_size": 8,
       "repo": "bartowski/mlabonne_gemma-3-12b-it-abliterated-GGUF",
-      "filename": "gemma-3-12b-it-abliterated-Q6_K.gguf",
-      "sha256": "",
+      "filename": "mlabonne_gemma-3-12b-it-abliterated-Q6_K.gguf",
+      "sha256": "ef951e8da2afca377da0c429e6c3314a5ee1aeac5b1ddff48918c43ae86878aa",
       "description": "16GB 及以上显存旗舰选择，高精量化保留完整英文理解与细腻中文表达。"
     }
   ]

@@ -15,6 +15,7 @@ use renpy_translator_core::local_model::catalog::{
 use renpy_translator_core::local_model::external::describe_external_llama;
 use renpy_translator_core::local_model::download::{
     LocalDownloadProgress, RuntimeStatus, download_model_file, download_runtime, inspect_runtime,
+    validate_preset_model,
 };
 use renpy_translator_core::local_model::gateway::{LocalLogEntry, LocalRuntimeSnapshot};
 use renpy_translator_core::local_model::hardware::{
@@ -84,16 +85,6 @@ fn to_err(err: CoreError) -> String {
     err.explain()
 }
 
-/// 安全护栏：仅允许删除位于软件模型目录内、非外部工具来源（非 Ollama/LM Studio/llama.cpp）、
-/// 无符号链接且文件头为合法 GGUF 的自定义模型文件。
-fn is_deletable_custom_model(models_root: &Path, m: &CustomLocalModel) -> bool {
-    if matches!(m.source.as_str(), "ollama" | "lmstudio" | "llamacpp") {
-        return false;
-    }
-    let p = PathBuf::from(&m.path);
-    p.is_file() && is_inside(models_root, &p) && no_links(&p).is_ok() && validate_gguf_file(&p).is_ok()
-}
-
 pub fn build_local_snapshot(state: &AppState) -> Result<LocalModelPageSnapshot, String> {
     let (hardware, catalog) = {
         let inner = state.inner.lock().map_err(|_| "内部状态锁定失败。")?;
@@ -112,7 +103,7 @@ pub fn build_local_snapshot(state: &AppState) -> Result<LocalModelPageSnapshot, 
         .iter()
         .map(|preset| {
             let local = preset_model_path(&models_root, &preset.filename);
-            let downloaded = local.is_file() && validate_gguf_file(&local).is_ok();
+            let downloaded = validate_preset_model(&local, preset).is_ok();
             let part_path = models_root.join(format!("{}.part", preset.filename));
             let part_bytes = fs::metadata(&part_path).map(|m| m.len()).unwrap_or(0);
             let is_recommended = preset.id == recommendation.recommended_model_id;
@@ -136,13 +127,13 @@ pub fn build_local_snapshot(state: &AppState) -> Result<LocalModelPageSnapshot, 
             let p = PathBuf::from(&m.path);
             let exists = p.is_file() && no_links(&p).is_ok();
             let fit = evaluate_model_fit(&hardware, m.size_bytes, false);
-            let can_delete_file = is_deletable_custom_model(&models_root, m);
             CustomModelView {
                 model: m.clone(),
                 exists,
                 fit,
                 fit_label: fit.label().to_string(),
-                can_delete_file,
+                // 导入和扫描只建立路径引用，文件仍由原工具或用户管理。
+                can_delete_file: false,
             }
         })
         .collect();
@@ -163,13 +154,18 @@ pub fn build_local_snapshot(state: &AppState) -> Result<LocalModelPageSnapshot, 
 
 fn begin_download_cancel(
     state: &AppState,
-) -> (u64, tokio::sync::watch::Receiver<bool>) {
+) -> Result<(u64, tokio::sync::watch::Receiver<bool>), String> {
+    let mut guard = state
+        .local_download_cancel
+        .lock()
+        .map_err(|_| "内部状态锁定失败。")?;
+    if guard.is_some() {
+        return Err("已有本地模型或引擎下载正在进行。".to_string());
+    }
     let token = NEXT_LOCAL_DL_ID.fetch_add(1, Ordering::Relaxed);
     let (tx, rx) = tokio::sync::watch::channel(false);
-    if let Ok(mut guard) = state.local_download_cancel.lock() {
-        *guard = Some((token, tx));
-    }
-    (token, rx)
+    *guard = Some((token, tx));
+    Ok((token, rx))
 }
 
 fn end_download_cancel(state: &AppState, token: u64) {
@@ -248,6 +244,7 @@ pub async fn local_download_runtime(
     backend: RuntimeBackend,
 ) -> Result<LocalModelPageSnapshot, String> {
     let runtime_root = state.local_manager.current_settings().runtime_root();
+    let (token, cancel_rx) = begin_download_cancel(&state)?;
 
     // 覆盖安装引擎前必须先停止运行中或启动中的 llama-server.exe，避免文件被占用导致新旧 DLL 混杂。
     let cur_phase = state.local_manager.snapshot().phase;
@@ -258,11 +255,15 @@ pub async fn local_download_runtime(
             .await;
     }
 
-    let (token, cancel_rx) = begin_download_cancel(&state);
     let app_for_emit = app.clone();
-    let result = download_runtime(&runtime_root, backend, cancel_rx, move |p: LocalDownloadProgress| {
-        let _ = app_for_emit.emit("local-download-progress", p);
-    })
+    let result = download_runtime(
+        &runtime_root,
+        backend,
+        cancel_rx,
+        move |p: LocalDownloadProgress| {
+            let _ = app_for_emit.emit("local-download-progress", p);
+        },
+    )
     .await;
     end_download_cancel(&state, token);
 
@@ -318,7 +319,7 @@ pub async fn local_download_model(
         (s.models_root(), s.download_source)
     };
 
-    let (token, cancel_rx) = begin_download_cancel(&state);
+    let (token, cancel_rx) = begin_download_cancel(&state)?;
     let app_for_emit = app.clone();
     let result = download_model_file(
         &models_root,
@@ -645,11 +646,6 @@ pub async fn local_remove_model(
         }
     } else if let Some(idx) = settings.custom_models.iter().position(|m| m.id == model_id) {
         let removed = settings.custom_models.remove(idx);
-        // 安全护栏：仅允许删除非外部工具来源、位于软件模型目录内、无符号链接且为合法 GGUF 的文件。
-        if delete_file && is_deletable_custom_model(&models_root, &removed) {
-            let path = PathBuf::from(&removed.path);
-            fs::remove_file(&path).map_err(|e| CoreError::Io(e).explain())?;
-        }
         if settings.active_model_id == model_id {
             settings.active_model_id.clear();
         }

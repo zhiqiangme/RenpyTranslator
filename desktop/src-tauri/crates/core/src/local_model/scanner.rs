@@ -36,16 +36,10 @@ impl From<DiscoveredModel> for CustomLocalModel {
 }
 
 /// 自动扫描本机常见工具的已有 GGUF 模型：
-/// 1. 当前模型目录（排除已在官方预设中的文件名可由调用方过滤）
-/// 2. LM Studio 默认模型目录
-/// 3. Ollama manifests → blobs/sha256-*（解析出人类可读名称，直接复用底层 GGUF，无需启动 Ollama）
+/// 已知的外部工具目录优先，以便重叠路径保留实际来源。
 pub fn scan_existing_models(extra_dirs: &[PathBuf]) -> Vec<DiscoveredModel> {
     let mut found = Vec::new();
     let mut seen_paths = HashSet::<String>::new();
-
-    for dir in extra_dirs {
-        collect_gguf_dir(dir, "folder", 4, &mut seen_paths, &mut found);
-    }
 
     if let Some(home) = user_home_dir() {
         for lm_dir in [
@@ -71,6 +65,10 @@ pub fn scan_existing_models(extra_dirs: &[PathBuf]) -> Vec<DiscoveredModel> {
     // 扫描 llama.cpp 默认缓存目录（LLAMA_CACHE 或 %LOCALAPPDATA%\llama.cpp）
     if let Some(llama_cache) = llama_cpp_cache_dir() {
         collect_gguf_dir(&llama_cache, "llamacpp", 3, &mut seen_paths, &mut found);
+    }
+
+    for dir in extra_dirs {
+        collect_gguf_dir(dir, "folder", 4, &mut seen_paths, &mut found);
     }
 
     found.sort_by(|a, b| a.name.to_ascii_lowercase().cmp(&b.name.to_ascii_lowercase()));
