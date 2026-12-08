@@ -68,7 +68,8 @@ try {
     $resRoot = Join-Path $stage "Resources"
     $resGame = Join-Path $resRoot "game"
     $resBundled = Join-Path $resRoot "translations/camp-buddy-scoutmaster"
-    New-Item -ItemType Directory -Path $resGame, $resBundled -Force | Out-Null
+    $resSkill = Join-Path $resRoot "skills/renpy-pretranslate"
+    New-Item -ItemType Directory -Path $resGame, $resBundled, $resSkill -Force | Out-Null
 
     Get-ChildItem -LiteralPath (Join-Path $repo "game") -Filter "*.rpy" -Recurse | ForEach-Object {
         $rel = [IO.Path]::GetRelativePath((Join-Path $repo "game"), $_.FullName)
@@ -80,6 +81,7 @@ try {
     Get-ChildItem -LiteralPath (Join-Path $repo "translations/camp-buddy-scoutmaster") -Filter "*.jsonl" | ForEach-Object {
         Copy-Item -LiteralPath $_.FullName -Destination $resBundled -Force
     }
+    Copy-Item -LiteralPath (Join-Path $repo "skills/renpy-pretranslate/SKILL.md") -Destination $resSkill -Force
     foreach ($file in @("config.default.json", "providers.json", "local-models.json", "LICENSE")) {
         Copy-Item -LiteralPath (Join-Path $repo $file) -Destination $resRoot -Force
     }
