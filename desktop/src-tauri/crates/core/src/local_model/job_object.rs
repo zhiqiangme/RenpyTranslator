@@ -87,32 +87,110 @@ impl ChildJobObject {
     }
 }
 
-/// 检测指定 PID 的游戏进程是否仍然存活（STILL_ACTIVE == 259）。
+/// 获取指定 PID 进程的创建时间（用于防止 PID 复用导致把新进程误认为旧游戏进程）。
 #[cfg(windows)]
-pub fn is_pid_alive(pid: u32) -> bool {
-    use windows_sys::Win32::Foundation::CloseHandle;
+pub fn process_creation_time(pid: u32) -> Option<u64> {
+    use windows_sys::Win32::Foundation::{CloseHandle, FILETIME};
     use windows_sys::Win32::System::Threading::{
-        GetExitCodeProcess, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
+        GetProcessTimes, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
+    };
+
+    if pid <= 4 {
+        return None;
+    }
+    let handle = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
+    if handle.is_null() {
+        return None;
+    }
+    let mut create = FILETIME {
+        dwLowDateTime: 0,
+        dwHighDateTime: 0,
+    };
+    let mut exit = create;
+    let mut kernel = create;
+    let mut user = create;
+    let ok = unsafe { GetProcessTimes(handle, &mut create, &mut exit, &mut kernel, &mut user) };
+    unsafe {
+        CloseHandle(handle);
+    }
+    if ok == 0 {
+        return None;
+    }
+    Some(((create.dwHighDateTime as u64) << 32) | (create.dwLowDateTime as u64))
+}
+
+#[cfg(not(windows))]
+pub fn process_creation_time(_pid: u32) -> Option<u64> {
+    None
+}
+
+/// 检测指定 PID 的游戏进程是否仍然存活；若提供了 expected_creation_time，还会校验进程创建时间防 PID 复用。
+#[cfg(windows)]
+pub fn is_pid_alive_with_time(pid: u32, expected_creation_time: Option<u64>) -> bool {
+    use windows_sys::Win32::Foundation::{CloseHandle, FILETIME, WAIT_TIMEOUT};
+    use windows_sys::Win32::System::Threading::{
+        GetExitCodeProcess, GetProcessTimes, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
+        WaitForSingleObject,
     };
 
     const STILL_ACTIVE: u32 = 259;
+    const PROCESS_SYNCHRONIZE: u32 = 0x0010_0000;
 
     if pid <= 4 {
         return false;
     }
-    let handle = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
+    // 优先申请 SYNCHRONIZE，用 WaitForSingleObject(0) 避免退出码恰好为 259 时被误判为存活。
+    let mut has_sync = true;
+    let mut handle =
+        unsafe { OpenProcess(PROCESS_SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
     if handle.is_null() {
-        return false;
+        has_sync = false;
+        handle = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
+        if handle.is_null() {
+            return false;
+        }
     }
-    let mut exit_code: u32 = 0;
-    let ok = unsafe { GetExitCodeProcess(handle, &mut exit_code) };
+
+    if let Some(expected_ct) = expected_creation_time {
+        let mut create = FILETIME {
+            dwLowDateTime: 0,
+            dwHighDateTime: 0,
+        };
+        let mut exit = create;
+        let mut kernel = create;
+        let mut user = create;
+        let ok =
+            unsafe { GetProcessTimes(handle, &mut create, &mut exit, &mut kernel, &mut user) };
+        if ok != 0 {
+            let actual = ((create.dwHighDateTime as u64) << 32) | (create.dwLowDateTime as u64);
+            if actual != expected_ct {
+                unsafe {
+                    CloseHandle(handle);
+                }
+                return false;
+            }
+        }
+    }
+
+    let alive = if has_sync {
+        unsafe { WaitForSingleObject(handle, 0) == WAIT_TIMEOUT }
+    } else {
+        let mut exit_code: u32 = 0;
+        let ok = unsafe { GetExitCodeProcess(handle, &mut exit_code) };
+        ok != 0 && exit_code == STILL_ACTIVE
+    };
     unsafe {
         CloseHandle(handle);
     }
-    ok != 0 && exit_code == STILL_ACTIVE
+    alive
 }
 
 #[cfg(not(windows))]
-pub fn is_pid_alive(_pid: u32) -> bool {
+pub fn is_pid_alive_with_time(_pid: u32, _expected_creation_time: Option<u64>) -> bool {
     false
+}
+
+/// 检测指定 PID 的游戏进程是否仍然存活。
+pub fn is_pid_alive(pid: u32) -> bool {
+    is_pid_alive_with_time(pid, None)
 }

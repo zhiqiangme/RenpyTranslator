@@ -244,6 +244,23 @@ pub fn parse_catalog(json: &str, source: &str, from_cache: bool) -> CoreResult<P
     })
 }
 
+/// 严格加载内置 providers.json（不回退云端缓存或内置兜底），供 `--self-test` 验收发布包。
+pub fn load_bundled_catalog_strict(bundled_path: &Path) -> CoreResult<ProviderCatalog> {
+    if !bundled_path.is_file() {
+        return Err(CoreError::user(format!(
+            "缺失内置服务商清单：{}",
+            bundled_path.display()
+        )));
+    }
+    no_links(bundled_path)?;
+    let meta = fs::metadata(bundled_path)?;
+    if meta.len() as usize > MAX_CATALOG_BYTES {
+        return Err(CoreError::user("内置服务商清单体积超出限制。"));
+    }
+    let text = fs::read_to_string(bundled_path)?;
+    parse_catalog(&text, "内置", false)
+}
+
 /// 三层加载模型清单：云端缓存 vs 内置清单（较新日期优先） vs 兜底清单。
 pub fn load_catalog(cache_directory: &Path, bundled_path: &Path) -> ProviderCatalog {
     let cache_path = cache_directory.join("providers.cache.json");

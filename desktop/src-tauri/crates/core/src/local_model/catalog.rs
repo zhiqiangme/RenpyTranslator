@@ -15,7 +15,7 @@ use crate::providers::{
 };
 use crate::{CoreError, CoreResult};
 
-use super::DownloadSource;
+use super::{DownloadSource, is_safe_hf_repo, is_safe_preset_filename};
 
 pub const SUPPORTED_LOCAL_CATALOG_SCHEMA: i64 = 1;
 
@@ -121,14 +121,28 @@ pub fn parse_local_catalog(
                 preset.id
             )));
         }
-        if preset.repo.trim().is_empty()
-            || !preset.repo.contains('/')
-            || preset.filename.trim().is_empty()
-            || preset.filename.contains(['/', '\\'])
-            || preset.filename.contains("..")
-        {
+        if !is_safe_hf_repo(&preset.repo) || !is_safe_preset_filename(&preset.filename) {
             return Err(CoreError::user(format!(
                 "本地模型 {} 的仓库或文件名无效。",
+                preset.id
+            )));
+        }
+        if !preset.sha256.trim().is_empty()
+            && (preset.sha256.trim().len() != 64
+                || !preset
+                    .sha256
+                    .trim()
+                    .bytes()
+                    .all(|b| b.is_ascii_hexdigit()))
+        {
+            return Err(CoreError::user(format!(
+                "本地模型 {} 的 sha256 格式无效。",
+                preset.id
+            )));
+        }
+        if preset.recommended_vram_min_mb > preset.recommended_vram_max_mb {
+            return Err(CoreError::user(format!(
+                "本地模型 {} 的推荐显存区间无效。",
                 preset.id
             )));
         }
@@ -142,6 +156,23 @@ pub fn parse_local_catalog(
         source: source.to_string(),
         from_cache,
     })
+}
+
+/// 严格加载内置 local-models.json（不回退缓存与硬编码兜底，供 --self-test 验收打包资源）。
+pub fn load_bundled_local_catalog_strict(bundled_path: &Path) -> CoreResult<LocalModelCatalog> {
+    if !bundled_path.is_file() {
+        return Err(CoreError::user(format!(
+            "缺失内置本地模型清单：{}",
+            bundled_path.display()
+        )));
+    }
+    no_links(bundled_path)?;
+    let meta = fs::metadata(bundled_path)?;
+    if meta.len() as usize > MAX_CATALOG_BYTES {
+        return Err(CoreError::user("内置本地模型清单体积超出限制。"));
+    }
+    let text = fs::read_to_string(bundled_path)?;
+    parse_local_catalog(&text, "内置", false)
 }
 
 pub fn load_local_catalog(cache_directory: &Path, bundled_path: &Path) -> LocalModelCatalog {
@@ -263,6 +294,7 @@ pub async fn refresh_local_catalog(
                         continue;
                     }
                 };
+                no_links(cache_directory)?;
                 fs::create_dir_all(cache_directory)?;
                 no_links(cache_directory)?;
                 atomic_write(&cache_path, &raw)?;

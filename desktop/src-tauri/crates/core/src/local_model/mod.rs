@@ -206,10 +206,55 @@ impl LocalModelSettings {
         if self.custom_server_path.is_empty() {
             self.custom_server_version.clear();
         } else {
-            // 允许直接填写 llama.cpp 文件夹，自动解析为其中的 llama-server.exe。
-            let exe = external::locate_llama_server(Path::new(&self.custom_server_path))?;
-            self.custom_server_path = exe.to_string_lossy().to_string();
+            // 若路径当前存在则自动解析为 llama-server.exe 绝对路径；
+            // 若曾配置的外部目录被移除/拔盘，仅做词法规范与防链接检查，避免锁死关闭开关或修改其他配置，
+            // 真正绑定（local_use_external_llama）与启动服务时再强校验可执行文件是否存在。
+            let raw = Path::new(&self.custom_server_path);
+            if let Ok(exe) = external::locate_llama_server(raw) {
+                self.custom_server_path = exe.to_string_lossy().to_string();
+            } else {
+                let norm = normalize_absolute(raw)?;
+                no_links(&norm)?;
+                self.custom_server_path = trim_trailing_sep(&norm).to_string_lossy().to_string();
+            }
         }
+
+        // 清理并去重自定义模型记录，拦截符号链接路径。
+        let mut seen_custom = std::collections::HashSet::<String>::new();
+        let mut cleaned_custom = Vec::with_capacity(self.custom_models.len());
+        for mut item in std::mem::take(&mut self.custom_models) {
+            item.id = item.id.trim().to_string();
+            item.name = item.name.trim().to_string();
+            item.path = item.path.trim().trim_matches('"').to_string();
+            item.source = item.source.trim().to_ascii_lowercase();
+            if item.id.is_empty() || item.path.is_empty() {
+                continue;
+            }
+            let Ok(norm) = normalize_absolute(Path::new(&item.path)) else {
+                continue;
+            };
+            if no_links(&norm).is_err() {
+                continue;
+            }
+            item.path = norm.to_string_lossy().to_string();
+            if item.name.is_empty() {
+                item.name = norm
+                    .file_stem()
+                    .and_then(|s| s.to_str())
+                    .unwrap_or("本地模型")
+                    .to_string();
+            }
+            if !matches!(
+                item.source.as_str(),
+                "manual" | "folder" | "ollama" | "lmstudio" | "llamacpp"
+            ) {
+                item.source = "manual".to_string();
+            }
+            if seen_custom.insert(item.path.to_ascii_lowercase()) {
+                cleaned_custom.push(item);
+            }
+        }
+        self.custom_models = cleaned_custom;
 
         self.unload_after_game_exit_secs = self.unload_after_game_exit_secs.clamp(10, 3600);
         self.idle_unload_minutes = self.idle_unload_minutes.clamp(1, 720);
@@ -387,6 +432,41 @@ impl ModelFit {
             Self::TooLarge => "显存偏小",
         }
     }
+}
+
+/// 校验预设模型文件名：仅允许单层普通文件名，阻断路径分隔符、`..`、Windows 盘符/ADS 冒号与控制字符。
+pub fn is_safe_preset_filename(filename: &str) -> bool {
+    let trimmed = filename.trim();
+    if trimmed.is_empty() || trimmed != filename || matches!(trimmed, "." | "..") {
+        return false;
+    }
+    if trimmed.contains("..") {
+        return false;
+    }
+    !trimmed.chars().any(|c| {
+        matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|' | '#')
+            || c.is_control()
+    })
+}
+
+/// 校验 Hugging Face 仓库标识（`owner/repo`），禁止路径穿越与查询/片段注入字符。
+pub fn is_safe_hf_repo(repo: &str) -> bool {
+    let trimmed = repo.trim();
+    if trimmed != repo {
+        return false;
+    }
+    let mut parts = trimmed.split('/');
+    let (Some(owner), Some(name), None) = (parts.next(), parts.next(), parts.next()) else {
+        return false;
+    };
+    let valid_seg = |s: &str| {
+        !s.is_empty()
+            && !matches!(s, "." | "..")
+            && !s.contains("..")
+            && s.bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
+    };
+    valid_seg(owner) && valid_seg(name)
 }
 
 /// 解析预设模型下载后的预期本地落盘路径。

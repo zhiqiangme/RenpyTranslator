@@ -73,20 +73,39 @@ pub fn recommend_for_hardware(
         RuntimeBackend::Cpu
     };
 
-    // 从满足本机显存和内存条件的模型里挑选质量最高的一档（避免推爆显存的模型）。
+    // 优先匹配清单中人工标定的显存推荐区间（兼容 8GB 卡 DXGI 实报 ~7950 MB 场景）；
+    // 若未命中任何预设区间，再回退到“扣除 2GB 游戏显存余量后按体积挑选最高档”的估算逻辑。
+    let ram_ok_fn = |m: &LocalModelPreset| hw.total_ram_mb == 0 || hw.total_ram_mb + 1024 >= m.min_ram_mb;
     let mut chosen = models
         .iter()
         .filter(|m| {
-            let vram_ok = if primary_vram >= 3500 {
-                let est_vram = estimate_runtime_vram_mb(m.size_bytes);
-                est_vram <= usable_vram_mb && primary_vram >= m.min_vram_mb
+            let vram_band_ok = if primary_vram >= 3500 {
+                primary_vram >= m.min_vram_mb
+                    && primary_vram >= m.recommended_vram_min_mb
+                    && primary_vram < m.recommended_vram_max_mb
             } else {
                 m.min_vram_mb == 0
+                    && primary_vram >= m.recommended_vram_min_mb
+                    && primary_vram <= m.recommended_vram_max_mb
             };
-            let ram_ok = hw.total_ram_mb == 0 || hw.total_ram_mb + 1024 >= m.min_ram_mb;
-            vram_ok && ram_ok
+            vram_band_ok && ram_ok_fn(m)
         })
-        .max_by_key(|m| (m.size_bytes, m.min_vram_mb));
+        .max_by_key(|m| (m.recommended_vram_min_mb, m.size_bytes));
+
+    if chosen.is_none() {
+        chosen = models
+            .iter()
+            .filter(|m| {
+                let vram_ok = if primary_vram >= 3500 {
+                    let est_vram = estimate_runtime_vram_mb(m.size_bytes);
+                    est_vram <= usable_vram_mb && primary_vram >= m.min_vram_mb
+                } else {
+                    m.min_vram_mb == 0
+                };
+                vram_ok && ram_ok_fn(m)
+            })
+            .max_by_key(|m| (m.size_bytes, m.min_vram_mb));
+    }
 
     if chosen.is_none() {
         chosen = models.iter().min_by_key(|m| m.size_bytes);
@@ -258,7 +277,9 @@ fn detect_gpus() -> Vec<GpuInfo> {
     use std::ffi::{OsStr, c_void};
     use std::os::windows::ffi::OsStrExt;
     use windows_sys::Win32::Foundation::FreeLibrary;
-    use windows_sys::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
+    use windows_sys::Win32::System::LibraryLoader::{
+        GetProcAddress, LOAD_LIBRARY_SEARCH_SYSTEM32, LoadLibraryExW,
+    };
 
     #[repr(C)]
     struct Guid {
@@ -307,7 +328,14 @@ fn detect_gpus() -> Vec<GpuInfo> {
         .encode_wide()
         .chain(std::iter::once(0))
         .collect();
-    let module = unsafe { LoadLibraryW(dll_name.as_ptr()) };
+    // 仅从 System32 加载系统 dxgi.dll，规避工作目录/ReShade/DXVK 代理 DLL 搜索顺序劫持。
+    let module = unsafe {
+        LoadLibraryExW(
+            dll_name.as_ptr(),
+            std::ptr::null_mut(),
+            LOAD_LIBRARY_SEARCH_SYSTEM32,
+        )
+    };
     if module.is_null() {
         return Vec::new();
     }

@@ -154,6 +154,23 @@ impl AppPaths {
         }
     }
 
+    /// 供发布包 `--self-test` 严格验收同级 `Resources/` 目录，不回退编译期源码树。
+    pub fn detect_strict_bundled() -> Self {
+        let home = default_home_dir();
+        let exe_dir = std::env::current_exe()
+            .ok()
+            .and_then(|p| p.parent().map(Path::to_path_buf))
+            .unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
+        let resources = exe_dir.join("Resources");
+        let backups = home.join("backups");
+        Self {
+            home,
+            resources,
+            backups,
+            exe_dir,
+        }
+    }
+
     pub fn settings_path(&self) -> PathBuf {
         self.home.join("settings.json")
     }

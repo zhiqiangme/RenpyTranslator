@@ -13,6 +13,7 @@ use crate::secret;
 use crate::{CoreError, CoreResult};
 
 const MAX_MODELS_RESPONSE_BYTES: usize = 4 * 1024 * 1024;
+const MAX_CHAT_RESPONSE_BYTES: usize = 4 * 1024 * 1024;
 const THINKING_HOSTS: [&str; 2] = ["api.deepseek.com", "open.bigmodel.cn"];
 const THINKING_HOST_SUFFIX: &str = ".volces.com";
 const ANTHROPIC_HOST: &str = "api.anthropic.com";
@@ -327,11 +328,15 @@ pub async fn fetch_models(
         return Err(CoreError::user("请先填写或保存 API Key，再获取可用模型。"));
     }
 
-    let client = reqwest::Client::builder()
+    let mut client_builder = reqwest::Client::builder()
         .redirect(Policy::none())
         .timeout(Duration::from_secs(timeout_seconds.clamp(5, 60)))
-        .user_agent(format!("RenpyTranslator/{}", manager_version()))
-        .build()?;
+        .user_agent(format!("RenpyTranslator/{}", manager_version()));
+    if is_loopback_url(&parsed) {
+        // 本机回环请求绕过系统代理，避免 Clash/v2rayN 等全局代理拦截 127.0.0.1。
+        client_builder = client_builder.no_proxy();
+    }
+    let client = client_builder.build()?;
 
     let mut req = client.get(&url);
     if anthropic {
@@ -486,7 +491,8 @@ pub async fn translate_texts_batch(
     if texts.is_empty() {
         return Ok(Vec::new());
     }
-    let url = endpoint(&read_string(config, "base_url")?)?;
+    let validated_base = validate_api_base_url(&read_string(config, "base_url")?)?;
+    let url = endpoint(&validated_base)?;
     let parsed = Url::parse(&url).map_err(|_| CoreError::user("API 地址无效。"))?;
     let host = parsed.host_str().unwrap_or("");
     let anthropic = is_anthropic(host);
@@ -508,11 +514,15 @@ pub async fn translate_texts_batch(
         .unwrap_or(60)
         .clamp(1, 300);
 
-    let client = reqwest::Client::builder()
+    let mut client_builder = reqwest::Client::builder()
         .redirect(Policy::none())
         .timeout(Duration::from_secs(timeout))
-        .user_agent(format!("RenpyTranslator/{}", manager_version()))
-        .build()?;
+        .user_agent(format!("RenpyTranslator/{}", manager_version()));
+    if loopback {
+        // 本机回环请求绕过系统代理，避免系统代理接管 127.0.0.1 导致超时或 502。
+        client_builder = client_builder.no_proxy();
+    }
+    let client = client_builder.build()?;
 
     let user_content = serde_json::to_string(&json!({ "texts": texts }))
         .map_err(|e| CoreError::Other(e.to_string()))?;
@@ -553,7 +563,12 @@ pub async fn translate_texts_batch(
 
     let resp = req.json(&Value::Object(payload)).send().await?;
     let status = resp.status();
-    let raw_body = resp.text().await?;
+    let raw_body = read_bounded_utf8(
+        resp,
+        MAX_CHAT_RESPONSE_BYTES,
+        "接口返回响应体积过大，无法解析。",
+    )
+    .await?;
     if !status.is_success() {
         let code = status.as_u16();
         let (detail, blocked) = extract_error_detail(&raw_body, &api_key);
@@ -590,12 +605,14 @@ pub async fn translate_texts_batch(
     };
 
     let format_err = || CoreError::user("连接成功，但响应不是模组要求的 translations JSON 数组。");
-    let start = content.find('{').ok_or_else(format_err)?;
-    let end = content.rfind('}').ok_or_else(format_err)?;
+    let stripped = strip_think_blocks(&content);
+    let start = stripped.find('{').ok_or_else(format_err)?;
+    let end = stripped.rfind('}').ok_or_else(format_err)?;
     if end < start {
         return Err(format_err());
     }
-    let parsed_inner: Value = serde_json::from_str(&content[start..=end]).map_err(|_| format_err())?;
+    let parsed_inner: Value =
+        serde_json::from_str(&stripped[start..=end]).map_err(|_| format_err())?;
     let translations = parsed_inner
         .get("translations")
         .and_then(Value::as_array)
@@ -614,6 +631,25 @@ pub async fn translate_texts_batch(
         out.push(s.to_string());
     }
     Ok(out)
+}
+
+/// 剥离推理模型可能附带的 `<think>...</think>` 思考段，防止其中的 `{}` 干扰 JSON 提取。
+fn strip_think_blocks(raw: &str) -> String {
+    let mut out = raw.to_string();
+    loop {
+        let lower = out.to_ascii_lowercase();
+        let Some(start) = lower.find("<think>") else {
+            break;
+        };
+        if let Some(rel_end) = lower[start + 7..].find("</think>") {
+            let end = start + 7 + rel_end + 8;
+            out.replace_range(start..end, "");
+        } else {
+            out.truncate(start);
+            break;
+        }
+    }
+    out
 }
 
 /// 发送一条 Hello 翻译测试请求，验证服务商连接、鉴权与模组要求的 JSON 响应格式，并返回测试译文。

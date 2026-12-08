@@ -24,6 +24,8 @@ const NESTED_CANDIDATES: [&str; 6] = [
 ];
 /// `--version` 探测的最长等待时间：只读取版本号，不应拖慢界面。
 const VERSION_PROBE_TIMEOUT: Duration = Duration::from_secs(6);
+/// 限制单路管道最大读取字节数，防止异常进程输出刷爆内存。
+const MAX_PROBE_PIPE_BYTES: u64 = 128 * 1024;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct ExternalLlamaInfo {
@@ -100,7 +102,7 @@ pub fn locate_llama_server(input: &Path) -> CoreResult<PathBuf> {
     )))
 }
 
-/// 从同目录的 ggml 后端 DLL 推断加速后端：CUDA > Vulkan > CPU。
+/// 从同目录的 ggml / GPU 后端 DLL 推断加速后端：CUDA > Vulkan/ROCm/SYCL > CPU。
 pub fn detect_backend(bin_dir: &Path) -> (RuntimeBackend, Vec<String>) {
     let mut dlls = Vec::new();
     let mut has_cuda = false;
@@ -112,10 +114,16 @@ pub fn detect_backend(bin_dir: &Path) -> (RuntimeBackend, Vec<String>) {
             if !lower.ends_with(".dll") {
                 continue;
             }
-            if lower == "ggml-cuda.dll" {
+            if lower == "ggml-cuda.dll"
+                || lower.starts_with("cublas64_")
+                || lower.starts_with("cudart64_")
+            {
                 has_cuda = true;
                 dlls.push(name);
-            } else if lower == "ggml-vulkan.dll" {
+            } else if matches!(
+                lower.as_str(),
+                "ggml-vulkan.dll" | "ggml-hip.dll" | "ggml-rocm.dll" | "ggml-sycl.dll" | "ggml-opencl.dll"
+            ) {
                 has_vulkan = true;
                 dlls.push(name);
             }
@@ -153,26 +161,50 @@ pub fn probe_version(server: &Path) -> String {
         return String::new();
     };
 
+    // 立即并发排空 stdout/stderr，避免 Windows 4 KiB 管道缓冲区写满导致子进程死锁假超时。
+    let stderr_handle = child.stderr.take().map(|err| {
+        std::thread::spawn(move || {
+            let mut buf = Vec::new();
+            let _ = err.take(MAX_PROBE_PIPE_BYTES).read_to_end(&mut buf);
+            buf
+        })
+    });
+    let stdout_handle = child.stdout.take().map(|out| {
+        std::thread::spawn(move || {
+            let mut buf = Vec::new();
+            let _ = out.take(MAX_PROBE_PIPE_BYTES).read_to_end(&mut buf);
+            buf
+        })
+    });
+
     let deadline = Instant::now() + VERSION_PROBE_TIMEOUT;
-    loop {
+    let exited = loop {
         match child.try_wait() {
-            Ok(Some(_)) => break,
+            Ok(Some(_)) => break true,
             Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(50)),
             _ => {
                 let _ = child.kill();
                 let _ = child.wait();
-                return String::new();
+                break false;
             }
         }
+    };
+
+    let err_bytes = stderr_handle
+        .and_then(|h| h.join().ok())
+        .unwrap_or_default();
+    let out_bytes = stdout_handle
+        .and_then(|h| h.join().ok())
+        .unwrap_or_default();
+    if !exited {
+        return String::new();
     }
 
-    let mut text = String::new();
-    if let Some(mut err) = child.stderr.take() {
-        let _ = err.read_to_string(&mut text);
-    }
-    if let Some(mut out) = child.stdout.take() {
-        let _ = out.read_to_string(&mut text);
-    }
+    let text = format!(
+        "{}\n{}",
+        String::from_utf8_lossy(&err_bytes),
+        String::from_utf8_lossy(&out_bytes)
+    );
     text.lines()
         .map(str::trim)
         .find(|l| l.to_ascii_lowercase().starts_with("version:"))

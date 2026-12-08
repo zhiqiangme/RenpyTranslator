@@ -5,7 +5,9 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::fs_guard::no_links;
+use crate::fs_guard::{is_inside, no_links};
+
+const MAX_OLLAMA_MANIFEST_BYTES: u64 = 512 * 1024;
 
 use super::{CustomLocalModel, should_disable_thinking_by_name, validate_gguf_file};
 
@@ -172,6 +174,12 @@ pub fn scan_ollama_models(ollama_root: &Path) -> Vec<DiscoveredModel> {
             if !path.is_file() || no_links(&path).is_err() {
                 continue;
             }
+            let Ok(meta) = fs::metadata(&path) else {
+                continue;
+            };
+            if meta.len() > MAX_OLLAMA_MANIFEST_BYTES {
+                continue;
+            }
             let Ok(text) = fs::read_to_string(&path) else {
                 continue;
             };
@@ -194,7 +202,14 @@ pub fn scan_ollama_models(ollama_root: &Path) -> Vec<DiscoveredModel> {
             let Some(hex_digest) = digest.strip_prefix("sha256:") else {
                 continue;
             };
+            // 严格限制为 64 位十六进制 SHA-256 摘要，阻断恶意 manifest 路径穿越。
+            if hex_digest.len() != 64 || !hex_digest.bytes().all(|b| b.is_ascii_hexdigit()) {
+                continue;
+            }
             let blob_path = blobs_root.join(format!("sha256-{hex_digest}"));
+            if !is_inside(&blobs_root, &blob_path) {
+                continue;
+            }
             let Ok(info) = validate_gguf_file(&blob_path) else {
                 continue;
             };
@@ -242,12 +257,19 @@ fn format_ollama_manifest_name(manifests_root: &Path, file: &Path) -> String {
 }
 
 fn is_non_first_split(lower_stem: &str) -> bool {
-    // 匹配形如 xxx-00002-of-00003（首片 00001 允许加载）
+    // 严格在字节切片上匹配形如 xxx-00002-of-00003（首片 00001 允许加载），
+    // 避免文件名含多字节 UTF-8（如中文）时字节下标切片 panic。
+    let bytes = lower_stem.as_bytes();
     if let Some(pos) = lower_stem.rfind("-of-")
         && pos >= 6
+        && bytes[pos - 6] == b'-'
     {
-        let part_num = &lower_stem[pos - 5..pos];
-        if part_num.chars().all(|c| c.is_ascii_digit()) && part_num != "00001" {
+        let part_num = &bytes[pos - 5..pos];
+        let total_part = &bytes[pos + 4..];
+        let part_is_digits = part_num.iter().all(u8::is_ascii_digit);
+        let total_is_digits =
+            !total_part.is_empty() && total_part.iter().all(u8::is_ascii_digit);
+        if part_is_digits && total_is_digits && part_num != b"00001" {
             return true;
         }
     }

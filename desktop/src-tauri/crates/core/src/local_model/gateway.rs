@@ -1,10 +1,11 @@
-use std::collections::{HashSet, VecDeque};
+use std::collections::{HashMap, VecDeque};
 use std::io::{BufRead, BufReader};
 use std::net::TcpListener as StdTcpListener;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, Weak};
+use std::thread::JoinHandle as StdJoinHandle;
 use std::time::{Duration, Instant};
 
 use chrono::Local;
@@ -13,12 +14,13 @@ use serde_json::{Map, Value, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::{Mutex as AsyncMutex, watch};
+use tokio::task::JoinHandle as TokioJoinHandle;
 
 use crate::{CoreError, CoreResult};
 
 use super::catalog::LocalModelCatalog;
 use super::download::inspect_runtime;
-use super::job_object::{ChildJobObject, is_pid_alive};
+use super::job_object::{ChildJobObject, is_pid_alive_with_time, process_creation_time};
 use super::{LOCAL_MODEL_ID, LocalModelSettings, RuntimeBackend, preset_model_path, validate_gguf_file};
 
 const MAX_LOG_ENTRIES: usize = 400;
@@ -65,6 +67,13 @@ struct RunningChild {
     internal_port: u16,
     disable_thinking: bool,
     _job: Option<ChildJobObject>,
+    stderr_reader: Option<StdJoinHandle<()>>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum AutoUnloadKind {
+    GameExit,
+    Idle,
 }
 
 struct GatewayInner {
@@ -76,7 +85,8 @@ struct GatewayInner {
     loaded_model_id: String,
     loaded_model_name: String,
     loaded_model_path: String,
-    tracked_game_pids: HashSet<u32>,
+    /// 记录活跃游戏 PID 及其进程创建时间（防止 Windows PID 复用导致误判游戏仍存活）。
+    tracked_game_pids: HashMap<u32, Option<u64>>,
     /// 记录已退出所有游戏的时间点，用于“退出游戏 N 秒后释放显存”倒计时。
     game_exited_at: Option<Instant>,
     /// 记录最后一次加载模型或处理翻译请求的时间点，用于长时无请求休眠。
@@ -98,13 +108,17 @@ pub type StatusCallback = Arc<dyn Fn(LocalRuntimeSnapshot) + Send + Sync>;
 /// - 收到游戏翻译请求时按需自动唤醒 llama-server.exe
 /// - 追踪游戏进程 PID，退出游戏后按设定秒数（默认 60 秒）自动卸载显存与内存
 /// - 长时间无翻译请求时按设定分钟数（默认 30 分钟）自动休眠，下次请求自动唤醒
+///
+/// 全局锁序约定（严禁逆序加锁）：`lifecycle_lock` -> `inner` -> `child`。
 pub struct LocalModelManager {
     inner: Mutex<GatewayInner>,
     child: Mutex<Option<RunningChild>>,
     lifecycle_lock: AsyncMutex<()>,
     gateway_stop: Mutex<Option<watch::Sender<bool>>>,
+    gateway_tasks: Mutex<Vec<TokioJoinHandle<()>>>,
     on_status: Mutex<Option<StatusCallback>>,
     generation: AtomicU64,
+    shutting_down: AtomicBool,
 }
 
 impl LocalModelManager {
@@ -120,7 +134,7 @@ impl LocalModelManager {
                 loaded_model_id: String::new(),
                 loaded_model_name: String::new(),
                 loaded_model_path: String::new(),
-                tracked_game_pids: HashSet::new(),
+                tracked_game_pids: HashMap::new(),
                 game_exited_at: None,
                 last_activity_at: Instant::now(),
                 in_flight_requests: 0,
@@ -135,8 +149,10 @@ impl LocalModelManager {
             child: Mutex::new(None),
             lifecycle_lock: AsyncMutex::new(()),
             gateway_stop: Mutex::new(None),
+            gateway_tasks: Mutex::new(Vec::new()),
             on_status: Mutex::new(None),
             generation: AtomicU64::new(1),
+            shutting_down: AtomicBool::new(false),
         })
     }
 
@@ -199,18 +215,22 @@ impl LocalModelManager {
         next: LocalModelSettings,
     ) -> CoreResult<LocalRuntimeSnapshot> {
         let _guard = self.lifecycle_lock.lock().await;
+        if self.shutting_down.load(Ordering::SeqCst) {
+            return Ok(self.snapshot());
+        }
         let (prev, was_listening) = {
-            let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-            let prev = inner.settings.clone();
-            let listening = inner.gateway_listening;
-            inner.settings = next.clone();
-            inner.gateway_port = next.port;
-            (prev, listening)
+            let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            (inner.settings.clone(), inner.gateway_listening)
         };
 
         if !next.enabled {
+            {
+                let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+                inner.settings = next.clone();
+                inner.gateway_port = next.port;
+            }
             self.stop_child_locked("已关闭本地模型托管，正在释放显存与内存。");
-            self.stop_gateway_listener_locked();
+            self.stop_gateway_listener_async().await;
             let snap = {
                 let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
                 inner.phase = "disabled".to_string();
@@ -224,6 +244,39 @@ impl LocalModelManager {
             return Ok(snap);
         }
 
+        // 先尝试绑定新端口，绑定失败时保留旧监听与旧配置，避免状态分裂。
+        if !was_listening || prev.port != next.port {
+            let listener = match self.bind_gateway_listener(next.port).await {
+                Ok(l) => l,
+                Err(err) => {
+                    let snap = {
+                        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+                        let msg = err.explain();
+                        if !was_listening {
+                            inner.phase = "error".to_string();
+                        }
+                        inner.last_error = msg.clone();
+                        push_log_locked(&mut inner, "error", msg);
+                        build_snapshot(&inner)
+                    };
+                    self.emit_status(snap);
+                    return Err(err);
+                }
+            };
+
+            self.stop_gateway_listener_async().await;
+            {
+                let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+                inner.settings = next.clone();
+                inner.gateway_port = next.port;
+            }
+            self.activate_gateway_listener_locked(listener, next.port);
+        } else {
+            let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            inner.settings = next.clone();
+            inner.gateway_port = next.port;
+        }
+
         let engine_config_changed = prev.active_model_id != next.active_model_id
             || prev.backend != next.backend
             || prev.ctx_size != next.ctx_size
@@ -235,11 +288,6 @@ impl LocalModelManager {
 
         if engine_config_changed && self.has_running_child() {
             self.stop_child_locked("模型或运行参数已调整，已卸载旧实例（下次请求将按新配置加载）。");
-        }
-
-        if !was_listening || prev.port != next.port {
-            self.stop_gateway_listener_locked();
-            self.start_gateway_listener_locked(next.port).await?;
         }
 
         let snap = {
@@ -256,6 +304,9 @@ impl LocalModelManager {
     /// 立即把当前选中的模型加载到显存/内存（供“立即启动”或测试前预热）。
     pub async fn start_model(self: &Arc<Self>) -> CoreResult<LocalRuntimeSnapshot> {
         let _guard = self.lifecycle_lock.lock().await;
+        if self.shutting_down.load(Ordering::SeqCst) {
+            return Err(CoreError::user("管理器正在退出，无法启动本地模型。"));
+        }
         let (enabled, port, listening) = {
             let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
             (
@@ -268,7 +319,14 @@ impl LocalModelManager {
             return Err(CoreError::user("请先开启「启用本机模型托管」开关。"));
         }
         if !listening {
-            self.start_gateway_listener_locked(port).await?;
+            let listener = match self.bind_gateway_listener(port).await {
+                Ok(l) => l,
+                Err(err) => {
+                    self.record_error(&err.explain());
+                    return Err(err);
+                }
+            };
+            self.activate_gateway_listener_locked(listener, port);
         }
         self.ensure_child_ready_locked().await?;
         Ok(self.snapshot())
@@ -286,10 +344,46 @@ impl LocalModelManager {
         Ok(snap)
     }
 
-    /// 退出管理器或执行应用内更新前调用：彻底终止 llama-server 与本地网关。
+    /// 看门狗专用条件卸载：持有 lifecycle_lock 后二次核对在途请求与超时条件，防止杀掉刚启动或正在推理的模型。
+    async fn unload_if_still_idle(self: &Arc<Self>, kind: AutoUnloadKind, reason: &str) {
+        let _guard = self.lifecycle_lock.lock().await;
+        let still_eligible = {
+            let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            if inner.in_flight_requests > 0 || inner.phase != "running" || !self.has_running_child()
+            {
+                false
+            } else {
+                match kind {
+                    AutoUnloadKind::GameExit => {
+                        inner.settings.unload_after_game_exit_enabled
+                            && inner.tracked_game_pids.is_empty()
+                            && inner.game_exited_at.is_some_and(|t| {
+                                t.elapsed()
+                                    >= Duration::from_secs(inner.settings.unload_after_game_exit_secs)
+                            })
+                    }
+                    AutoUnloadKind::Idle => {
+                        inner.settings.idle_unload_enabled
+                            && inner.last_activity_at.elapsed()
+                                >= Duration::from_secs(inner.settings.idle_unload_minutes * 60)
+                    }
+                }
+            }
+        };
+        if still_eligible {
+            self.stop_child_locked(reason);
+            self.emit_status(self.snapshot());
+        }
+    }
+
+    /// 退出管理器或执行应用内更新前调用：置关闭标志并彻底终止 llama-server 与本地网关。
     pub fn shutdown_sync(&self) {
+        self.shutting_down.store(true, Ordering::SeqCst);
         self.stop_child_locked("管理器正在退出，已停止本地模型并释放显存。");
-        self.stop_gateway_listener_locked();
+        let handles = self.stop_gateway_listener_locked();
+        for h in handles {
+            h.abort();
+        }
         if let Ok(mut inner) = self.inner.lock() {
             inner.phase = "disabled".to_string();
             inner.gateway_listening = false;
@@ -310,32 +404,43 @@ impl LocalModelManager {
         false
     }
 
-    fn stop_gateway_listener_locked(&self) {
+    fn stop_gateway_listener_locked(&self) -> Vec<TokioJoinHandle<()>> {
         self.generation.fetch_add(1, Ordering::SeqCst);
         if let Ok(mut guard) = self.gateway_stop.lock()
             && let Some(tx) = guard.take()
         {
             let _ = tx.send(true);
         }
+        let handles = self
+            .gateway_tasks
+            .lock()
+            .map(|mut g| std::mem::take(&mut *g))
+            .unwrap_or_default();
         if let Ok(mut inner) = self.inner.lock() {
             inner.gateway_listening = false;
         }
+        handles
     }
 
-    async fn start_gateway_listener_locked(self: &Arc<Self>, port: u16) -> CoreResult<()> {
-        let addr = format!("127.0.0.1:{port}");
-        let listener = TcpListener::bind(&addr).await.map_err(|err| {
-            let msg = format!(
-                "本地模型端口 {port} 已被其他程序占用，请在设置中更换端口。（{err}）"
-            );
-            if let Ok(mut inner) = self.inner.lock() {
-                inner.phase = "error".to_string();
-                inner.last_error = msg.clone();
-                push_log_locked(&mut inner, "error", msg.clone());
+    async fn stop_gateway_listener_async(&self) {
+        let handles = self.stop_gateway_listener_locked();
+        for h in handles {
+            if tokio::time::timeout(Duration::from_millis(500), h).await.is_err() {
+                // 超时不再阻塞关闭流程
             }
-            CoreError::user(msg)
-        })?;
+        }
+    }
 
+    async fn bind_gateway_listener(&self, port: u16) -> CoreResult<TcpListener> {
+        let addr = format!("127.0.0.1:{port}");
+        TcpListener::bind(&addr).await.map_err(|err| {
+            CoreError::user(format!(
+                "本地模型端口 {port} 已被其他程序占用，请在设置中更换端口。（{err}）"
+            ))
+        })
+    }
+
+    fn activate_gateway_listener_locked(self: &Arc<Self>, listener: TcpListener, port: u16) {
         let (stop_tx, stop_rx) = watch::channel(false);
         if let Ok(mut guard) = self.gateway_stop.lock() {
             *guard = Some(stop_tx);
@@ -357,10 +462,10 @@ impl LocalModelManager {
             );
         }
 
-        // 启动 TCP 转发监听协程
-        let mgr = Arc::clone(self);
+        // 使用 Weak<LocalModelManager> 打破 Arc 循环引用，确保管理器在释放时可正确触发 Drop。
+        let mgr_weak: Weak<Self> = Arc::downgrade(self);
         let mut accept_stop = stop_rx.clone();
-        tokio::spawn(async move {
+        let accept_task = tokio::spawn(async move {
             loop {
                 tokio::select! {
                     changed = accept_stop.changed() => {
@@ -371,7 +476,9 @@ impl LocalModelManager {
                     accepted = listener.accept() => {
                         match accepted {
                             Ok((stream, _peer)) => {
-                                let conn_mgr = Arc::clone(&mgr);
+                                let Some(conn_mgr) = mgr_weak.upgrade() else {
+                                    break;
+                                };
                                 tokio::spawn(async move {
                                     handle_http_connection(conn_mgr, stream).await;
                                 });
@@ -386,9 +493,9 @@ impl LocalModelManager {
         });
 
         // 启动 2 秒周期的进程与空闲自动卸载看门狗
-        let wd_mgr = Arc::clone(self);
+        let wd_weak: Weak<Self> = Arc::downgrade(self);
         let mut wd_stop = stop_rx;
-        tokio::spawn(async move {
+        let wd_task = tokio::spawn(async move {
             let mut ticker = tokio::time::interval(Duration::from_secs(2));
             loop {
                 tokio::select! {
@@ -398,6 +505,9 @@ impl LocalModelManager {
                         }
                     }
                     _ = ticker.tick() => {
+                        let Some(wd_mgr) = wd_weak.upgrade() else {
+                            break;
+                        };
                         if wd_mgr.generation.load(Ordering::SeqCst) != generation {
                             break;
                         }
@@ -407,17 +517,29 @@ impl LocalModelManager {
             }
         });
 
-        Ok(())
+        if let Ok(mut tasks) = self.gateway_tasks.lock() {
+            tasks.push(accept_task);
+            tasks.push(wd_task);
+        }
     }
 
     async fn watchdog_tick(self: &Arc<Self>) {
-        // 先检查子进程是否异常退出
+        // 先检查子进程是否异常退出（启动阶段由 spawn_and_wait_llama_server 独占管理，看门狗不插手）。
+        let is_starting = self
+            .inner
+            .lock()
+            .map(|g| g.phase == "starting")
+            .unwrap_or(false);
+        if is_starting {
+            return;
+        }
+
         let child_exited = {
             let mut c_guard = self.child.lock().unwrap_or_else(|e| e.into_inner());
             if let Some(ref mut running) = *c_guard {
                 if let Ok(Some(status)) = running.child.try_wait() {
-                    *c_guard = None;
-                    Some(status.code())
+                    let exited_child = c_guard.take();
+                    Some((status.code(), exited_child.and_then(|r| r.stderr_reader)))
                 } else {
                     None
                 }
@@ -426,7 +548,10 @@ impl LocalModelManager {
             }
         };
 
-        if let Some(code) = child_exited {
+        if let Some((code, stderr_reader)) = child_exited {
+            if let Some(handle) = stderr_reader {
+                let _ = handle.join();
+            }
             let snap = {
                 let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
                 let diag = if inner.last_stderr_diag.is_empty() {
@@ -446,14 +571,16 @@ impl LocalModelManager {
             return;
         }
 
-        let (unload_reason, should_emit) = {
+        let (unload_trigger, should_emit) = {
             let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
             let mut changed = false;
 
-            // 清理已经退出的游戏 PID
+            // 清理已经退出的游戏 PID（校验进程创建时间防止 PID 复用误判）
             if !inner.tracked_game_pids.is_empty() {
                 let before = inner.tracked_game_pids.len();
-                inner.tracked_game_pids.retain(|&pid| is_pid_alive(pid));
+                inner
+                    .tracked_game_pids
+                    .retain(|&pid, ct| is_pid_alive_with_time(pid, *ct));
                 if inner.tracked_game_pids.len() != before {
                     changed = true;
                     if inner.tracked_game_pids.is_empty() {
@@ -474,9 +601,9 @@ impl LocalModelManager {
             }
 
             let running = self.has_running_child();
-            let mut reason: Option<String> = None;
+            let mut trigger: Option<(AutoUnloadKind, String)> = None;
 
-            if running && inner.in_flight_requests == 0 {
+            if running && inner.phase == "running" && inner.in_flight_requests == 0 {
                 // 规则 1：退出游戏后等待设定秒数（默认 60 秒）自动释放显存/内存
                 if inner.settings.unload_after_game_exit_enabled
                     && inner.tracked_game_pids.is_empty()
@@ -484,9 +611,12 @@ impl LocalModelManager {
                 {
                     let target = Duration::from_secs(inner.settings.unload_after_game_exit_secs);
                     if exited_at.elapsed() >= target {
-                        reason = Some(format!(
-                            "游戏已退出满 {} 秒，已自动释放显存与内存（磁盘模型保留，下次开游戏将自动唤醒）。",
-                            inner.settings.unload_after_game_exit_secs
+                        trigger = Some((
+                            AutoUnloadKind::GameExit,
+                            format!(
+                                "游戏已退出满 {} 秒，已自动释放显存与内存（磁盘模型保留，下次开游戏将自动唤醒）。",
+                                inner.settings.unload_after_game_exit_secs
+                            ),
                         ));
                     } else {
                         changed = true; // 推送倒计时更新
@@ -494,22 +624,25 @@ impl LocalModelManager {
                 }
 
                 // 规则 2：长时间无翻译请求兜底休眠（默认 30 分钟，可开关及自定义分钟数）
-                if reason.is_none() && inner.settings.idle_unload_enabled {
+                if trigger.is_none() && inner.settings.idle_unload_enabled {
                     let idle_limit = Duration::from_secs(inner.settings.idle_unload_minutes * 60);
                     if inner.last_activity_at.elapsed() >= idle_limit {
-                        reason = Some(format!(
-                            "连续 {} 分钟无翻译请求，已自动休眠释放显存与内存（收到新请求将自动唤醒）。",
-                            inner.settings.idle_unload_minutes
+                        trigger = Some((
+                            AutoUnloadKind::Idle,
+                            format!(
+                                "连续 {} 分钟无翻译请求，已自动休眠释放显存与内存（收到新请求将自动唤醒）。",
+                                inner.settings.idle_unload_minutes
+                            ),
                         ));
                     }
                 }
             }
 
-            (reason, changed)
+            (trigger, changed)
         };
 
-        if let Some(reason) = unload_reason {
-            let _ = self.unload_model(&reason).await;
+        if let Some((kind, reason)) = unload_trigger {
+            self.unload_if_still_idle(kind, &reason).await;
         } else if should_emit {
             self.emit_status(self.snapshot());
         }
@@ -558,6 +691,18 @@ impl LocalModelManager {
     }
 
     async fn ensure_child_ready_locked(self: &Arc<Self>) -> CoreResult<(u16, bool)> {
+        if self.shutting_down.load(Ordering::SeqCst) {
+            return Err(CoreError::user("管理器正在退出，已取消本地模型加载。"));
+        }
+        let (settings, runtime_status) = {
+            let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            if !inner.settings.enabled {
+                return Err(CoreError::user("本地模型托管已关闭。"));
+            }
+            let rt = inspect_runtime(&inner.settings);
+            (inner.settings.clone(), rt)
+        };
+
         {
             let mut c_guard = self.child.lock().unwrap_or_else(|e| e.into_inner());
             if let Some(ref mut running) = *c_guard {
@@ -569,11 +714,6 @@ impl LocalModelManager {
         }
 
         let spec = self.resolve_active_model()?;
-        let (settings, runtime_status) = {
-            let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-            let rt = inspect_runtime(&inner.settings);
-            (inner.settings.clone(), rt)
-        };
 
         if !runtime_status.installed {
             let msg = if runtime_status.is_custom_path {
@@ -594,6 +734,8 @@ impl LocalModelManager {
         {
             let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
             inner.phase = "starting".to_string();
+            inner.last_activity_at = Instant::now();
+            inner.game_exited_at = None;
             inner.last_error.clear();
             inner.last_stderr_diag.clear();
             push_log_locked(
@@ -610,36 +752,62 @@ impl LocalModelManager {
 
         // 首次尝试带 --reasoning-budget 0（对 Qwen3/3.5 关闭思考）；若用户使用旧版自定义 llama-server 不支持该参数则自动回退重试。
         let first = self
-            .spawn_and_wait_llama_server(&runtime_status.server_path, &spec, &settings, spec.disable_thinking)
+            .spawn_and_wait_llama_server(
+                &runtime_status.server_path,
+                &spec,
+                &settings,
+                spec.disable_thinking,
+            )
             .await;
 
         let result = match first {
             Ok(port) => Ok(port),
             Err(err) => {
-                let diag = self
-                    .inner
-                    .lock()
-                    .map(|g| g.last_stderr_diag.clone())
-                    .unwrap_or_default();
-                if spec.disable_thinking
-                    && (diag.contains("reasoning-budget") || diag.contains("unknown argument"))
-                {
-                    self.push_log(
-                        "warning",
-                        "当前 llama-server 版本不支持 --reasoning-budget 参数，自动回退兼容模式重试。",
-                    );
-                    self.spawn_and_wait_llama_server(
-                        &runtime_status.server_path,
-                        &spec,
-                        &settings,
-                        false,
-                    )
-                    .await
-                } else {
+                if self.shutting_down.load(Ordering::SeqCst) {
                     Err(err)
+                } else {
+                    let diag_lower = self
+                        .inner
+                        .lock()
+                        .map(|g| g.last_stderr_diag.to_ascii_lowercase())
+                        .unwrap_or_default();
+                    if spec.disable_thinking
+                        && (diag_lower.contains("reasoning-budget")
+                            || diag_lower.contains("unknown argument")
+                            || diag_lower.contains("invalid argument"))
+                    {
+                        if let Ok(mut inner) = self.inner.lock() {
+                            inner.last_stderr_diag.clear();
+                        }
+                        self.push_log(
+                            "warning",
+                            "当前 llama-server 版本不支持 --reasoning-budget 参数，自动回退兼容模式重试。",
+                        );
+                        self.spawn_and_wait_llama_server(
+                            &runtime_status.server_path,
+                            &spec,
+                            &settings,
+                            false,
+                        )
+                        .await
+                    } else {
+                        Err(err)
+                    }
                 }
             }
         };
+
+        // 启动等待结束后再次核对是否已被关闭或正在退出，防止留下孤儿 llama-server 进程。
+        let still_enabled = !self.shutting_down.load(Ordering::SeqCst)
+            && self
+                .inner
+                .lock()
+                .map(|g| g.settings.enabled)
+                .unwrap_or(false);
+        if !still_enabled {
+            self.stop_child_locked("本地模型托管已关闭，已清理启动中的子进程。");
+            return Err(CoreError::user("本地模型托管已关闭。"));
+        }
 
         match result {
             Ok(internal_port) => {
@@ -678,8 +846,10 @@ impl LocalModelManager {
         pass_reasoning_budget: bool,
     ) -> CoreResult<u16> {
         let internal_port = allocate_free_loopback_port()?;
+        // 托管纯 CPU 引擎固定 -ngl 0；外部静态编译版若用户显式设置了 gpu_layers > 0 则尊重用户设置。
         let ngl = match settings.backend {
-            RuntimeBackend::Cpu => 0,
+            RuntimeBackend::Cpu if settings.custom_server_path.trim().is_empty() => 0,
+            RuntimeBackend::Cpu if settings.gpu_layers <= 0 => 0,
             _ if settings.gpu_layers < 0 => 99,
             _ => settings.gpu_layers,
         };
@@ -719,8 +889,13 @@ impl LocalModelManager {
             .map_err(|e| CoreError::user(format!("启动 llama-server.exe 失败：{e}")))?;
 
         let job = ChildJobObject::new();
-        if let Some(ref j) = job {
-            let _ = j.assign_pid(child.id());
+        if let Some(ref j) = job
+            && !j.assign_pid(child.id())
+        {
+            self.push_log(
+                "warning",
+                "未能将 llama-server.exe 绑定到系统作业对象，请勿强杀管理器以免残留进程。",
+            );
         }
 
         if let Some(stdout) = child.stdout.take() {
@@ -735,7 +910,7 @@ impl LocalModelManager {
                 }
             });
         }
-        if let Some(stderr) = child.stderr.take() {
+        let stderr_reader = child.stderr.take().map(|stderr| {
             let mgr = Arc::clone(self);
             std::thread::spawn(move || {
                 let reader = BufReader::new(stderr);
@@ -745,7 +920,13 @@ impl LocalModelManager {
                         mgr.ingest_engine_line(trimmed, true);
                     }
                 }
-            });
+            })
+        });
+
+        if self.shutting_down.load(Ordering::SeqCst) {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(CoreError::user("管理器正在退出，已取消本地模型加载。"));
         }
 
         {
@@ -755,36 +936,57 @@ impl LocalModelManager {
                 internal_port,
                 disable_thinking: spec.disable_thinking,
                 _job: job,
+                stderr_reader,
             });
         }
 
         let health_url = format!("http://127.0.0.1:{internal_port}/health");
+        // 本机健康检查必须禁用系统代理，防止 Clash/v2rayN 等全局代理劫持 127.0.0.1。
         let client = reqwest::Client::builder()
+            .no_proxy()
             .timeout(Duration::from_secs(2))
             .build()?;
         let deadline = Instant::now() + Duration::from_secs(SERVER_STARTUP_TIMEOUT_SECS);
 
         while Instant::now() < deadline {
-            {
+            if self.shutting_down.load(Ordering::SeqCst) {
+                return Err(CoreError::user("管理器正在退出，已停止本地模型。"));
+            }
+
+            // 严格遵守全局锁序：先在 child 锁内取出已退出子进程并释放 child 锁，再等待 stderr 读取线程并锁 inner。
+            let exited_info = {
                 let mut c_guard = self.child.lock().unwrap_or_else(|e| e.into_inner());
-                let exited = match c_guard.as_mut() {
+                let status = match c_guard.as_mut() {
                     Some(running) => running.child.try_wait().ok().flatten(),
                     None => return Err(CoreError::user("本地引擎已停止。")),
                 };
-                if let Some(status) = exited {
-                    *c_guard = None;
-                    let diag = self
-                        .inner
-                        .lock()
-                        .map(|g| g.last_stderr_diag.clone())
-                        .unwrap_or_default();
-                    let detail = if diag.is_empty() {
-                        format!("本地模型启动失败（退出码 {:?}），请查看下方日志。", status.code())
-                    } else {
-                        diag
-                    };
-                    return Err(CoreError::user(detail));
+                status.map(|st| {
+                    let reader = c_guard.take().and_then(|r| r.stderr_reader);
+                    (st, reader)
+                })
+            };
+
+            if let Some((status, reader)) = exited_info {
+                if let Some(handle) = reader {
+                    let _ = tokio::task::spawn_blocking(move || {
+                        let _ = handle.join();
+                    })
+                    .await;
                 }
+                let diag = self
+                    .inner
+                    .lock()
+                    .map(|g| g.last_stderr_diag.clone())
+                    .unwrap_or_default();
+                let detail = if diag.is_empty() {
+                    format!(
+                        "本地模型启动失败（退出码 {:?}），请查看下方日志。",
+                        status.code()
+                    )
+                } else {
+                    diag
+                };
+                return Err(CoreError::user(detail));
             }
 
             if let Ok(resp) = client.get(&health_url).send().await
@@ -888,10 +1090,11 @@ impl LocalModelManager {
     fn note_game_pid(&self, pid: Option<u32>) {
         if let Some(p) = pid
             && p > 4
-            && is_pid_alive(p)
+            && is_pid_alive_with_time(p, None)
         {
+            let ct = process_creation_time(p);
             let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-            inner.tracked_game_pids.insert(p);
+            inner.tracked_game_pids.insert(p, ct);
             inner.game_exited_at = None;
         }
     }
@@ -943,7 +1146,7 @@ fn push_log_locked(inner: &mut GatewayInner, level: &str, message: String) {
 }
 
 fn build_snapshot(inner: &GatewayInner) -> LocalRuntimeSnapshot {
-    let mut pids: Vec<u32> = inner.tracked_game_pids.iter().copied().collect();
+    let mut pids: Vec<u32> = inner.tracked_game_pids.keys().copied().collect();
     pids.sort_unstable();
 
     let is_running = inner.phase == "running";
@@ -1086,11 +1289,69 @@ struct ParsedHttpRequest {
     body: Vec<u8>,
 }
 
+fn is_valid_loopback_host(host_header: &str) -> bool {
+    let trimmed = host_header.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    if let Some(rest) = trimmed.strip_prefix('[') {
+        let Some((ip, after)) = rest.split_once(']') else {
+            return false;
+        };
+        if ip != "::1" {
+            return false;
+        }
+        return after.is_empty()
+            || after
+                .strip_prefix(':')
+                .is_some_and(|p| p.parse::<u16>().is_ok());
+    }
+    let (host, port_opt) = match trimmed.rsplit_once(':') {
+        Some((h, p)) => (h, Some(p)),
+        None => (trimmed, None),
+    };
+    let port_ok = port_opt.is_none_or(|p| p.parse::<u16>().is_ok());
+    port_ok && (host.eq_ignore_ascii_case("localhost") || host == "127.0.0.1")
+}
+
 async fn handle_http_connection(mgr: Arc<LocalModelManager>, mut stream: TcpStream) {
     let req = match read_http_request(&mut stream).await {
         Ok(r) => r,
         Err(_) => return,
     };
+
+    // 防范跨站请求伪造（CSRF）与 DNS Rebinding：拒绝任何携带 Origin 的浏览器请求与非回环 Host。
+    if req.headers.contains_key("origin") {
+        let body = br#"{"error":{"message":"Cross-origin requests are not allowed"}}"#;
+        let _ = write_http_response(&mut stream, 403, "Forbidden", "application/json", body).await;
+        return;
+    }
+    if let Some(host) = req.headers.get("host").and_then(Value::as_str)
+        && !is_valid_loopback_host(host)
+    {
+        let body = br#"{"error":{"message":"Invalid Host header"}}"#;
+        let _ = write_http_response(&mut stream, 403, "Forbidden", "application/json", body).await;
+        return;
+    }
+    if req.method == "POST" {
+        let ct_ok = req
+            .headers
+            .get("content-type")
+            .and_then(Value::as_str)
+            .is_some_and(|ct| ct.trim().to_ascii_lowercase().starts_with("application/json"));
+        if !ct_ok {
+            let body = br#"{"error":{"message":"Content-Type must be application/json"}}"#;
+            let _ = write_http_response(
+                &mut stream,
+                415,
+                "Unsupported Media Type",
+                "application/json",
+                body,
+            )
+            .await;
+            return;
+        }
+    }
 
     let clean_path = req
         .path
@@ -1188,7 +1449,9 @@ async fn handle_http_connection(mgr: Arc<LocalModelManager>, mut stream: TcpStre
             };
 
             let forward_url = format!("http://127.0.0.1:{internal_port}/v1/chat/completions");
+            // 禁用系统代理，避免全局代理软件拦截发往内部 llama-server 的回环请求。
             let client = match reqwest::Client::builder()
+                .no_proxy()
                 .timeout(Duration::from_secs(180))
                 .build()
             {
@@ -1221,7 +1484,26 @@ async fn handle_http_connection(mgr: Arc<LocalModelManager>, mut stream: TcpStre
                     let status = resp.status();
                     let code = status.as_u16();
                     let reason = status.canonical_reason().unwrap_or("OK");
-                    let resp_bytes = resp.bytes().await.unwrap_or_default();
+                    let resp_bytes = match resp.bytes().await {
+                        Ok(b) => b,
+                        Err(err) => {
+                            let msg = format!("读取本地 llama-server 响应失败：{err}");
+                            mgr.push_log("error", msg.clone());
+                            let body = serde_json::to_vec(&json!({
+                                "error": { "message": msg, "type": "local_gateway_error" }
+                            }))
+                            .unwrap_or_default();
+                            let _ = write_http_response(
+                                &mut stream,
+                                502,
+                                "Bad Gateway",
+                                "application/json",
+                                &body,
+                            )
+                            .await;
+                            return;
+                        }
+                    };
                     let elapsed_ms = started.elapsed().as_millis() as u64;
 
                     let mut tps: Option<f64> = None;
@@ -1402,7 +1684,7 @@ async fn read_chunked_body(stream: &mut TcpStream, mut raw: Vec<u8>) -> CoreResu
                 .await
                 .map_err(|_| CoreError::Other("chunked timeout".into()))??;
             if n == 0 {
-                return Ok(out);
+                return Err(CoreError::Other("unexpected eof in chunked header".into()));
             }
             raw.extend_from_slice(&temp[..n]);
             if raw.len() > MAX_HTTP_BODY_BYTES {
@@ -1411,31 +1693,48 @@ async fn read_chunked_body(stream: &mut TcpStream, mut raw: Vec<u8>) -> CoreResu
         };
 
         let size_line = std::str::from_utf8(&raw[cursor..crlf])
-            .unwrap_or("0")
+            .map_err(|_| CoreError::Other("invalid chunked size utf8".into()))?
             .split(';')
             .next()
-            .unwrap_or("0")
+            .unwrap_or("")
             .trim();
-        let chunk_size = usize::from_str_radix(size_line, 16).unwrap_or(0);
-        cursor = crlf + 2;
+        let chunk_size = usize::from_str_radix(size_line, 16)
+            .map_err(|_| CoreError::Other("invalid chunked size".into()))?;
+        if chunk_size > MAX_HTTP_BODY_BYTES {
+            return Err(CoreError::Other("chunked body too large".into()));
+        }
+        cursor = crlf
+            .checked_add(2)
+            .ok_or_else(|| CoreError::Other("chunked cursor overflow".into()))?;
         if chunk_size == 0 {
             break;
         }
-        while raw.len() < cursor + chunk_size + 2 {
+        let end = cursor
+            .checked_add(chunk_size)
+            .ok_or_else(|| CoreError::Other("chunked size overflow".into()))?;
+        let needed = end
+            .checked_add(2)
+            .ok_or_else(|| CoreError::Other("chunked size overflow".into()))?;
+        if out.len().saturating_add(chunk_size) > MAX_HTTP_BODY_BYTES {
+            return Err(CoreError::Other("chunked body too large".into()));
+        }
+        while raw.len() < needed {
             let n = tokio::time::timeout(Duration::from_secs(15), stream.read(&mut temp))
                 .await
                 .map_err(|_| CoreError::Other("chunked data timeout".into()))??;
             if n == 0 {
-                break;
+                return Err(CoreError::Other("unexpected eof in chunked body".into()));
             }
             raw.extend_from_slice(&temp[..n]);
-            if raw.len() > MAX_HTTP_BODY_BYTES {
+            if raw.len() > MAX_HTTP_BODY_BYTES + 4096 {
                 return Err(CoreError::Other("chunked body too large".into()));
             }
         }
-        let end = (cursor + chunk_size).min(raw.len());
+        if &raw[end..needed] != b"\r\n" {
+            return Err(CoreError::Other("missing chunked trailing CRLF".into()));
+        }
         out.extend_from_slice(&raw[cursor..end]);
-        cursor = (end + 2).min(raw.len());
+        cursor = needed;
     }
     Ok(out)
 }
