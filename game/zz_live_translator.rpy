@@ -569,8 +569,9 @@ init 999 python:
         model = _live_translator_to_text(
             _live_translator_config.get("model", "")
         ).strip()
+        auth_ok = bool(_live_translator_api_key()) or _live_translator_is_loopback()
         return bool(
-            _live_translator_api_key()
+            auth_ok
             and model
             and model != "your-model-name"
         )
@@ -657,6 +658,49 @@ init 999 python:
         if host_match is None:
             return u""
         return host_match.group(1).lower()
+
+    def _live_translator_is_loopback():
+        host = _live_translator_api_host()
+        return host in (u"127.0.0.1", u"localhost", u"::1", u"[::1]")
+
+    def _live_translator_local_exit_endpoint():
+        base_url = _live_translator_to_text(
+            _live_translator_config.get("base_url", "")
+        ).strip().rstrip(u"/")
+        for suffix in (u"/chat/completions", u"/messages"):
+            if base_url.lower().endswith(suffix):
+                base_url = base_url[:-len(suffix)].rstrip(u"/")
+                break
+        if not base_url:
+            return u""
+        return base_url + u"/session/exit"
+
+    _live_translator_exit_notified = _live_translator_plain_dict()
+
+    def _live_translator_notify_local_exit():
+        # 游戏退出时通知本机托管网关立刻开始显存释放倒计时；超时极短且吞掉异常，绝不拖慢游戏退出。
+        if _live_translator_exit_notified.get("done"):
+            return
+        _live_translator_exit_notified["done"] = True
+        if not _live_translator_is_loopback():
+            return
+        url = _live_translator_local_exit_endpoint()
+        if not url:
+            return
+        try:
+            import requests
+            pid = _live_translator_os_module.getpid()
+            requests.post(
+                url,
+                data=_live_translator_json_module.dumps({"pid": pid}).encode("utf-8"),
+                headers={
+                    "Content-Type": "application/json",
+                    "X-Renpy-Pid": str(pid)
+                },
+                timeout=0.4
+            )
+        except Exception:
+            pass
 
     def _live_translator_apply_provider_options(payload, host, thinking_enabled):
         # 与管理器 Api.ApplyProviderOptions 保持同一规则。
@@ -883,9 +927,10 @@ init 999 python:
 
         model = _live_translator_config.get("model", "")
         api_key = _live_translator_api_key()
+        is_loopback = _live_translator_is_loopback()
         if not model or model == "your-model-name":
             raise RuntimeError(u"config.json 尚未填写 model")
-        if not api_key:
+        if not api_key and not is_loopback:
             raise RuntimeError(u"config.json 尚未填写 api_key")
 
         user_content = _live_translator_json_module.dumps(
@@ -945,9 +990,13 @@ init 999 python:
                 thinking_enabled
             )
             headers = {
-                "Authorization": "Bearer " + api_key,
                 "Content-Type": "application/json"
             }
+            if api_key:
+                headers["Authorization"] = "Bearer " + api_key
+            if is_loopback:
+                # 向本机托管网关上报当前游戏 PID，供退出游戏后自动释放显存。
+                headers["X-Renpy-Pid"] = str(_live_translator_os_module.getpid())
         timeout_seconds = float(
             _live_translator_config.get("request_timeout_seconds", 60)
         )
@@ -1428,7 +1477,8 @@ init 999 python:
 
     def _live_translator_status_snapshot():
         enabled = bool(_live_translator_config.get("enabled", True))
-        has_key = bool(_live_translator_api_key())
+        is_loopback = _live_translator_is_loopback()
+        has_key = bool(_live_translator_api_key()) or is_loopback
         api_ready = bool(_live_translator_runtime_api_ready()) if (enabled and has_key) else False
         raw_model = _live_translator_to_text(_live_translator_config.get("model", "") or u"—")
 
@@ -1632,6 +1682,17 @@ init 999 python:
 
     if "live_translator_hotkeys" not in config.overlay_screens:
         config.overlay_screens.append("live_translator_hotkeys")
+
+    try:
+        if _live_translator_notify_local_exit not in config.quit_callbacks:
+            config.quit_callbacks.append(_live_translator_notify_local_exit)
+    except Exception:
+        pass
+    try:
+        import atexit as _live_translator_atexit_module
+        _live_translator_atexit_module.register(_live_translator_notify_local_exit)
+    except Exception:
+        pass
 
     _live_translator_thread = _live_translator_threading_module.Thread(
         target=_live_translator_worker,

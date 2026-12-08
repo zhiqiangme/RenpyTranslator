@@ -26,6 +26,8 @@ def load_functions():
         "_live_translator_extract_json", "_live_translator_request_batch",
         "_live_translator_confirm_message", "_live_translator_enqueue",
         "_live_translator_worker", "_live_translator_api_host",
+        "_live_translator_is_loopback", "_live_translator_local_exit_endpoint",
+        "_live_translator_notify_local_exit", "_live_translator_runtime_api_ready",
         "_live_translator_apply_provider_options", "_live_translator_config_number",
         "_live_translator_error_text", "_live_translator_fail_batch",
         "_live_translator_take_batch", "_live_translator_work_once", "_live_translator_split_batch",
@@ -48,6 +50,7 @@ def load_functions():
         "_live_translator_name_punctuation_pattern", "_live_translator_text_tag_pattern",
         "_live_translator_anthropic_host", "_live_translator_anthropic_version",
         "_live_translator_translation_schema", "_live_translator_content_block_markers",
+        "_live_translator_exit_notified",
     }
 
     def wanted(node):
@@ -616,6 +619,26 @@ class RuntimeTests(unittest.TestCase):
         self.assertEqual(select_font(), "system.ttc")
         available_fonts.remove("system.ttc")
         self.assertEqual(select_font(), "DejaVuSans.ttf")
+
+    def test_loopback_allows_empty_api_key_and_sends_pid_header(self):
+        self.scope["_live_translator_config"]["base_url"] = "http://127.0.0.1:18321/v1"
+        self.scope["_live_translator_config"]["model"] = "local-managed"
+        self.scope["_live_translator_api_key"] = lambda: ""
+        self.assertTrue(self.scope["_live_translator_is_loopback"]())
+        self.assertTrue(self.scope["_live_translator_runtime_api_ready"]())
+
+        snap = self.scope["_live_translator_status_snapshot"]()
+        self.assertTrue(snap["ready"])
+        self.assertEqual(snap["headline"], "运行中")
+
+        self.response({"translations": ["你好"]})
+        self.scope["_live_translator_enqueue"]("Hello")
+        self.run_one_batch()
+
+        headers = self.requests.post.call_args.kwargs["headers"]
+        self.assertNotIn("Authorization", headers)
+        self.assertEqual(headers.get("X-Renpy-Pid"), str(os.getpid()))
+        self.assertEqual(self.scope["_live_translator_runtime_cache"], {"Hello": "你好"})
 
 
 if __name__ == "__main__":
