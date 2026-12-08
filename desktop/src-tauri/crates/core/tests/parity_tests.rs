@@ -2541,3 +2541,353 @@ translate chinese start_abc:
         mgr.shutdown_sync();
     });
 }
+
+#[test]
+fn basalt_and_strata_validation_discovery_scanning_and_payloads() {
+    use renpy_translator_core::config::{DroppedItem, inspect_dropped_path};
+    use renpy_translator_core::local_model::download::inspect_runtime;
+    use renpy_translator_core::local_model::external::{
+        auto_detect_external_engine, describe_external_basalt, describe_external_strata,
+        locate_basalt_installation, locate_strata_installation,
+    };
+    use renpy_translator_core::local_model::gateway::prepare_local_chat_payload_for_engine;
+    use renpy_translator_core::local_model::hardware::{
+        GpuInfo, HardwareInfo, has_likely_blackwell_gpu,
+    };
+    use renpy_translator_core::local_model::scanner::{scan_basalt_models, scan_strata_profiles};
+    use renpy_translator_core::local_model::{
+        BasaltKvCache, LOCAL_MODEL_ID, LocalEngineKind, LocalModelFormat, LocalModelSettings,
+        RuntimeBackend, validate_basalt_config, validate_basalt_file, validate_strata_profile,
+    };
+
+    let tmp = TempDirGuard::new("basalt-strata");
+    let paths = test_paths(tmp.path());
+
+    // 1. 构造合法 .basalt v2 文件、v1 旧文件与坏文件
+    let make_basalt_file = |file_path: &Path, version: u32| {
+        if let Some(parent) = file_path.parent() {
+            fs::create_dir_all(parent).unwrap();
+        }
+        let mut bytes = vec![0u8; 64 * 1024 + 128];
+        bytes[0..8].copy_from_slice(b"BASALTMF");
+        bytes[8..12].copy_from_slice(&version.to_le_bytes());
+        fs::write(file_path, bytes).unwrap();
+    };
+
+    let llm_root = tmp.path().join("PortableLLM");
+    let models_dir = llm_root.join("models");
+    let good_basalt = models_dir.join("Qwen4-35B-A3B-NVFP4.basalt");
+    let v1_basalt = models_dir.join("legacy-v1.basalt");
+    let bad_basalt = models_dir.join("broken.basalt");
+    make_basalt_file(&good_basalt, 2);
+    make_basalt_file(&v1_basalt, 1);
+    fs::write(&bad_basalt, vec![0u8; 64 * 1024 + 64]).unwrap();
+
+    assert_eq!(validate_basalt_file(&good_basalt).unwrap().version, 2);
+    assert_user_err(validate_basalt_file(&v1_basalt), "basalt_v1_to_v2.py");
+    assert_user_err(validate_basalt_file(&bad_basalt), "BASALTMF");
+
+    // 2. 构造 Basalt 目录布局（模拟 D:\Portable\LLM\basalt）
+    let basalt_root = llm_root.join("basalt");
+    fs::create_dir_all(basalt_root.join("bin")).unwrap();
+    fs::create_dir_all(basalt_root.join("serve")).unwrap();
+    fs::create_dir_all(basalt_root.join(".venv").join("Scripts")).unwrap();
+    fs::write(basalt_root.join("bin").join("basalt.exe"), b"MZ").unwrap();
+    fs::write(basalt_root.join("bin").join("cudart64_13.dll"), b"dll").unwrap();
+    fs::write(basalt_root.join("serve").join("server.py"), b"# basalt server").unwrap();
+    fs::write(basalt_root.join(".venv").join("Scripts").join("python.exe"), b"MZ").unwrap();
+
+    let basalt_cfg_path = basalt_root.join("basalt_config.json");
+    fs::write(
+        &basalt_cfg_path,
+        json!({
+            "version": 2,
+            "server": { "host": "127.0.0.1", "port": 8080, "lazy": true },
+            "engine": { "resident-experts": true },
+            "models": [
+                {
+                    "alias": "qwen4-35b-nvfp4",
+                    "model": "../models/Qwen4-35B-A3B-NVFP4.basalt",
+                    "kv": "int8"
+                }
+            ]
+        })
+        .to_string(),
+    )
+    .unwrap();
+
+    let cfg_info = validate_basalt_config(&basalt_cfg_path).unwrap();
+    assert_eq!(cfg_info.primary_model_name, "qwen4-35b-nvfp4");
+    assert_eq!(cfg_info.model_count, 1);
+    assert!(cfg_info.lazy);
+    assert!(cfg_info.total_size_bytes >= 64 * 1024);
+
+    let bad_cfg_v1 = tmp.path().join("basalt_v1.json");
+    fs::write(&bad_cfg_v1, json!({ "version": 1, "models": [] }).to_string()).unwrap();
+    assert_user_err(validate_basalt_config(&bad_cfg_v1), "version: 2");
+
+    let basalt_layout = locate_basalt_installation(&basalt_root).unwrap();
+    assert!(basalt_layout.exe_path.ends_with("basalt.exe"));
+    assert!(basalt_layout.venv_python.is_some());
+    assert!(locate_basalt_installation(&basalt_root.join("bin").join("basalt.exe")).is_ok());
+    assert!(locate_basalt_installation(&basalt_cfg_path).is_ok());
+
+    let basalt_info = describe_external_basalt(&basalt_root, "", false).unwrap();
+    assert!(basalt_info.has_local_cuda13_dlls);
+    assert!(basalt_info.python_ready);
+    assert!(basalt_info.python_path.contains(".venv"));
+
+    // 扫描 Basalt 目录与相邻 models 目录（自动过滤 v1 和坏文件）
+    let scanned_basalt = scan_basalt_models(&[basalt_root.clone(), models_dir.clone()]);
+    assert_eq!(scanned_basalt.len(), 2);
+    assert!(scanned_basalt.iter().any(|m| m.format == LocalModelFormat::BasaltPack));
+    assert!(scanned_basalt.iter().any(|m| m.format == LocalModelFormat::BasaltConfig));
+
+    // 3. 构造 Strata 目录与 Profile（strata-*.json）
+    let strata_root = llm_root.join("strata");
+    fs::create_dir_all(strata_root.join("engine")).unwrap();
+    fs::create_dir_all(strata_root.join("terminal").join("serve")).unwrap();
+    fs::create_dir_all(strata_root.join("terminal").join(".venv").join("Scripts")).unwrap();
+    fs::write(strata_root.join("engine").join("strata.exe"), b"MZ").unwrap();
+    fs::write(strata_root.join("engine").join("ggml-cuda.dll"), b"dll").unwrap();
+    fs::write(
+        strata_root.join("terminal").join("serve").join("server.py"),
+        b"# strata server",
+    )
+    .unwrap();
+    fs::write(
+        strata_root
+            .join("terminal")
+            .join(".venv")
+            .join("Scripts")
+            .join("python.exe"),
+        b"MZ",
+    )
+    .unwrap();
+
+    let dummy_pack = strata_root.join("qwen4-pack.bin");
+    fs::write(&dummy_pack, vec![1u8; 4096]).unwrap();
+    let strata_profile_path = strata_root.join("strata-qwen4-iq2.json");
+    fs::write(
+        &strata_profile_path,
+        json!({
+            "exe": "engine/strata.exe",
+            "model_name": "qwen4-strata-iq2",
+            "port": 8080,
+            "args": ["--pack", "qwen4-pack.bin", "--vram-elastic"]
+        })
+        .to_string(),
+    )
+    .unwrap();
+
+    let profile_info = validate_strata_profile(&strata_profile_path).unwrap();
+    assert_eq!(profile_info.model_name, "qwen4-strata-iq2");
+    assert_eq!(profile_info.estimated_size_bytes, 4096);
+    assert_user_err(validate_strata_profile(&basalt_cfg_path), "Basalt");
+
+    let strata_layout = locate_strata_installation(&strata_root).unwrap();
+    assert!(!strata_layout.uses_strata_cli);
+    assert!(strata_layout.engine_exe.is_some());
+    assert!(strata_layout.venv_python.is_some());
+
+    let strata_info = describe_external_strata(&strata_root, "", false).unwrap();
+    assert_eq!(strata_info.backend, RuntimeBackend::Cuda);
+    assert!(strata_info.python_ready);
+    assert!(strata_info.python_path.contains("terminal"));
+
+    let scanned_strata = scan_strata_profiles(&[strata_root.clone()]);
+    assert!(
+        scanned_strata
+            .iter()
+            .any(|m| m.format == LocalModelFormat::StrataProfile && m.api_model_name == "qwen4-strata-iq2")
+    );
+
+    // 4. 仅探测同级目录自动发现（不扫描全盘）
+    let detected_basalt = auto_detect_external_engine(LocalEngineKind::Basalt, &[llm_root.clone()]);
+    assert!(detected_basalt.is_some_and(|p| p.ends_with("basalt.exe")));
+    let detected_strata = auto_detect_external_engine(LocalEngineKind::Strata, &[llm_root.clone()]);
+    assert!(detected_strata.is_some_and(|p| p.ends_with("strata")));
+
+    // 5. 拖放识别覆盖 Basalt / Strata 文件与目录
+    assert!(matches!(
+        inspect_dropped_path(&good_basalt.to_string_lossy(), None).unwrap(),
+        DroppedItem::BasaltModel { .. }
+    ));
+    assert!(matches!(
+        inspect_dropped_path(&basalt_cfg_path.to_string_lossy(), None).unwrap(),
+        DroppedItem::BasaltConfig { .. }
+    ));
+    assert!(matches!(
+        inspect_dropped_path(&basalt_root.to_string_lossy(), None).unwrap(),
+        DroppedItem::BasaltEngine { .. }
+    ));
+    assert!(matches!(
+        inspect_dropped_path(&strata_root.to_string_lossy(), None).unwrap(),
+        DroppedItem::StrataEngine { .. }
+    ));
+    assert!(matches!(
+        inspect_dropped_path(&strata_profile_path.to_string_lossy(), None).unwrap(),
+        DroppedItem::StrataProfile { .. }
+    ));
+
+    // 6. 旧版 local_model.json 缺新字段时向后兼容，且各引擎 inspect_runtime 正确分派
+    let legacy_json = json!({
+        "enabled": true,
+        "backend": "vulkan",
+        "port": 18321,
+        "custom_models": [
+            {
+                "id": "custom-manual-123",
+                "name": "Legacy GGUF",
+                "path": "C:\\models\\test.gguf",
+                "size_bytes": 123456,
+                "source": "manual"
+            }
+        ]
+    });
+    let mut loaded: LocalModelSettings = serde_json::from_value(legacy_json).unwrap();
+    assert_eq!(loaded.engine, LocalEngineKind::LlamaCpp);
+    assert_eq!(loaded.basalt_kv_cache, BasaltKvCache::Auto);
+    assert_eq!(loaded.custom_models[0].format, LocalModelFormat::Gguf);
+
+    loaded.engine = LocalEngineKind::Basalt;
+    loaded.basalt_server_path = basalt_root.to_string_lossy().to_string();
+    loaded.normalize(&paths).unwrap();
+    assert!(loaded.basalt_server_path.ends_with("basalt.exe"));
+    let rt_basalt = inspect_runtime(&loaded);
+    assert!(rt_basalt.installed);
+    assert_eq!(rt_basalt.engine, LocalEngineKind::Basalt);
+    assert!(rt_basalt.python_ready);
+
+    loaded.engine = LocalEngineKind::Strata;
+    loaded.strata_server_path = strata_root.to_string_lossy().to_string();
+    loaded.normalize(&paths).unwrap();
+    let rt_strata = inspect_runtime(&loaded);
+    assert!(rt_strata.installed);
+    assert_eq!(rt_strata.engine, LocalEngineKind::Strata);
+    assert!(rt_strata.python_ready);
+
+    // 7. 网关请求体按引擎适配：Basalt & Strata 改写 model、使用 repetition_penalty、关闭 thinking 并升级 json_schema
+    let raw_req = serde_json::to_vec(&json!({
+        "model": LOCAL_MODEL_ID,
+        "messages": [
+            { "role": "system", "content": "Return JSON with {\"translations\":[...]}" },
+            { "role": "user", "content": "{\"texts\":[\"Hello\"]}" }
+        ],
+        "response_format": { "type": "json_object" },
+        "thinking": { "type": "disabled" }
+    }))
+    .unwrap();
+
+    let basalt_payload: Value = serde_json::from_slice(
+        &prepare_local_chat_payload_for_engine(
+            &raw_req,
+            LocalEngineKind::Basalt,
+            "qwen4-35b-nvfp4",
+            true,
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(basalt_payload["model"], "qwen4-35b-nvfp4");
+    assert_eq!(basalt_payload["enable_thinking"], Value::Bool(false));
+    assert_eq!(
+        basalt_payload["chat_template_kwargs"]["enable_thinking"],
+        Value::Bool(false)
+    );
+    assert!(basalt_payload.get("repeat_penalty").is_none());
+    assert!(basalt_payload["repetition_penalty"].as_f64().unwrap() > 1.0);
+    assert_eq!(basalt_payload["response_format"]["type"], "json_schema");
+
+    let strata_payload: Value = serde_json::from_slice(
+        &prepare_local_chat_payload_for_engine(
+            &raw_req,
+            LocalEngineKind::Strata,
+            "qwen4-strata-iq2",
+            true,
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(strata_payload["model"], "qwen4-strata-iq2");
+    assert!(strata_payload.get("repeat_penalty").is_none());
+    assert!(strata_payload["repetition_penalty"].as_f64().unwrap() > 1.0);
+    assert_eq!(
+        strata_payload["chat_template_kwargs"]["enable_thinking"],
+        Value::Bool(false)
+    );
+    assert_eq!(strata_payload["response_format"]["type"], "json_schema");
+
+    // 8. Blackwell 显卡识别辅助检查
+    let make_gpu_hw = |vendor: &str, name: &str| HardwareInfo {
+        cpu_name: "CPU".into(),
+        cpu_threads: 8,
+        total_ram_mb: 32768,
+        avail_ram_mb: 16384,
+        gpus: vec![GpuInfo {
+            name: name.into(),
+            vendor: vendor.into(),
+            vram_mb: 16384,
+            shared_mem_mb: 16384,
+        }],
+        primary_gpu: None,
+    };
+    assert!(has_likely_blackwell_gpu(&make_gpu_hw(
+        "NVIDIA",
+        "NVIDIA GeForce RTX 5090"
+    )));
+    assert!(!has_likely_blackwell_gpu(&make_gpu_hw(
+        "NVIDIA",
+        "NVIDIA GeForce RTX 4090"
+    )));
+    assert!(!has_likely_blackwell_gpu(&make_gpu_hw(
+        "AMD",
+        "AMD Radeon RX 7900 XTX"
+    )));
+
+    // 9. Strata 仅含 terminal/strata.py（无 server.py）时自动回退 CLI 模式；引擎与模型格式错配时清晰拒绝
+    let strata_cli_root = tmp.path().join("StrataCliOnly");
+    fs::create_dir_all(strata_cli_root.join("terminal")).unwrap();
+    fs::write(strata_cli_root.join("terminal").join("strata.py"), b"# cli").unwrap();
+    let cli_layout = locate_strata_installation(&strata_cli_root).unwrap();
+    assert!(cli_layout.uses_strata_cli);
+
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    rt.block_on(async {
+        use renpy_translator_core::local_model::CustomLocalModel;
+        use renpy_translator_core::local_model::catalog::fallback_local_catalog;
+        use renpy_translator_core::local_model::gateway::LocalModelManager;
+
+        let probe = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let free_port = probe.local_addr().unwrap().port();
+        drop(probe);
+
+        let mut mismatch_cfg = LocalModelSettings::with_defaults(&paths);
+        mismatch_cfg.enabled = true;
+        mismatch_cfg.port = free_port;
+        mismatch_cfg.engine = LocalEngineKind::Basalt;
+        mismatch_cfg.basalt_server_path = basalt_root.to_string_lossy().to_string();
+        mismatch_cfg.active_model_id = "custom-strata-only".to_string();
+        mismatch_cfg.custom_models.push(CustomLocalModel {
+            id: "custom-strata-only".into(),
+            name: "Strata Profile".into(),
+            path: strata_profile_path.to_string_lossy().to_string(),
+            size_bytes: 0,
+            source: "strata".into(),
+            disable_thinking: true,
+            format: LocalModelFormat::StrataProfile,
+            api_model_name: "qwen4-strata-iq2".into(),
+        });
+        mismatch_cfg.normalize(&paths).unwrap();
+
+        let mgr = LocalModelManager::new(
+            mismatch_cfg.clone(),
+            fallback_local_catalog(),
+            paths.default_local_models_dir(),
+        );
+        mgr.apply_settings(mismatch_cfg).await.unwrap();
+        let err = mgr.start_model().await.unwrap_err();
+        assert!(err.explain().contains("Strata"), "unexpected err: {}", err.explain());
+        mgr.shutdown_sync();
+    });
+}

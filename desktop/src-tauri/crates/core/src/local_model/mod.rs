@@ -29,6 +29,105 @@ pub const DEFAULT_IDLE_UNLOAD_MINUTES: u64 = 30;
 /// 翻译场景单批默认 4096 上下文，兼顾 8 条批翻与低显存占用。
 pub const DEFAULT_LOCAL_CTX_SIZE: u32 = 4096;
 
+/// 本地推理引擎类型：默认 llama.cpp（通用 GGUF），可选接入本机已有 Basalt 或 Strata。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum LocalEngineKind {
+    #[default]
+    #[serde(rename = "llama_cpp", alias = "llamacpp")]
+    LlamaCpp,
+    Basalt,
+    Strata,
+}
+
+impl LocalEngineKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::LlamaCpp => "llama_cpp",
+            Self::Basalt => "basalt",
+            Self::Strata => "strata",
+        }
+    }
+
+    pub fn display_name(self) -> &'static str {
+        match self {
+            Self::LlamaCpp => "llama.cpp（通用 GGUF）",
+            Self::Basalt => "Basalt（Blackwell · MoE）",
+            Self::Strata => "Strata（多硬件 · MoE 分层）",
+        }
+    }
+
+    pub fn short_name(self) -> &'static str {
+        match self {
+            Self::LlamaCpp => "llama.cpp",
+            Self::Basalt => "Basalt",
+            Self::Strata => "Strata",
+        }
+    }
+
+    pub fn log_tag(self) -> &'static str {
+        match self {
+            Self::LlamaCpp => "llama-server",
+            Self::Basalt => "basalt",
+            Self::Strata => "strata",
+        }
+    }
+}
+
+/// 本地自定义模型条目格式：用于按当前引擎过滤并决定启动方式。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum LocalModelFormat {
+    #[default]
+    Gguf,
+    BasaltPack,
+    BasaltConfig,
+    StrataProfile,
+}
+
+impl LocalModelFormat {
+    pub fn engine(self) -> LocalEngineKind {
+        match self {
+            Self::Gguf => LocalEngineKind::LlamaCpp,
+            Self::BasaltPack | Self::BasaltConfig => LocalEngineKind::Basalt,
+            Self::StrataProfile => LocalEngineKind::Strata,
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Gguf => "GGUF",
+            Self::BasaltPack => ".basalt 包",
+            Self::BasaltConfig => "basalt_config.json",
+            Self::StrataProfile => "Strata Profile",
+        }
+    }
+}
+
+/// Basalt 单文件模式下的 KV 缓存精度（默认 auto 不传 --kv，避免与不同模型族支持的精度冲突）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum BasaltKvCache {
+    #[default]
+    Auto,
+    Fp16,
+    Int8,
+    Fp8,
+    Nvfp4,
+}
+
+impl BasaltKvCache {
+    pub fn cli_value(self) -> Option<&'static str> {
+        match self {
+            Self::Auto => None,
+            Self::Fp16 => Some("fp16"),
+            Self::Int8 => Some("int8"),
+            Self::Fp8 => Some("fp8"),
+            Self::Nvfp4 => Some("nvfp4"),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "lowercase")]
 pub enum RuntimeBackend {
@@ -79,10 +178,15 @@ pub struct CustomLocalModel {
     pub name: String,
     pub path: String,
     pub size_bytes: u64,
-    /// 来源标签：manual / ollama / lmstudio / folder
+    /// 来源标签：manual / ollama / lmstudio / llamacpp / basalt / strata / folder
     pub source: String,
     #[serde(default = "default_true")]
     pub disable_thinking: bool,
+    #[serde(default)]
+    pub format: LocalModelFormat,
+    /// 引擎侧注册的模型名称/别名（用于多模型配置或严格校验 model 字段的上游路由）。
+    #[serde(default)]
+    pub api_model_name: String,
 }
 
 fn default_true() -> bool {
@@ -113,6 +217,9 @@ fn default_gpu_layers() -> i32 {
 pub struct LocalModelSettings {
     #[serde(default)]
     pub enabled: bool,
+    /// 当前启用的本地推理引擎（默认 llama.cpp，兼容旧版配置）。
+    #[serde(default)]
+    pub engine: LocalEngineKind,
     #[serde(default)]
     pub backend: RuntimeBackend,
     #[serde(default = "default_port")]
@@ -127,6 +234,25 @@ pub struct LocalModelSettings {
     /// 接入已有 llama.cpp 时读取到的版本说明，仅用于界面展示，不参与运行。
     #[serde(default)]
     pub custom_server_version: String,
+    /// 已接入的本机 Basalt 路径（basalt.exe 或根目录，仅探测不主动安装）。
+    #[serde(default)]
+    pub basalt_server_path: String,
+    #[serde(default)]
+    pub basalt_server_version: String,
+    /// 可选覆盖 Basalt Python 解释器路径；为空时自动优先使用 Basalt 目录下的 .venv。
+    #[serde(default)]
+    pub basalt_python_path: String,
+    /// Basalt 启动单个 .basalt 模型时的 KV 缓存精度（默认 Auto，由模型自带默认决定）。
+    #[serde(default)]
+    pub basalt_kv_cache: BasaltKvCache,
+    /// 已接入的本机 Strata 根目录（仅探测不主动安装）。
+    #[serde(default)]
+    pub strata_server_path: String,
+    #[serde(default)]
+    pub strata_server_version: String,
+    /// 可选覆盖 Strata Python 解释器路径；为空时自动优先使用 Strata 的 terminal/.venv。
+    #[serde(default)]
+    pub strata_python_path: String,
     #[serde(default)]
     pub download_source: DownloadSource,
     #[serde(default)]
@@ -156,6 +282,7 @@ impl LocalModelSettings {
     pub fn with_defaults(paths: &AppPaths) -> Self {
         Self {
             enabled: false,
+            engine: LocalEngineKind::LlamaCpp,
             backend: RuntimeBackend::Vulkan,
             port: DEFAULT_LOCAL_PORT,
             models_dir: paths.default_local_models_dir().to_string_lossy().to_string(),
@@ -165,6 +292,13 @@ impl LocalModelSettings {
                 .to_string(),
             custom_server_path: String::new(),
             custom_server_version: String::new(),
+            basalt_server_path: String::new(),
+            basalt_server_version: String::new(),
+            basalt_python_path: String::new(),
+            basalt_kv_cache: BasaltKvCache::Auto,
+            strata_server_path: String::new(),
+            strata_server_version: String::new(),
+            strata_python_path: String::new(),
             download_source: DownloadSource::Mirror,
             active_model_id: String::new(),
             custom_models: Vec::new(),
@@ -219,6 +353,36 @@ impl LocalModelSettings {
             }
         }
 
+        self.basalt_server_path = self.basalt_server_path.trim().trim_matches('"').to_string();
+        if self.basalt_server_path.is_empty() {
+            self.basalt_server_version.clear();
+        } else {
+            let raw = Path::new(&self.basalt_server_path);
+            if let Ok(layout) = external::locate_basalt_installation(raw) {
+                self.basalt_server_path = layout.exe_path.to_string_lossy().to_string();
+            } else {
+                let norm = normalize_absolute(raw)?;
+                no_links(&norm)?;
+                self.basalt_server_path = trim_trailing_sep(&norm).to_string_lossy().to_string();
+            }
+        }
+        self.basalt_python_path = normalize_optional_path(&self.basalt_python_path)?;
+
+        self.strata_server_path = self.strata_server_path.trim().trim_matches('"').to_string();
+        if self.strata_server_path.is_empty() {
+            self.strata_server_version.clear();
+        } else {
+            let raw = Path::new(&self.strata_server_path);
+            if let Ok(layout) = external::locate_strata_installation(raw) {
+                self.strata_server_path = layout.root_dir.to_string_lossy().to_string();
+            } else {
+                let norm = normalize_absolute(raw)?;
+                no_links(&norm)?;
+                self.strata_server_path = trim_trailing_sep(&norm).to_string_lossy().to_string();
+            }
+        }
+        self.strata_python_path = normalize_optional_path(&self.strata_python_path)?;
+
         // 清理并去重自定义模型记录，拦截符号链接路径。
         let mut seen_custom = std::collections::HashSet::<String>::new();
         let mut cleaned_custom = Vec::with_capacity(self.custom_models.len());
@@ -227,6 +391,7 @@ impl LocalModelSettings {
             item.name = item.name.trim().to_string();
             item.path = item.path.trim().trim_matches('"').to_string();
             item.source = item.source.trim().to_ascii_lowercase();
+            item.api_model_name = item.api_model_name.trim().to_string();
             if item.id.is_empty() || item.path.is_empty() {
                 continue;
             }
@@ -246,11 +411,12 @@ impl LocalModelSettings {
             }
             if !matches!(
                 item.source.as_str(),
-                "manual" | "folder" | "ollama" | "lmstudio" | "llamacpp"
+                "manual" | "folder" | "ollama" | "lmstudio" | "llamacpp" | "basalt" | "strata"
             ) {
                 item.source = "manual".to_string();
             }
-            if seen_custom.insert(item.path.to_ascii_lowercase()) {
+            let dedup_key = format!("{}|{}", item.format.label(), item.path.to_ascii_lowercase());
+            if seen_custom.insert(dedup_key) {
                 cleaned_custom.push(item);
             }
         }
@@ -258,7 +424,8 @@ impl LocalModelSettings {
 
         self.unload_after_game_exit_secs = self.unload_after_game_exit_secs.clamp(10, 3600);
         self.idle_unload_minutes = self.idle_unload_minutes.clamp(1, 720);
-        self.ctx_size = self.ctx_size.clamp(1024, 32768);
+        // Basalt/Strata 常用于大上下文模型（如 131072 / 262144），放宽上限同时保留默认 4096。
+        self.ctx_size = self.ctx_size.clamp(1024, 262_144);
         self.gpu_layers = self.gpu_layers.clamp(-1, 200);
         Ok(())
     }
@@ -320,10 +487,20 @@ pub fn load_settings(paths: &AppPaths) -> LocalModelSettings {
     }
     loaded.unload_after_game_exit_secs = loaded.unload_after_game_exit_secs.clamp(10, 3600);
     loaded.idle_unload_minutes = loaded.idle_unload_minutes.clamp(1, 720);
-    loaded.ctx_size = loaded.ctx_size.clamp(1024, 32768);
+    loaded.ctx_size = loaded.ctx_size.clamp(1024, 262_144);
     loaded.gpu_layers = loaded.gpu_layers.clamp(-1, 200);
     defaults = loaded;
     defaults
+}
+
+fn normalize_optional_path(raw: &str) -> CoreResult<String> {
+    let trimmed = raw.trim().trim_matches('"');
+    if trimmed.is_empty() {
+        return Ok(String::new());
+    }
+    let norm = normalize_absolute(Path::new(trimmed))?;
+    no_links(&norm)?;
+    Ok(trim_trailing_sep(&norm).to_string_lossy().to_string())
 }
 
 pub fn save_settings(paths: &AppPaths, settings: &LocalModelSettings) -> CoreResult<()> {
@@ -507,12 +684,306 @@ impl PresetModelPaths {
     }
 }
 
-/// 根据文件名粗略判断是否为需要关闭思考输出的模型家族（如 Qwen3 / Qwen3.5 / DeepSeek-R1）。
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct BasaltFileInfo {
+    pub path: String,
+    pub size_bytes: u64,
+    pub version: u32,
+}
+
+/// 校验 `.basalt` 模型包：禁止符号链接，核对 64 KiB 文件头、`BASALTMF` 魔数与 v2 版本号。
+pub fn validate_basalt_file(raw_path: &Path) -> CoreResult<BasaltFileInfo> {
+    const BASALT_HEADER_BYTES: u64 = 64 * 1024;
+    let abs = normalize_absolute(raw_path)
+        .map_err(|_| CoreError::user("所选 .basalt 模型路径无效，请重新选择。"))?;
+    no_links(&abs)?;
+    if !abs.is_file() {
+        return Err(CoreError::user("所选 .basalt 模型文件不存在。"));
+    }
+    let meta = fs::metadata(&abs)?;
+    if meta.len() < BASALT_HEADER_BYTES {
+        return Err(CoreError::user(
+            "所选文件体积过小（不足 64 KiB 文件头），不是有效的 .basalt 模型包。",
+        ));
+    }
+    let mut file = File::open(&abs)?;
+    let mut header = [0u8; 16];
+    file.read_exact(&mut header)
+        .map_err(|_| CoreError::user("无法读取 .basalt 文件头，请检查文件权限或完整性。"))?;
+    if &header[0..8] != b"BASALTMF" {
+        return Err(CoreError::user(
+            "该文件不是有效的 .basalt 模型包（文件头魔数不是 BASALTMF）。",
+        ));
+    }
+    let version = u32::from_le_bytes([header[8], header[9], header[10], header[11]]);
+    if version == 1 {
+        return Err(CoreError::user(
+            "该 .basalt 模型包为旧版 v1 格式，当前 Basalt 仅支持 v2；请先使用 Basalt 的 tools/migrations/basalt_v1_to_v2.py 迁移。",
+        ));
+    }
+    if version != 2 {
+        return Err(CoreError::user(format!(
+            "不支持的 .basalt 文件格式版本（v{version}），当前需要 v2。"
+        )));
+    }
+    Ok(BasaltFileInfo {
+        path: abs.to_string_lossy().to_string(),
+        size_bytes: meta.len(),
+        version,
+    })
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct BasaltConfigInfo {
+    pub path: String,
+    pub display_name: String,
+    pub primary_model_name: String,
+    pub model_count: usize,
+    pub total_size_bytes: u64,
+    pub lazy: bool,
+}
+
+/// 校验 Basalt v2 配置文件（`basalt_config.json`）：仅做只读解析与安全检查，绝不修改原文件。
+pub fn validate_basalt_config(raw_path: &Path) -> CoreResult<BasaltConfigInfo> {
+    const MAX_CONFIG_BYTES: u64 = 1024 * 1024;
+    let abs = normalize_absolute(raw_path)
+        .map_err(|_| CoreError::user("所选 basalt_config.json 路径无效，请重新选择。"))?;
+    no_links(&abs)?;
+    if !abs.is_file() {
+        return Err(CoreError::user("所选 basalt_config.json 不存在。"));
+    }
+    let meta = fs::metadata(&abs)?;
+    if meta.len() == 0 || meta.len() > MAX_CONFIG_BYTES {
+        return Err(CoreError::user("所选 Basalt 配置文件体积异常。"));
+    }
+    let text = fs::read_to_string(&abs)
+        .map_err(|_| CoreError::user("无法读取 basalt_config.json（需为 UTF-8 文本）。"))?;
+    let clean = text.strip_prefix('\u{feff}').unwrap_or(&text);
+    let val: serde_json::Value = serde_json::from_str(clean)
+        .map_err(|e| CoreError::user(format!("basalt_config.json 格式错误（第 {} 行）。", e.line())))?;
+    let Some(root) = val.as_object() else {
+        return Err(CoreError::user("basalt_config.json 顶层必须是 JSON 对象。"));
+    };
+
+    if let Some(v) = root.get("version") {
+        if v.as_i64() != Some(2) {
+            return Err(CoreError::user(
+                "Basalt 配置文件需要 version: 2（请先用 Basalt 的 config_v1_to_v2.py 升级旧配置）。",
+            ));
+        }
+    }
+    // 允许的顶层键与 Basalt serve/config.py 对齐，防止误把普通 JSON 识别为 basalt_config.json。
+    for key in root.keys() {
+        if !matches!(key.as_str(), "version" | "server" | "engine" | "models") {
+            return Err(CoreError::user(format!(
+                "所选 JSON 包含非 Basalt 配置字段「{key}」，不是有效的 basalt_config.json。"
+            )));
+        }
+    }
+    let Some(models) = root.get("models").and_then(serde_json::Value::as_array) else {
+        return Err(CoreError::user(
+            "basalt_config.json 缺少有效的 models 列表。",
+        ));
+    };
+    if models.is_empty() {
+        return Err(CoreError::user("basalt_config.json 的 models 列表不能为空。"));
+    }
+
+    let config_dir = abs.parent().unwrap_or_else(|| Path::new("."));
+    let mut first_api_name = String::new();
+    let mut total_size: u64 = 0;
+
+    for (idx, entry) in models.iter().enumerate() {
+        let Some(obj) = entry.as_object() else {
+            return Err(CoreError::user(format!(
+                "basalt_config.json 的 models[{idx}] 必须是对象。"
+            )));
+        };
+        let Some(model_raw) = obj.get("model").and_then(serde_json::Value::as_str) else {
+            return Err(CoreError::user(format!(
+                "basalt_config.json 的 models[{idx}] 缺少 model 路径。"
+            )));
+        };
+        let model_raw = model_raw.trim();
+        if model_raw.is_empty() {
+            return Err(CoreError::user(format!(
+                "basalt_config.json 的 models[{idx}].model 不能为空。"
+            )));
+        }
+        let resolved = if Path::new(model_raw).is_absolute() {
+            PathBuf::from(model_raw)
+        } else {
+            config_dir.join(model_raw)
+        };
+        if resolved.is_file() && no_links(&resolved).is_ok() {
+            total_size = total_size.saturating_add(fs::metadata(&resolved).map(|m| m.len()).unwrap_or(0));
+        }
+        if idx == 0 {
+            let alias = obj
+                .get("alias")
+                .and_then(serde_json::Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string);
+            let file_name = Path::new(model_raw)
+                .file_name()
+                .and_then(|s| s.to_str())
+                .unwrap_or(model_raw)
+                .to_string();
+            first_api_name = alias.unwrap_or(file_name);
+        }
+    }
+
+    let lazy = root
+        .get("server")
+        .and_then(serde_json::Value::as_object)
+        .and_then(|s| s.get("lazy"))
+        .and_then(serde_json::Value::as_bool)
+        .unwrap_or(false);
+
+    let cfg_stem = abs
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("basalt_config");
+    let display_name = if models.len() > 1 {
+        format!("{first_api_name} 等 {} 个模型（{cfg_stem}）", models.len())
+    } else if !first_api_name.is_empty() {
+        format!("{first_api_name}（{cfg_stem}）")
+    } else {
+        cfg_stem.to_string()
+    };
+
+    Ok(BasaltConfigInfo {
+        path: abs.to_string_lossy().to_string(),
+        display_name,
+        primary_model_name: first_api_name,
+        model_count: models.len(),
+        total_size_bytes: total_size,
+        lazy,
+    })
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct StrataProfileInfo {
+    pub path: String,
+    pub display_name: String,
+    pub model_name: String,
+    pub estimated_size_bytes: u64,
+}
+
+/// 校验 Strata 运行配置 Profile（`strata-*.json`）：识别 `model_name`、`exe` / `args` / `pack` 等核心字段。
+pub fn validate_strata_profile(raw_path: &Path) -> CoreResult<StrataProfileInfo> {
+    const MAX_PROFILE_BYTES: u64 = 1024 * 1024;
+    let abs = normalize_absolute(raw_path)
+        .map_err(|_| CoreError::user("所选 Strata Profile 路径无效，请重新选择。"))?;
+    no_links(&abs)?;
+    if !abs.is_file() {
+        return Err(CoreError::user("所选 Strata Profile 文件不存在。"));
+    }
+    let meta = fs::metadata(&abs)?;
+    if meta.len() == 0 || meta.len() > MAX_PROFILE_BYTES {
+        return Err(CoreError::user("所选 Strata Profile 文件体积异常。"));
+    }
+    let text = fs::read_to_string(&abs)
+        .map_err(|_| CoreError::user("无法读取 Strata Profile（需为 UTF-8 JSON）。"))?;
+    let clean = text.strip_prefix('\u{feff}').unwrap_or(&text);
+    let val: serde_json::Value = serde_json::from_str(clean)
+        .map_err(|e| CoreError::user(format!("Strata Profile JSON 格式错误（第 {} 行）。", e.line())))?;
+    let Some(root) = val.as_object() else {
+        return Err(CoreError::user("Strata Profile 顶层必须是 JSON 对象。"));
+    };
+
+    // 避免把 basalt_config.json 或普通配置误判为 Strata Profile。
+    if root.get("models").is_some_and(serde_json::Value::is_array) && root.get("args").is_none() && root.get("exe").is_none() {
+        return Err(CoreError::user(
+            "所选文件看起来是 Basalt 配置文件，不是 Strata Profile（strata-*.json）。",
+        ));
+    }
+
+    let has_args = root.get("args").is_some_and(serde_json::Value::is_array);
+    let has_exe = root
+        .get("exe")
+        .and_then(serde_json::Value::as_str)
+        .is_some_and(|s| !s.trim().is_empty());
+    let has_model_field = ["model_name", "model", "pack", "gguf", "profile"]
+        .iter()
+        .any(|k| root.get(*k).and_then(serde_json::Value::as_str).is_some_and(|s| !s.trim().is_empty()));
+
+    if !has_args && !has_exe && !has_model_field {
+        return Err(CoreError::user(
+            "所选 JSON 缺少 Strata Profile 必要字段（如 exe / args / model_name）。",
+        ));
+    }
+
+    let stem = abs
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("strata-profile")
+        .to_string();
+    let model_name = root
+        .get("model_name")
+        .or_else(|| root.get("alias"))
+        .or_else(|| root.get("name"))
+        .and_then(serde_json::Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .unwrap_or_else(|| stem.trim_start_matches("strata-").to_string());
+
+    // 尽力估算 Profile 引用到的模型文件总大小（仅用于信息展示，找不到时置 0 不阻断）。
+    let profile_dir = abs.parent().unwrap_or_else(|| Path::new("."));
+    let mut est_size = 0u64;
+    if let Some(args) = root.get("args").and_then(serde_json::Value::as_array) {
+        let mut seen = std::collections::HashSet::<String>::new();
+        for arg in args.iter().filter_map(serde_json::Value::as_str) {
+            let trimmed = arg.trim();
+            if trimmed.is_empty() || trimmed.starts_with('-') {
+                continue;
+            }
+            let p = if Path::new(trimmed).is_absolute() {
+                PathBuf::from(trimmed)
+            } else {
+                profile_dir.join(trimmed)
+            };
+            if p.is_file() && no_links(&p).is_ok() {
+                let key = p.to_string_lossy().to_ascii_lowercase();
+                if seen.insert(key) {
+                    est_size = est_size.saturating_add(fs::metadata(&p).map(|m| m.len()).unwrap_or(0));
+                }
+            }
+        }
+    }
+
+    let display_name = if model_name.eq_ignore_ascii_case(&stem) {
+        model_name.clone()
+    } else {
+        format!("{model_name}（{stem}）")
+    };
+
+    Ok(StrataProfileInfo {
+        path: abs.to_string_lossy().to_string(),
+        display_name,
+        model_name,
+        estimated_size_bytes: est_size,
+    })
+}
+
+/// 根据文件名粗略判断是否为需要关闭思考输出的模型家族（如 Qwen3 / Qwen3.5 / Qwen4 / DeepSeek / GLM / ERNIE）。
 pub fn should_disable_thinking_by_name(name_or_path: &str) -> bool {
     let lower = name_or_path.to_ascii_lowercase();
     lower.contains("qwen3")
         || lower.contains("qwen-3")
         || lower.contains("qwen4")
+        || lower.contains("qwen-4")
         || lower.contains("deepseek-r1")
+        || lower.contains("deepseek-v4")
+        || lower.contains("deepseek4")
+        || lower.contains("glm-5")
+        || lower.contains("glm5")
+        || lower.contains("ernie-5")
+        || lower.contains("ernie5")
+        || lower.contains("hy4")
+        || lower.contains("gemma-4")
+        || lower.contains("gemma4")
         || lower.contains("qwq")
 }

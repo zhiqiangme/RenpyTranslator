@@ -61,6 +61,15 @@ impl ChildJobObject {
         }
         ok != 0
     }
+
+    /// 显式终结作业对象内的整棵进程树（包含 Basalt/Strata 的 Python 封装层与其拉起的原生推理子进程），
+    /// 避免只杀直接子进程导致深层子进程残留占用显存。
+    pub fn terminate(&self) {
+        use windows_sys::Win32::System::JobObjects::TerminateJobObject;
+        unsafe {
+            TerminateJobObject(self.handle, 1);
+        }
+    }
 }
 
 #[cfg(windows)]
@@ -85,6 +94,8 @@ impl ChildJobObject {
     pub fn assign_pid(&self, _pid: u32) -> bool {
         true
     }
+
+    pub fn terminate(&self) {}
 }
 
 /// 获取指定 PID 进程的创建时间（用于防止 PID 复用导致把新进程误认为旧游戏进程）。

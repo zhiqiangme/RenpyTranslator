@@ -1,4 +1,4 @@
-//! 接入用户已有的 llama.cpp 安装目录（便携版、自行编译版均可），无需由软件下载引擎。
+//! 接入用户已有的本地推理引擎（llama.cpp / Basalt / Strata），仅探测本机已有安装，不主动下载或修改用户目录。
 
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -7,10 +7,10 @@ use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 
-use crate::fs_guard::{no_links, normalize_absolute};
+use crate::fs_guard::{no_links, normalize_absolute, trim_trailing_sep};
 use crate::{CoreError, CoreResult};
 
-use super::RuntimeBackend;
+use super::{LocalEngineKind, RuntimeBackend};
 
 const SERVER_EXE: &str = "llama-server.exe";
 /// 常见的自行编译输出子目录（相对用户选择的 llama.cpp 根目录），按优先级查找。
@@ -232,4 +232,688 @@ pub fn describe_external_llama(input: &Path, with_version: bool) -> CoreResult<E
         version,
         detected_dlls,
     })
+}
+
+// ─── Basalt（jesdga95/basalt）探测与环境检查 ─────────────────────────────────
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BasaltLayout {
+    pub root_dir: PathBuf,
+    pub exe_path: PathBuf,
+    pub serve_dir: PathBuf,
+    pub venv_python: Option<PathBuf>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ExternalBasaltInfo {
+    pub root_dir: String,
+    pub server_path: String,
+    pub version: String,
+    pub python_path: String,
+    pub python_ready: bool,
+    pub python_note: String,
+    pub has_local_cuda13_dlls: bool,
+}
+
+fn find_basalt_in_root(root: &Path) -> Option<BasaltLayout> {
+    if !root.is_dir() || no_links(root).is_err() {
+        return None;
+    }
+    let serve_dir = root.join("serve");
+    if !is_server_file(&serve_dir.join("server.py")) {
+        return None;
+    }
+    let exe_candidates = [
+        root.join("bin").join("basalt.exe"),
+        root.join("basalt.exe"),
+        root.join("build").join("bin").join("Release").join("basalt.exe"),
+        root.join("build").join("bin").join("basalt.exe"),
+        root.join("bin").join("Release").join("basalt.exe"),
+    ];
+    let exe_path = exe_candidates.into_iter().find(|p| is_server_file(p))?;
+    let venv_python = find_venv_python(root, &[".venv", "venv"]);
+    Some(BasaltLayout {
+        root_dir: trim_trailing_sep(root),
+        exe_path,
+        serve_dir,
+        venv_python,
+    })
+}
+
+/// 定位用户已有的 Basalt 安装目录：支持传入 Basalt 根目录、`bin/`、`basalt.exe` 或 `basalt_config.json`。
+pub fn locate_basalt_installation(input: &Path) -> CoreResult<BasaltLayout> {
+    let full = normalize_absolute(input)
+        .map_err(|_| CoreError::user("所选 Basalt 路径无效，请重新选择。"))?;
+    no_links(&full)?;
+
+    if full.is_file() {
+        let lower_name = full
+            .file_name()
+            .and_then(|s| s.to_str())
+            .map(|s| s.to_ascii_lowercase())
+            .unwrap_or_default();
+        if lower_name == "basalt.exe" {
+            let parent = full
+                .parent()
+                .ok_or_else(|| CoreError::user("无法确定 basalt.exe 所在目录。"))?;
+            if let Some(layout) = find_basalt_in_root(parent) {
+                return Ok(BasaltLayout {
+                    exe_path: full,
+                    ..layout
+                });
+            }
+            if let Some(grand) = parent.parent()
+                && let Some(layout) = find_basalt_in_root(grand)
+            {
+                return Ok(BasaltLayout {
+                    exe_path: full,
+                    ..layout
+                });
+            }
+            return Err(CoreError::user(
+                "找到了 basalt.exe，但同级或上级目录缺少 serve/server.py（Basalt 服务组件不完整）。",
+            ));
+        }
+        if lower_name.ends_with(".json") {
+            let parent = full
+                .parent()
+                .ok_or_else(|| CoreError::user("无法确定配置文件所在目录。"))?;
+            if let Some(layout) = find_basalt_in_root(parent) {
+                return Ok(layout);
+            }
+            if let Some(grand) = parent.parent()
+                && let Some(layout) = find_basalt_in_root(grand)
+            {
+                return Ok(layout);
+            }
+        }
+        return Err(CoreError::user(
+            "请选择 Basalt 所在文件夹，或直接选择其中的 bin\\basalt.exe。",
+        ));
+    }
+
+    if !full.is_dir() {
+        return Err(CoreError::user("所选 Basalt 路径不存在。"));
+    }
+
+    if let Some(layout) = find_basalt_in_root(&full) {
+        return Ok(layout);
+    }
+    // 支持用户误选了 basalt\bin 目录
+    if let Some(parent) = full.parent()
+        && let Some(layout) = find_basalt_in_root(parent)
+    {
+        return Ok(layout);
+    }
+    // 兜底向下搜索一层（兼容解压后多套一层 basalt-vX.Y.Z-windows-x64/ 的目录）
+    if let Ok(entries) = std::fs::read_dir(&full) {
+        let mut subdirs: Vec<PathBuf> = entries
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| p.is_dir() && no_links(p).is_ok())
+            .collect();
+        subdirs.sort();
+        for sub in subdirs {
+            if let Some(layout) = find_basalt_in_root(&sub) {
+                return Ok(layout);
+            }
+        }
+    }
+
+    Err(CoreError::user(
+        "在所选文件夹中没有找到有效的 Basalt 安装（需要 bin\\basalt.exe 与 serve\\server.py）。",
+    ))
+}
+
+pub fn describe_external_basalt(
+    input: &Path,
+    python_override: &str,
+    with_probe: bool,
+) -> CoreResult<ExternalBasaltInfo> {
+    let layout = locate_basalt_installation(input)?;
+    let bin_dir = layout.exe_path.parent().unwrap_or(&layout.root_dir);
+    let has_local_cuda13_dlls = bin_dir.join("cudart64_13.dll").is_file()
+        || bin_dir.join("cublas64_13.dll").is_file();
+
+    let (python_path, python_source) = resolve_python_executable(
+        python_override,
+        layout.venv_python.as_deref(),
+    )?;
+
+    let (python_ready, python_note) = match &python_path {
+        Some(py) => {
+            if with_probe {
+                probe_python_env(py, (3, 12), &["numpy", "jinja2"], python_source)
+            } else {
+                (true, format!("已定位 Python（{python_source}）"))
+            }
+        }
+        None => (
+            false,
+            "未检测到 Python 3.12+（请在 Basalt 目录创建 .venv 并安装 requirements.txt，或在下方指定 python.exe）".to_string(),
+        ),
+    };
+
+    let version = if with_probe {
+        probe_generic_version(&layout.exe_path, bin_dir)
+    } else {
+        String::new()
+    };
+
+    Ok(ExternalBasaltInfo {
+        root_dir: layout.root_dir.to_string_lossy().to_string(),
+        server_path: layout.exe_path.to_string_lossy().to_string(),
+        version,
+        python_path: python_path
+            .map(|p| p.to_string_lossy().to_string())
+            .unwrap_or_default(),
+        python_ready,
+        python_note,
+        has_local_cuda13_dlls,
+    })
+}
+
+// ─── Strata（Niko1221/Strata）探测与环境检查 ─────────────────────────────────
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StrataLayout {
+    pub root_dir: PathBuf,
+    pub server_script: PathBuf,
+    /// true 表示通过 `strata.py serve --profile ...` 启动；false 表示通过 `server.py --config ...` 启动。
+    pub uses_strata_cli: bool,
+    pub engine_exe: Option<PathBuf>,
+    pub venv_python: Option<PathBuf>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ExternalStrataInfo {
+    pub root_dir: String,
+    pub server_script: String,
+    pub engine_exe: String,
+    pub backend: RuntimeBackend,
+    pub version: String,
+    pub python_path: String,
+    pub python_ready: bool,
+    pub python_note: String,
+}
+
+fn find_strata_engine_exe(root: &Path) -> Option<PathBuf> {
+    let direct_candidates = [
+        root.join("engine").join("strata.exe"),
+        root.join("bin").join("strata.exe"),
+        root.join("strata.exe"),
+        root.join("engine").join("build").join("Release").join("strata.exe"),
+    ];
+    for cand in direct_candidates {
+        if is_server_file(&cand) {
+            return Some(cand);
+        }
+    }
+    // 兼容桌面端组件目录（如 %LOCALAPPDATA%\Strata\components\<ver>\strata.exe）
+    let components = root.join("components");
+    if components.is_dir() && no_links(&components).is_ok() {
+        if let Ok(entries) = std::fs::read_dir(&components) {
+            let mut subdirs: Vec<PathBuf> = entries
+                .flatten()
+                .map(|e| e.path())
+                .filter(|p| p.is_dir() && no_links(p).is_ok())
+                .collect();
+            subdirs.sort();
+            subdirs.reverse();
+            for sub in subdirs {
+                for cand in [sub.join("strata.exe"), sub.join("engine").join("strata.exe")] {
+                    if is_server_file(&cand) {
+                        return Some(cand);
+                    }
+                }
+            }
+        }
+    }
+    None
+}
+
+fn find_strata_in_root(root: &Path) -> Option<StrataLayout> {
+    if !root.is_dir() || no_links(root).is_err() {
+        return None;
+    }
+    let script_candidates: [(PathBuf, bool); 4] = [
+        (root.join("terminal").join("serve").join("server.py"), false),
+        (root.join("serve").join("server.py"), false),
+        (root.join("resources").join("terminal").join("serve").join("server.py"), false),
+        (root.join("terminal").join("strata.py"), true),
+    ];
+    let (server_script, uses_strata_cli) = script_candidates
+        .into_iter()
+        .find(|(p, _)| is_server_file(p))?;
+
+    let engine_exe = find_strata_engine_exe(root);
+    let venv_python = find_venv_python(root, &["terminal/.venv", ".venv", "venv", "python"]);
+
+    Some(StrataLayout {
+        root_dir: trim_trailing_sep(root),
+        server_script,
+        uses_strata_cli,
+        engine_exe,
+        venv_python,
+    })
+}
+
+/// 定位用户已有的 Strata 安装目录：支持 Strata 根目录、`engine\strata.exe`、`bin\strata.cmd`、`terminal\serve\server.py`。
+pub fn locate_strata_installation(input: &Path) -> CoreResult<StrataLayout> {
+    let full = normalize_absolute(input)
+        .map_err(|_| CoreError::user("所选 Strata 路径无效，请重新选择。"))?;
+    no_links(&full)?;
+
+    if full.is_file() {
+        // 允许从 strata.exe / strata.cmd / strata.py / server.py 向上最多 3 级找到 Strata 根目录
+        let mut cursor = full.parent();
+        for _ in 0..4 {
+            let Some(dir) = cursor else {
+                break;
+            };
+            if let Some(layout) = find_strata_in_root(dir) {
+                return Ok(layout);
+            }
+            cursor = dir.parent();
+        }
+        return Err(CoreError::user(
+            "所选文件附近未找到完整的 Strata 服务脚本（terminal\\serve\\server.py 或 serve\\server.py）。",
+        ));
+    }
+
+    if !full.is_dir() {
+        return Err(CoreError::user("所选 Strata 路径不存在。"));
+    }
+
+    if let Some(layout) = find_strata_in_root(&full) {
+        return Ok(layout);
+    }
+    // 兼容用户误选了 engine/、terminal/、bin/ 子目录
+    if let Some(parent) = full.parent()
+        && let Some(layout) = find_strata_in_root(parent)
+    {
+        return Ok(layout);
+    }
+    // 兜底向下搜索一层（兼容解压根目录或 %LOCALAPPDATA%\Strata\install）
+    if let Ok(entries) = std::fs::read_dir(&full) {
+        let mut subdirs: Vec<PathBuf> = entries
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| p.is_dir() && no_links(p).is_ok())
+            .collect();
+        subdirs.sort();
+        for sub in subdirs {
+            if let Some(layout) = find_strata_in_root(&sub) {
+                return Ok(layout);
+            }
+        }
+    }
+
+    Err(CoreError::user(
+        "在所选文件夹中没有找到有效的 Strata 安装（需要 terminal\\serve\\server.py 或 serve\\server.py）。",
+    ))
+}
+
+pub fn describe_external_strata(
+    input: &Path,
+    python_override: &str,
+    with_probe: bool,
+) -> CoreResult<ExternalStrataInfo> {
+    let layout = locate_strata_installation(input)?;
+    let (backend, _) = layout
+        .engine_exe
+        .as_deref()
+        .and_then(Path::parent)
+        .map(detect_backend)
+        .unwrap_or((RuntimeBackend::Vulkan, Vec::new()));
+
+    let (python_path, python_source) = resolve_python_executable(
+        python_override,
+        layout.venv_python.as_deref(),
+    )?;
+
+    let (python_ready, python_note) = match &python_path {
+        Some(py) => {
+            if with_probe {
+                // Strata 的 serve/server.py 仅依赖 Python 标准库，无第三方强制包要求。
+                probe_python_env(py, (3, 10), &[], python_source)
+            } else {
+                (true, format!("已定位 Python（{python_source}）"))
+            }
+        }
+        None => (
+            false,
+            "未检测到 Python 环境（请运行 Strata 的 START-HERE.bat 完成初始化，或在下方指定 python.exe）".to_string(),
+        ),
+    };
+
+    let version = if with_probe {
+        layout
+            .engine_exe
+            .as_deref()
+            .map(|exe| probe_generic_version(exe, exe.parent().unwrap_or(&layout.root_dir)))
+            .unwrap_or_default()
+    } else {
+        String::new()
+    };
+
+    Ok(ExternalStrataInfo {
+        root_dir: layout.root_dir.to_string_lossy().to_string(),
+        server_script: layout.server_script.to_string_lossy().to_string(),
+        engine_exe: layout
+            .engine_exe
+            .map(|p| p.to_string_lossy().to_string())
+            .unwrap_or_default(),
+        backend,
+        version,
+        python_path: python_path
+            .map(|p| p.to_string_lossy().to_string())
+            .unwrap_or_default(),
+        python_ready,
+        python_note,
+    })
+}
+
+/// 仅探测常见目录、PATH 与已知引擎同级目录，绝不做全盘扫描；找到即返回路径，找不到返回 None。
+pub fn auto_detect_external_engine(kind: LocalEngineKind, hint_dirs: &[PathBuf]) -> Option<PathBuf> {
+    let mut candidates = Vec::<PathBuf>::new();
+
+    // 1. 优先检查已有其他引擎的同级目录（如 D:\Portable\LLM\llama.cpp 旁的 basalt / strata）
+    for hint in hint_dirs {
+        match kind {
+            LocalEngineKind::LlamaCpp => {
+                candidates.push(hint.join("llama.cpp"));
+                candidates.push(hint.join("llama-cpp"));
+            }
+            LocalEngineKind::Basalt => {
+                candidates.push(hint.join("basalt"));
+                candidates.push(hint.join("Basalt"));
+            }
+            LocalEngineKind::Strata => {
+                candidates.push(hint.join("strata"));
+                candidates.push(hint.join("Strata"));
+            }
+        }
+    }
+
+    // 2. 常见用户目录与标准安装目录
+    if let Ok(local_app) = std::env::var("LOCALAPPDATA")
+        && !local_app.trim().is_empty()
+    {
+        let base = PathBuf::from(local_app.trim());
+        match kind {
+            LocalEngineKind::LlamaCpp => {
+                candidates.push(base.join("llama.cpp"));
+                candidates.push(base.join("Programs").join("llama.cpp"));
+            }
+            LocalEngineKind::Basalt => {
+                candidates.push(base.join("Basalt"));
+                candidates.push(base.join("Programs").join("Basalt"));
+            }
+            LocalEngineKind::Strata => {
+                candidates.push(base.join("Strata"));
+                candidates.push(base.join("Strata").join("install"));
+                candidates.push(base.join("Programs").join("Strata"));
+            }
+        }
+    }
+    if let Ok(home) = std::env::var("USERPROFILE").or_else(|_| std::env::var("HOME"))
+        && !home.trim().is_empty()
+    {
+        let base = PathBuf::from(home.trim());
+        match kind {
+            LocalEngineKind::LlamaCpp => candidates.push(base.join("llama.cpp")),
+            LocalEngineKind::Basalt => candidates.push(base.join("basalt")),
+            LocalEngineKind::Strata => {
+                candidates.push(base.join("Strata"));
+                candidates.push(base.join(".local").join("share").join("strata"));
+            }
+        }
+    }
+
+    // 3. PATH 环境变量中的可执行文件
+    let exe_names: &[&str] = match kind {
+        LocalEngineKind::LlamaCpp => &["llama-server.exe"],
+        LocalEngineKind::Basalt => &["basalt.exe"],
+        LocalEngineKind::Strata => &["strata.cmd", "strata.exe"],
+    };
+    for name in exe_names {
+        if let Some(found) = find_on_path(name) {
+            candidates.push(found);
+        }
+    }
+
+    for cand in candidates {
+        if !cand.exists() || no_links(&cand).is_err() {
+            continue;
+        }
+        let matched = match kind {
+            LocalEngineKind::LlamaCpp => locate_llama_server(&cand).ok(),
+            LocalEngineKind::Basalt => locate_basalt_installation(&cand).ok().map(|l| l.exe_path),
+            LocalEngineKind::Strata => locate_strata_installation(&cand).ok().map(|l| l.root_dir),
+        };
+        if let Some(path) = matched {
+            return Some(path);
+        }
+    }
+    None
+}
+
+fn find_venv_python(root: &Path, rel_dirs: &[&str]) -> Option<PathBuf> {
+    for rel in rel_dirs {
+        let base = root.join(rel);
+        for cand in [
+            base.join("Scripts").join("python.exe"),
+            base.join("python.exe"),
+            base.join("bin").join("python3"),
+        ] {
+            if is_server_file(&cand) {
+                return Some(cand);
+            }
+        }
+    }
+    None
+}
+
+fn resolve_python_executable(
+    override_raw: &str,
+    venv_python: Option<&Path>,
+) -> CoreResult<(Option<PathBuf>, &'static str)> {
+    let trimmed = override_raw.trim().trim_matches('"');
+    if !trimmed.is_empty() {
+        let norm = normalize_absolute(Path::new(trimmed))
+            .map_err(|_| CoreError::user("指定的 Python 路径无效。"))?;
+        no_links(&norm)?;
+        if norm.is_dir() {
+            for cand in [
+                norm.join("Scripts").join("python.exe"),
+                norm.join("python.exe"),
+            ] {
+                if is_server_file(&cand) {
+                    return Ok((Some(cand), "手动指定"));
+                }
+            }
+            return Err(CoreError::user(
+                "指定的 Python 目录中未找到 python.exe（可选择虚拟环境根目录或 python.exe）。",
+            ));
+        }
+        if !norm.is_file() {
+            return Err(CoreError::user("指定的 Python 可执行文件不存在。"));
+        }
+        return Ok((Some(norm), "手动指定"));
+    }
+
+    if let Some(venv) = venv_python
+        && is_server_file(venv)
+    {
+        return Ok((Some(venv.to_path_buf()), "目录内 .venv"));
+    }
+
+    for name in ["python.exe", "python3.exe"] {
+        if let Some(sys_py) = find_on_path(name) {
+            return Ok((Some(sys_py), "系统 PATH"));
+        }
+    }
+
+    Ok((None, "未找到"))
+}
+
+fn find_on_path(file_name: &str) -> Option<PathBuf> {
+    let path_var = std::env::var_os("PATH")?;
+    for dir in std::env::split_paths(&path_var) {
+        let cand = dir.join(file_name);
+        if is_server_file(&cand) {
+            // 跳过 Windows Store 占位别名（%LOCALAPPDATA%\Microsoft\WindowsApps\python.exe，体积通常为 0 字节）。
+            if let Ok(meta) = std::fs::metadata(&cand)
+                && meta.len() == 0
+                && cand
+                    .to_string_lossy()
+                    .to_ascii_lowercase()
+                    .contains("windowsapps")
+            {
+                continue;
+            }
+            return Some(cand);
+        }
+    }
+    None
+}
+
+fn probe_python_env(
+    python_exe: &Path,
+    min_ver: (u32, u32),
+    required_modules: &[&str],
+    source_label: &str,
+) -> (bool, String) {
+    let modules_py = required_modules
+        .iter()
+        .map(|m| format!("\"{m}\""))
+        .collect::<Vec<_>>()
+        .join(",");
+    let script = format!(
+        "import importlib.util,sys;v=f'{{sys.version_info[0]}}.{{sys.version_info[1]}}';m=[x for x in [{modules_py}] if x and importlib.util.find_spec(x) is None];print(v+'|'+','.join(m))"
+    );
+    let Some(output) = run_short_probe(python_exe, &["-c", &script], python_exe.parent()) else {
+        return (
+            false,
+            format!("无法执行 Python（{source_label}）：请检查路径或权限"),
+        );
+    };
+    let line = output
+        .lines()
+        .map(str::trim)
+        .find(|l| l.contains('|'))
+        .unwrap_or_default();
+    let Some((ver_str, missing_str)) = line.split_once('|') else {
+        return (
+            false,
+            format!("未能识别 Python 环境版本（{source_label}）"),
+        );
+    };
+
+    let mut parts = ver_str.split('.');
+    let major = parts.next().and_then(|s| s.parse::<u32>().ok()).unwrap_or(0);
+    let minor = parts.next().and_then(|s| s.parse::<u32>().ok()).unwrap_or(0);
+    if (major, minor) < min_ver {
+        return (
+            false,
+            format!(
+                "检测到 Python {ver_str}（{source_label}），需要 Python {}.{} 及以上",
+                min_ver.0, min_ver.1
+            ),
+        );
+    }
+
+    let missing: Vec<&str> = missing_str
+        .split(',')
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .collect();
+    if !missing.is_empty() {
+        return (
+            false,
+            format!(
+                "Python {ver_str}（{source_label}）缺少依赖：{}（请先在该环境中安装 requirements.txt）",
+                missing.join(", ")
+            ),
+        );
+    }
+
+    (true, format!("Python {ver_str}（{source_label}，依赖完整）"))
+}
+
+fn probe_generic_version(exe: &Path, work_dir: &Path) -> String {
+    let Some(output) = run_short_probe(exe, &["--version"], Some(work_dir)) else {
+        return String::new();
+    };
+    let first = output
+        .lines()
+        .map(str::trim)
+        .find(|l| !l.is_empty())
+        .unwrap_or_default();
+    if first.chars().count() > 80 {
+        let s: String = first.chars().take(80).collect();
+        format!("{s}…")
+    } else {
+        first.to_string()
+    }
+}
+
+fn run_short_probe(exe: &Path, args: &[&str], work_dir: Option<&Path>) -> Option<String> {
+    let mut cmd = Command::new(exe);
+    cmd.args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    if let Some(dir) = work_dir {
+        cmd.current_dir(dir);
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    let mut child = cmd.spawn().ok()?;
+    let stderr_handle = child.stderr.take().map(|err| {
+        std::thread::spawn(move || {
+            let mut buf = Vec::new();
+            let _ = err.take(MAX_PROBE_PIPE_BYTES).read_to_end(&mut buf);
+            buf
+        })
+    });
+    let stdout_handle = child.stdout.take().map(|out| {
+        std::thread::spawn(move || {
+            let mut buf = Vec::new();
+            let _ = out.take(MAX_PROBE_PIPE_BYTES).read_to_end(&mut buf);
+            buf
+        })
+    });
+
+    let deadline = Instant::now() + VERSION_PROBE_TIMEOUT;
+    let exited = loop {
+        match child.try_wait() {
+            Ok(Some(_)) => break true,
+            Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(50)),
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                break false;
+            }
+        }
+    };
+    let out_bytes = stdout_handle
+        .and_then(|h| h.join().ok())
+        .unwrap_or_default();
+    let err_bytes = stderr_handle
+        .and_then(|h| h.join().ok())
+        .unwrap_or_default();
+    if !exited {
+        return None;
+    }
+    Some(format!(
+        "{}\n{}",
+        String::from_utf8_lossy(&out_bytes),
+        String::from_utf8_lossy(&err_bytes)
+    ))
 }

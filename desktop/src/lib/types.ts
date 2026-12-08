@@ -40,8 +40,11 @@ export type BusyTask =
   | 'local-download-runtime'
   | 'local-download-model'
   | 'local-import-gguf'
+  | 'local-import-model'
   | 'local-scan'
   | 'local-external-llama'
+  | 'local-external-engine'
+  | 'local-detect-engine'
   | 'local-remove-model'
   | 'local-start'
   | 'local-stop'
@@ -166,7 +169,12 @@ export type DroppedItem =
   | { kind: 'game_root'; root: string }
   | { kind: 'font_file'; path: string }
   | { kind: 'gguf_model'; path: string }
+  | { kind: 'basalt_model'; path: string }
+  | { kind: 'basalt_config'; path: string }
+  | { kind: 'strata_profile'; path: string }
   | { kind: 'llama_cpp'; path: string }
+  | { kind: 'basalt_engine'; path: string }
+  | { kind: 'strata_engine'; path: string }
   | { kind: 'translation_pack'; directory: string };
 
 export interface LoadedGamePayload {
@@ -274,6 +282,9 @@ export const CUSTOM_FONT_PRESET = SYSTEM_FONT_LABELS.length;
 
 // ─── 本地模型托管相关类型 ─────────────────────────────────────────────────────
 
+export type LocalEngineKind = 'llama_cpp' | 'basalt' | 'strata';
+export type LocalModelFormat = 'gguf' | 'basalt_pack' | 'basalt_config' | 'strata_profile';
+export type BasaltKvCache = 'auto' | 'fp16' | 'int8' | 'fp8' | 'nvfp4';
 export type RuntimeBackend = 'vulkan' | 'cuda' | 'cpu';
 export type DownloadSource = 'mirror' | 'official';
 export type ModelFit = 'recommended' | 'fits_vram' | 'tight_offload' | 'too_large';
@@ -342,16 +353,26 @@ export interface CustomLocalModel {
   size_bytes: number;
   source: string;
   disable_thinking: boolean;
+  format: LocalModelFormat;
+  api_model_name: string;
 }
 
 export interface LocalModelSettings {
   enabled: boolean;
+  engine: LocalEngineKind;
   backend: RuntimeBackend;
   port: number;
   models_dir: string;
   runtime_dir: string;
   custom_server_path: string;
   custom_server_version: string;
+  basalt_server_path: string;
+  basalt_server_version: string;
+  basalt_python_path: string;
+  basalt_kv_cache: BasaltKvCache;
+  strata_server_path: string;
+  strata_server_version: string;
+  strata_python_path: string;
   download_source: DownloadSource;
   active_model_id: string;
   custom_models: CustomLocalModel[];
@@ -367,14 +388,19 @@ export interface LocalModelSettings {
 
 export interface RuntimeStatus {
   installed: boolean;
+  engine: LocalEngineKind;
   backend: RuntimeBackend;
   server_path: string;
   version: string;
   is_custom_path: boolean;
+  python_path: string;
+  python_ready: boolean;
+  python_note: string;
 }
 
 export interface LocalRuntimeSnapshot {
   phase: 'disabled' | 'standby' | 'starting' | 'running' | 'error' | string;
+  active_engine: LocalEngineKind;
   gateway_listening: boolean;
   gateway_port: number;
   loaded_model_id: string;
@@ -415,6 +441,7 @@ export interface CustomModelView extends CustomLocalModel {
 
 export interface LocalModelPageSnapshot {
   hardware: HardwareInfo;
+  has_blackwell_gpu: boolean;
   recommendation: HardwareRecommendation;
   catalog: LocalModelCatalog;
   settings: LocalModelSettings;
@@ -424,6 +451,13 @@ export interface LocalModelPageSnapshot {
   presets: PresetModelView[];
   custom_models: CustomModelView[];
   logs: LocalLogEntry[];
+}
+
+export interface DetectEngineResult {
+  found: boolean;
+  path: string;
+  message: string;
+  snapshot: LocalModelPageSnapshot;
 }
 
 export interface LocalDownloadProgress {

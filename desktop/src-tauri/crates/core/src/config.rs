@@ -505,14 +505,19 @@ pub fn validate_custom_font(raw_font: &str, game_root: Option<&Path>) -> CoreRes
     Ok(candidate.to_string_lossy().replace('\\', "/"))
 }
 
-/// 窗口拖放路径识别结果：支持拖入游戏根目录（或其中的 .exe / game 子目录）、本地字体文件、GGUF 模型或 JSONL 汉化包目录。
+/// 窗口拖放路径识别结果：支持游戏目录、字体、GGUF/.basalt/Profile 模型、llama.cpp/Basalt/Strata 引擎目录及 JSONL 汉化包。
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum DroppedItem {
     GameRoot { root: String },
     FontFile { path: String },
     GgufModel { path: String },
+    BasaltModel { path: String },
+    BasaltConfig { path: String },
+    StrataProfile { path: String },
     LlamaCpp { path: String },
+    BasaltEngine { path: String },
+    StrataEngine { path: String },
     TranslationPack { directory: String },
 }
 
@@ -544,25 +549,81 @@ pub fn inspect_dropped_path(raw: &str, current_game_root: Option<&Path>) -> Core
         let info = crate::local_model::validate_gguf_file(&full)?;
         return Ok(DroppedItem::GgufModel { path: info.path });
     }
-
-    // 1.5 已有 llama.cpp：拖入 llama-server.exe，或含 llama-server.exe 的目录（且不是 Ren'Py 游戏目录）
     if full.is_file()
         && full
+            .extension()
+            .and_then(|e| e.to_str())
+            .is_some_and(|e| e.eq_ignore_ascii_case("basalt"))
+    {
+        let info = crate::local_model::validate_basalt_file(&full)?;
+        return Ok(DroppedItem::BasaltModel { path: info.path });
+    }
+    if full.is_file()
+        && full
+            .extension()
+            .and_then(|e| e.to_str())
+            .is_some_and(|e| e.eq_ignore_ascii_case("json"))
+    {
+        let lower_name = full
             .file_name()
             .and_then(|n| n.to_str())
-            .is_some_and(|n| n.eq_ignore_ascii_case("llama-server.exe"))
-    {
-        return Ok(DroppedItem::LlamaCpp {
-            path: full.to_string_lossy().to_string(),
-        });
+            .map(|n| n.to_ascii_lowercase())
+            .unwrap_or_default();
+        if lower_name.contains("basalt")
+            && let Ok(info) = crate::local_model::validate_basalt_config(&full)
+        {
+            return Ok(DroppedItem::BasaltConfig { path: info.path });
+        }
+        if lower_name.starts_with("strata-")
+            && let Ok(info) = crate::local_model::validate_strata_profile(&full)
+        {
+            return Ok(DroppedItem::StrataProfile { path: info.path });
+        }
     }
-    if full.is_dir()
-        && !(full.join("game").is_dir() && full.join("renpy").is_dir())
-        && crate::local_model::external::locate_llama_server(&full).is_ok()
-    {
-        return Ok(DroppedItem::LlamaCpp {
-            path: trim_trailing_sep(&full).to_string_lossy().to_string(),
-        });
+
+    // 1.5 已有推理引擎：llama.cpp / Basalt / Strata 的可执行文件或目录（排除 Ren'Py 游戏目录）
+    if full.is_file() {
+        let lower_name = full
+            .file_name()
+            .and_then(|n| n.to_str())
+            .map(|n| n.to_ascii_lowercase())
+            .unwrap_or_default();
+        if lower_name == "llama-server.exe" {
+            return Ok(DroppedItem::LlamaCpp {
+                path: full.to_string_lossy().to_string(),
+            });
+        }
+        if lower_name == "basalt.exe"
+            && crate::local_model::external::locate_basalt_installation(&full).is_ok()
+        {
+            return Ok(DroppedItem::BasaltEngine {
+                path: full.to_string_lossy().to_string(),
+            });
+        }
+        if matches!(lower_name.as_str(), "strata.exe" | "strata.cmd" | "strata.py")
+            && crate::local_model::external::locate_strata_installation(&full).is_ok()
+        {
+            return Ok(DroppedItem::StrataEngine {
+                path: full.to_string_lossy().to_string(),
+            });
+        }
+    }
+    if full.is_dir() && !(full.join("game").is_dir() && full.join("renpy").is_dir()) {
+        if crate::local_model::external::locate_llama_server(&full).is_ok() {
+            return Ok(DroppedItem::LlamaCpp {
+                path: trim_trailing_sep(&full).to_string_lossy().to_string(),
+            });
+        }
+        if crate::local_model::external::locate_basalt_installation(&full).is_ok() {
+            return Ok(DroppedItem::BasaltEngine {
+                path: trim_trailing_sep(&full).to_string_lossy().to_string(),
+            });
+        }
+        if crate::local_model::external::locate_strata_installation(&full).is_ok() {
+            return Ok(DroppedItem::StrataEngine {
+                path: trim_trailing_sep(&full).to_string_lossy().to_string(),
+            });
+        }
     }
 
     // 2. 检查本身或其上最多两级父目录是否为包含 game + renpy 的游戏根目录
@@ -600,7 +661,7 @@ pub fn inspect_dropped_path(raw: &str, current_game_root: Option<&Path>) -> Core
     }
 
     Err(CoreError::user(
-        "未能识别拖入的内容：请拖入 Ren'Py 游戏目录（或游戏 .exe）、本地字体文件（.ttf / .otf / .ttc）、本地模型（.gguf）、llama.cpp 文件夹或含 JSONL 的汉化包文件夹。",
+        "未能识别拖入的内容：请拖入 Ren'Py 游戏目录（或游戏 .exe）、本地字体文件（.ttf / .otf / .ttc）、本地模型（.gguf / .basalt / basalt_config.json / strata-*.json）、推理引擎文件夹（llama.cpp / Basalt / Strata）或含 JSONL 的汉化包文件夹。",
     ))
 }
 

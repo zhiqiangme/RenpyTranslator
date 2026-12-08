@@ -17,9 +17,10 @@ use crate::providers::read_bounded_utf8;
 use crate::{CoreError, CoreResult};
 
 use super::catalog::LocalModelPreset;
+use super::external::{describe_external_basalt, describe_external_strata};
 use super::{
-    DownloadSource, LocalModelSettings, PresetModelPaths, RuntimeBackend, disk_free_bytes,
-    validate_gguf_file,
+    DownloadSource, LocalEngineKind, LocalModelSettings, PresetModelPaths, RuntimeBackend,
+    disk_free_bytes, validate_gguf_file,
 };
 
 const LLAMA_CPP_RELEASES_API: &str = "https://api.github.com/repos/ggml-org/llama.cpp/releases";
@@ -34,10 +35,19 @@ const MAX_RUNTIME_EXTRACT_FILES: usize = 2048;
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct RuntimeStatus {
     pub installed: bool,
+    #[serde(default)]
+    pub engine: LocalEngineKind,
     pub backend: RuntimeBackend,
     pub server_path: String,
     pub version: String,
     pub is_custom_path: bool,
+    /// Basalt / Strata 探测到的 Python 路径与说明；llama.cpp 留空。
+    #[serde(default)]
+    pub python_path: String,
+    #[serde(default)]
+    pub python_ready: bool,
+    #[serde(default)]
+    pub python_note: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -60,13 +70,113 @@ struct RuntimeMeta {
     server_exe: String,
 }
 
-/// 检查当前后端（或用户指定的自定义路径）下的 llama-server.exe 是否就绪。
+/// 检查当前所选引擎（llama.cpp / Basalt / Strata）的运行环境是否就绪（不主动下载或安装）。
 pub fn inspect_runtime(settings: &LocalModelSettings) -> RuntimeStatus {
+    match settings.engine {
+        LocalEngineKind::Basalt => inspect_basalt_runtime(settings),
+        LocalEngineKind::Strata => inspect_strata_runtime(settings),
+        LocalEngineKind::LlamaCpp => inspect_llama_runtime(settings),
+    }
+}
+
+fn inspect_basalt_runtime(settings: &LocalModelSettings) -> RuntimeStatus {
+    let raw = settings.basalt_server_path.trim();
+    if raw.is_empty() {
+        return RuntimeStatus {
+            installed: false,
+            engine: LocalEngineKind::Basalt,
+            backend: RuntimeBackend::Cuda,
+            server_path: String::new(),
+            version: String::new(),
+            is_custom_path: true,
+            python_path: String::new(),
+            python_ready: false,
+            python_note: String::new(),
+        };
+    }
+    match describe_external_basalt(Path::new(raw), &settings.basalt_python_path, false) {
+        Ok(info) => RuntimeStatus {
+            installed: true,
+            engine: LocalEngineKind::Basalt,
+            backend: RuntimeBackend::Cuda,
+            server_path: info.server_path,
+            version: if settings.basalt_server_version.trim().is_empty() {
+                "已有 Basalt".to_string()
+            } else {
+                settings.basalt_server_version.trim().to_string()
+            },
+            is_custom_path: true,
+            python_path: info.python_path,
+            python_ready: info.python_ready,
+            python_note: info.python_note,
+        },
+        Err(_) => RuntimeStatus {
+            installed: false,
+            engine: LocalEngineKind::Basalt,
+            backend: RuntimeBackend::Cuda,
+            server_path: raw.to_string(),
+            version: String::new(),
+            is_custom_path: true,
+            python_path: String::new(),
+            python_ready: false,
+            python_note: String::new(),
+        },
+    }
+}
+
+fn inspect_strata_runtime(settings: &LocalModelSettings) -> RuntimeStatus {
+    let raw = settings.strata_server_path.trim();
+    if raw.is_empty() {
+        return RuntimeStatus {
+            installed: false,
+            engine: LocalEngineKind::Strata,
+            backend: settings.backend,
+            server_path: String::new(),
+            version: String::new(),
+            is_custom_path: true,
+            python_path: String::new(),
+            python_ready: false,
+            python_note: String::new(),
+        };
+    }
+    match describe_external_strata(Path::new(raw), &settings.strata_python_path, false) {
+        Ok(info) => RuntimeStatus {
+            installed: true,
+            engine: LocalEngineKind::Strata,
+            backend: info.backend,
+            server_path: info.root_dir,
+            version: if settings.strata_server_version.trim().is_empty() {
+                "已有 Strata".to_string()
+            } else {
+                settings.strata_server_version.trim().to_string()
+            },
+            is_custom_path: true,
+            python_path: info.python_path,
+            python_ready: info.python_ready,
+            python_note: info.python_note,
+        },
+        Err(_) => RuntimeStatus {
+            installed: false,
+            engine: LocalEngineKind::Strata,
+            backend: settings.backend,
+            server_path: raw.to_string(),
+            version: String::new(),
+            is_custom_path: true,
+            python_path: String::new(),
+            python_ready: false,
+            python_note: String::new(),
+        },
+    }
+}
+
+/// 检查 llama.cpp（托管或用户指定路径）下的 llama-server.exe 是否就绪。
+fn inspect_llama_runtime(settings: &LocalModelSettings) -> RuntimeStatus {
     if !settings.custom_server_path.trim().is_empty() {
         let custom = PathBuf::from(settings.custom_server_path.trim());
         let ok = custom.is_file() && no_links(&custom).is_ok();
         return RuntimeStatus {
             installed: ok,
+            engine: LocalEngineKind::LlamaCpp,
             backend: settings.backend,
             server_path: settings.custom_server_path.clone(),
             version: if ok {
@@ -79,6 +189,9 @@ pub fn inspect_runtime(settings: &LocalModelSettings) -> RuntimeStatus {
                 String::new()
             },
             is_custom_path: true,
+            python_path: String::new(),
+            python_ready: true,
+            python_note: String::new(),
         };
     }
 
@@ -99,10 +212,14 @@ pub fn inspect_runtime(settings: &LocalModelSettings) -> RuntimeStatus {
         if exe.is_file() && no_links(&exe).is_ok() {
             return RuntimeStatus {
                 installed: true,
+                engine: LocalEngineKind::LlamaCpp,
                 backend: settings.backend,
                 server_path: exe.to_string_lossy().to_string(),
                 version: meta.tag,
                 is_custom_path: false,
+                python_path: String::new(),
+                python_ready: true,
+                python_note: String::new(),
             };
         }
     }
@@ -111,19 +228,27 @@ pub fn inspect_runtime(settings: &LocalModelSettings) -> RuntimeStatus {
     if let Some(exe) = direct_exe {
         return RuntimeStatus {
             installed: true,
+            engine: LocalEngineKind::LlamaCpp,
             backend: settings.backend,
             server_path: exe.to_string_lossy().to_string(),
             version: "已安装".to_string(),
             is_custom_path: false,
+            python_path: String::new(),
+            python_ready: true,
+            python_note: String::new(),
         };
     }
 
     RuntimeStatus {
         installed: false,
+        engine: LocalEngineKind::LlamaCpp,
         backend: settings.backend,
         server_path: String::new(),
         version: String::new(),
         is_custom_path: false,
+        python_path: String::new(),
+        python_ready: true,
+        python_note: String::new(),
     }
 }
 
@@ -262,10 +387,14 @@ where
 
     Ok(RuntimeStatus {
         installed: true,
+        engine: LocalEngineKind::LlamaCpp,
         backend,
         server_path: final_exe.to_string_lossy().to_string(),
         version: tag,
         is_custom_path: false,
+        python_path: String::new(),
+        python_ready: true,
+        python_note: String::new(),
     })
 }
 

@@ -31,9 +31,12 @@ import {
 } from '@/components/ui/primitives';
 import type {
   ApiTestResult,
+  BasaltKvCache,
   BusyTask,
   DownloadSource,
   LocalDownloadProgress,
+  LocalEngineKind,
+  LocalModelFormat,
   LocalModelPageSnapshot,
   LocalModelSettings,
   ModelFit,
@@ -62,10 +65,17 @@ export interface LocalModelPageProps {
   onBrowseLlamaExe: () => void;
   onApplyLlamaPath: (path: string) => void;
   onClearExternalLlama: () => void;
+  onBrowseEngineDir: (engine: LocalEngineKind) => void;
+  onBrowseBasaltExe: () => void;
+  onBrowseEnginePython: (engine: LocalEngineKind) => void;
+  onApplyExternalEngine: (engine: LocalEngineKind, path: string, pythonPath?: string | null) => void;
+  onClearExternalEngine: (engine: LocalEngineKind) => void;
+  onAutoDetectEngine: (engine: LocalEngineKind) => void;
   onBrowseModelsDir: () => void;
   onDownloadModel: (modelId: string) => void;
   onCancelDownload: () => void;
   onImportGguf: () => void;
+  onImportModelByKind: (kind: 'basalt_pack' | 'basalt_config' | 'strata_profile') => void;
   onScanExistingModels: () => void;
   onRemoveModel: (modelId: string, modelName: string, canDeleteFile: boolean, isPreset: boolean) => void;
   onStartServer: () => void;
@@ -75,6 +85,41 @@ export interface LocalModelPageProps {
   onClearLogs: () => void;
   onOpenDir: (kind: 'models' | 'runtime') => void;
 }
+
+const ENGINE_TABS: Array<{ id: LocalEngineKind; title: string; subtitle: string }> = [
+  { id: 'llama_cpp', title: 'llama.cpp', subtitle: '通用 GGUF · 托管/已有' },
+  { id: 'basalt', title: 'Basalt', subtitle: 'Blackwell · .basalt / 配置' },
+  { id: 'strata', title: 'Strata', subtitle: 'MoE 分层 · Profile 配置' },
+];
+
+const BASALT_KV_OPTIONS: SelectOption[] = [
+  {
+    value: 'auto',
+    label: '自动（按模型默认）',
+    badge: '推荐',
+    description: '不传 --kv，避免不同模型族（Qwen / DeepSeek / ERNIE）精度不兼容',
+  },
+  {
+    value: 'int8',
+    label: 'int8（省显存 · Qwen / Flash-Next）',
+    description: 'KV 缓存减半，适合 Qwen4 / Qwen3.8 / Flash-Next 系列',
+  },
+  {
+    value: 'fp16',
+    label: 'fp16（高精度 · 全模型通用）',
+    description: '保留未量化 KV 精度，显存占用较高',
+  },
+  {
+    value: 'fp8',
+    label: 'fp8（DeepSeek / ERNIE / Hy4）',
+    description: '适用于原生支持 FP8 KV 的模型族',
+  },
+  {
+    value: 'nvfp4',
+    label: 'nvfp4（极省显存 · Qwen / Inkling）',
+    description: '单卡极低 KV 显存占用，仅部分模型族支持',
+  },
+];
 
 const BACKEND_OPTIONS: SelectOption[] = [
   {
@@ -130,11 +175,45 @@ function sourceLabel(source: string): string {
       return 'LM Studio';
     case 'llamacpp':
       return 'llama.cpp';
+    case 'basalt':
+      return 'Basalt';
+    case 'strata':
+      return 'Strata';
     case 'folder':
       return '模型目录';
     default:
       return '手动选择';
   }
+}
+
+function formatLabel(format: LocalModelFormat): string {
+  switch (format) {
+    case 'basalt_pack':
+      return '.basalt 包';
+    case 'basalt_config':
+      return 'basalt_config.json';
+    case 'strata_profile':
+      return 'Strata Profile';
+    default:
+      return 'GGUF';
+  }
+}
+
+function engineShortName(engine: LocalEngineKind): string {
+  switch (engine) {
+    case 'basalt':
+      return 'Basalt';
+    case 'strata':
+      return 'Strata';
+    default:
+      return 'llama.cpp';
+  }
+}
+
+function formatMatchesEngine(format: LocalModelFormat, engine: LocalEngineKind): boolean {
+  if (engine === 'basalt') return format === 'basalt_pack' || format === 'basalt_config';
+  if (engine === 'strata') return format === 'strata_profile';
+  return format === 'gguf';
 }
 
 function formatDurationShort(secs: number): string {
@@ -165,10 +244,17 @@ export function LocalModelPage({
   onBrowseLlamaExe,
   onApplyLlamaPath,
   onClearExternalLlama,
+  onBrowseEngineDir,
+  onBrowseBasaltExe,
+  onBrowseEnginePython,
+  onApplyExternalEngine,
+  onClearExternalEngine,
+  onAutoDetectEngine,
   onBrowseModelsDir,
   onDownloadModel,
   onCancelDownload,
   onImportGguf,
+  onImportModelByKind,
   onScanExistingModels,
   onRemoveModel,
   onStartServer,
@@ -180,6 +266,7 @@ export function LocalModelPage({
 }: LocalModelPageProps) {
   const { settings, engine, runtime, hardware, recommendation, presets, custom_models, logs } =
     snapshot;
+  const activeEngine: LocalEngineKind = settings.engine ?? 'llama_cpp';
 
   const [portText, setPortText] = React.useState(String(settings.port));
   const [exitSecsText, setExitSecsText] = React.useState(
@@ -189,9 +276,13 @@ export function LocalModelPage({
   const [ctxText, setCtxText] = React.useState(String(settings.ctx_size));
   const [gpuLayersText, setGpuLayersText] = React.useState(String(settings.gpu_layers));
   const [llamaPathDraft, setLlamaPathDraft] = React.useState(settings.custom_server_path);
+  const [basaltPathDraft, setBasaltPathDraft] = React.useState(settings.basalt_server_path);
+  const [basaltPythonDraft, setBasaltPythonDraft] = React.useState(settings.basalt_python_path);
+  const [strataPathDraft, setStrataPathDraft] = React.useState(settings.strata_server_path);
+  const [strataPythonDraft, setStrataPythonDraft] = React.useState(settings.strata_python_path);
   const [pendingDownloadModelId, setPendingDownloadModelId] = React.useState<string | null>(null);
 
-  // 拆分各草稿同步依赖，避免外部 llama 路径或某一字段更新时冲掉用户正在编辑的其他输入框。
+  // 拆分各草稿同步依赖，避免外部路径或某一字段更新时冲掉用户正在编辑的其他输入框。
   React.useEffect(() => {
     setPortText(String(settings.port));
   }, [settings.port]);
@@ -210,6 +301,18 @@ export function LocalModelPage({
   React.useEffect(() => {
     setLlamaPathDraft(settings.custom_server_path);
   }, [settings.custom_server_path]);
+  React.useEffect(() => {
+    setBasaltPathDraft(settings.basalt_server_path);
+  }, [settings.basalt_server_path]);
+  React.useEffect(() => {
+    setBasaltPythonDraft(settings.basalt_python_path);
+  }, [settings.basalt_python_path]);
+  React.useEffect(() => {
+    setStrataPathDraft(settings.strata_server_path);
+  }, [settings.strata_server_path]);
+  React.useEffect(() => {
+    setStrataPythonDraft(settings.strata_python_path);
+  }, [settings.strata_python_path]);
 
   const numericDirty =
     portText.trim() !== String(settings.port) ||
@@ -228,6 +331,25 @@ export function LocalModelPage({
       setPendingDownloadModelId(null);
     }
   }, [isDownloadingModel]);
+
+  const engineCustomModels = React.useMemo(
+    () => custom_models.filter((item) => formatMatchesEngine(item.format ?? 'gguf', activeEngine)),
+    [activeEngine, custom_models]
+  );
+
+  const hasCompatibleActiveModel = React.useMemo(() => {
+    if (!settings.active_model_id) return false;
+    if (activeEngine === 'llama_cpp') {
+      return (
+        presets.some((p) => p.id === settings.active_model_id && p.downloaded) ||
+        engineCustomModels.some((c) => c.id === settings.active_model_id && c.exists)
+      );
+    }
+    return engineCustomModels.some((c) => c.id === settings.active_model_id && c.exists);
+  }, [activeEngine, engineCustomModels, presets, settings.active_model_id]);
+
+  const runtimeReadyForStart =
+    runtime.installed && (activeEngine === 'llama_cpp' || runtime.python_ready);
 
   const activeModelDisplay = React.useMemo(() => {
     if (!settings.active_model_id) return '未选择模型';
@@ -271,7 +393,7 @@ export function LocalModelPage({
       ? Math.max(1, Math.min(720, rawIdleMins))
       : settings.idle_unload_minutes;
     const ctxSize = Number.isFinite(rawCtxSize)
-      ? Math.max(1024, Math.min(32768, rawCtxSize))
+      ? Math.max(1024, Math.min(262144, rawCtxSize))
       : settings.ctx_size;
     const gpuLayers = Number.isFinite(rawGpuLayers)
       ? Math.max(-1, Math.min(200, rawGpuLayers))
@@ -352,9 +474,12 @@ export function LocalModelPage({
 
         <div className="mt-3 rounded-lg bg-[var(--surface-sunken)] border border-[var(--border)] px-3.5 py-2.5 text-[12.5px] space-y-1.5">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <span className="text-[var(--text-secondary)]">
-              当前模型：<strong className="text-[var(--text-primary)]">{activeModelDisplay}</strong>
-            </span>
+            <div className="flex flex-wrap items-center gap-2 min-w-0">
+              <Badge tone="neutral">{engineShortName(activeEngine)}</Badge>
+              <span className="text-[var(--text-secondary)] truncate">
+                当前模型：<strong className="text-[var(--text-primary)]">{activeModelDisplay}</strong>
+              </span>
+            </div>
             <span className="font-mono text-[12px] text-[var(--text-muted)]">
               http://127.0.0.1:{settings.port}/v1
             </span>
@@ -408,7 +533,7 @@ export function LocalModelPage({
           {!isRunning && !isStarting ? (
             <Button
               variant="primary"
-              disabled={busy || !settings.enabled || !runtime.installed || !settings.active_model_id}
+              disabled={busy || !settings.enabled || !runtimeReadyForStart || !hasCompatibleActiveModel}
               loading={busyTask === 'local-start'}
               onClick={onStartServer}
             >
@@ -428,7 +553,7 @@ export function LocalModelPage({
           )}
 
           <Button
-            disabled={busy || !settings.enabled || !runtime.installed || !settings.active_model_id}
+            disabled={busy || !settings.enabled || !runtimeReadyForStart || !hasCompatibleActiveModel}
             loading={busyTask === 'local-test'}
             onClick={onTestLocalTranslation}
           >
@@ -510,131 +635,465 @@ export function LocalModelPage({
         </div>
       </Card>
 
-      {/* 3. 推理引擎（llama-server） */}
+      {/* 3. 推理引擎（llama.cpp / Basalt / Strata） */}
       <Card>
         <div className="flex items-center justify-between gap-2 mb-3">
-          <SectionTitle className="mb-0">推理引擎（llama-server）</SectionTitle>
+          <SectionTitle className="mb-0">
+            推理引擎（{engineShortName(activeEngine)}）
+          </SectionTitle>
           {runtime.installed ? (
-            <Badge tone="success">
-              已就绪 · {runtime.version}
-              {runtime.is_custom_path ? '（自定义）' : ''}
-            </Badge>
+            activeEngine !== 'llama_cpp' && !runtime.python_ready ? (
+              <Badge tone="warning">Python 环境待检查</Badge>
+            ) : (
+              <Badge tone="success">
+                已就绪 · {runtime.version}
+                {runtime.is_custom_path && activeEngine === 'llama_cpp' ? '（自定义）' : ''}
+              </Badge>
+            )
           ) : (
-            <Badge tone="warning">未安装</Badge>
+            <Badge tone={activeEngine === 'llama_cpp' ? 'warning' : 'neutral'}>
+              {activeEngine === 'llama_cpp' ? '未安装' : '未接入（仅探测）'}
+            </Badge>
           )}
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-[1fr_auto] gap-2.5 items-end">
-          <div>
-            <FieldLabel htmlFor="local-backend-select">
-              {runtime.is_custom_path ? '加速模式（外部 llama.cpp 已自动识别，可手动覆盖）' : '加速后端'}
-            </FieldLabel>
-            <SelectDropdown
-              id="local-backend-select"
-              value={settings.backend}
-              options={BACKEND_OPTIONS}
-              disabled={busy}
-              onChange={(val) =>
-                // 使用外部 llama.cpp 时保留其路径，仅调整卸载策略（纯 CPU 会把 -ngl 置 0）。
-                onSaveSettings(
-                  {
-                    ...settings,
-                    backend: val as RuntimeBackend,
-                    custom_server_path: runtime.is_custom_path ? settings.custom_server_path : '',
-                  },
-                  false
-                )
-              }
-            />
-          </div>
-          <div className="flex flex-wrap items-center gap-2">
-            <Button
-              variant={runtime.installed ? 'default' : 'primary'}
-              disabled={busy}
-              loading={isDownloadingRuntime}
-              onClick={() => onDownloadRuntime(settings.backend)}
-              title={runtime.is_custom_path ? '下载由本软件托管的引擎，并改用它' : undefined}
-            >
-              <Download className="h-3.5 w-3.5" />
-              {runtime.is_custom_path ? '下载托管引擎' : runtime.installed ? '更新引擎' : '下载引擎'}
-            </Button>
-            {isDownloadingRuntime && (
-              <Button variant="ghost" size="sm" onClick={onCancelDownload}>
-                <X className="h-3.5 w-3.5" />
-                取消
-              </Button>
-            )}
-            <Button variant="ghost" size="sm" disabled={busy} onClick={() => onOpenDir('runtime')}>
-              <FolderOpen className="h-3.5 w-3.5" />
-            </Button>
-          </div>
+        {/* 三引擎切换栏 */}
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 mb-3.5">
+          {ENGINE_TABS.map((tab) => {
+            const selected = activeEngine === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                disabled={busy}
+                onClick={() => {
+                  if (!selected) {
+                    onSaveSettings({ ...settings, engine: tab.id }, false);
+                  }
+                }}
+                className={cn(
+                  'rounded-lg border px-3 py-2 text-left transition-colors disabled:opacity-50',
+                  selected
+                    ? 'bg-[var(--accent-subtle)] border-[var(--accent-border)] text-[var(--text-primary)]'
+                    : 'bg-[var(--surface-sunken)] border-[var(--border)] text-[var(--text-secondary)] hover:border-[var(--border-strong)]'
+                )}
+              >
+                <div className="text-[13px] font-medium flex items-center justify-between gap-1.5">
+                  <span>{tab.title}</span>
+                  {selected && <Badge tone="accent">当前</Badge>}
+                </div>
+                <div className="text-[11.5px] text-[var(--text-muted)] mt-0.5 truncate">
+                  {tab.subtitle}
+                </div>
+              </button>
+            );
+          })}
         </div>
 
-        {/* 已有 llama.cpp：文件夹 / llama-server.exe 均可，自动识别后端与版本 */}
-        <div className="mt-3 rounded-lg bg-[var(--surface-sunken)] border border-[var(--border)] px-3.5 py-3 space-y-2.5">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="text-[12.5px] font-medium text-[var(--text-primary)]">
-              使用已有 llama.cpp（便携版 / 自行编译版）
+        {activeEngine === 'llama_cpp' && (
+          <>
+            <div className="grid grid-cols-1 sm:grid-cols-[1fr_auto] gap-2.5 items-end">
+              <div>
+                <FieldLabel htmlFor="local-backend-select">
+                  {runtime.is_custom_path
+                    ? '加速模式（外部 llama.cpp 已自动识别，可手动覆盖）'
+                    : '加速后端'}
+                </FieldLabel>
+                <SelectDropdown
+                  id="local-backend-select"
+                  value={settings.backend}
+                  options={BACKEND_OPTIONS}
+                  disabled={busy}
+                  onChange={(val) =>
+                    // 使用外部 llama.cpp 时保留其路径，仅调整卸载策略（纯 CPU 会把 -ngl 置 0）。
+                    onSaveSettings(
+                      {
+                        ...settings,
+                        backend: val as RuntimeBackend,
+                        custom_server_path: runtime.is_custom_path
+                          ? settings.custom_server_path
+                          : '',
+                      },
+                      false
+                    )
+                  }
+                />
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <Button
+                  variant={runtime.installed ? 'default' : 'primary'}
+                  disabled={busy}
+                  loading={isDownloadingRuntime}
+                  onClick={() => onDownloadRuntime(settings.backend)}
+                  title={runtime.is_custom_path ? '下载由本软件托管的引擎，并改用它' : undefined}
+                >
+                  <Download className="h-3.5 w-3.5" />
+                  {runtime.is_custom_path
+                    ? '下载托管引擎'
+                    : runtime.installed
+                      ? '更新引擎'
+                      : '下载引擎'}
+                </Button>
+                {isDownloadingRuntime && (
+                  <Button variant="ghost" size="sm" onClick={onCancelDownload}>
+                    <X className="h-3.5 w-3.5" />
+                    取消
+                  </Button>
+                )}
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  disabled={busy}
+                  onClick={() => onOpenDir('runtime')}
+                >
+                  <FolderOpen className="h-3.5 w-3.5" />
+                </Button>
+              </div>
             </div>
-            {runtime.is_custom_path && (
-              <Badge tone={runtime.installed ? 'success' : 'danger'}>
-                {runtime.installed ? '正在使用' : '路径失效'}
-              </Badge>
+
+            {/* 已有 llama.cpp：文件夹 / llama-server.exe 均可，自动识别后端与版本 */}
+            <div className="mt-3 rounded-lg bg-[var(--surface-sunken)] border border-[var(--border)] px-3.5 py-3 space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="text-[12.5px] font-medium text-[var(--text-primary)]">
+                  使用已有 llama.cpp（便携版 / 自行编译版）
+                </div>
+                {runtime.is_custom_path && (
+                  <Badge tone={runtime.installed ? 'success' : 'danger'}>
+                    {runtime.installed ? '正在使用' : '路径失效'}
+                  </Badge>
+                )}
+              </div>
+              <div className="flex items-center gap-2">
+                <Input
+                  value={llamaPathDraft}
+                  disabled={busy}
+                  onChange={(e) => setLlamaPathDraft(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' && llamaPathDraft.trim()) {
+                      e.preventDefault();
+                      onApplyLlamaPath(llamaPathDraft.trim());
+                    }
+                  }}
+                  placeholder="输入或粘贴 llama.cpp 文件夹或 llama-server.exe 路径（如 D:\Tools\llama.cpp）"
+                  className="font-mono text-[12px] h-[30px]"
+                />
+                <Button
+                  size="sm"
+                  disabled={
+                    busy ||
+                    !llamaPathDraft.trim() ||
+                    llamaPathDraft.trim() === settings.custom_server_path
+                  }
+                  loading={busyTask === 'local-external-llama'}
+                  onClick={() => onApplyLlamaPath(llamaPathDraft.trim())}
+                >
+                  应用路径
+                </Button>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <Button
+                  variant="primary"
+                  size="sm"
+                  disabled={busy}
+                  loading={busyTask === 'local-external-llama'}
+                  onClick={onBrowseLlamaDir}
+                >
+                  <FolderOpen className="h-3.5 w-3.5" />
+                  选择 llama.cpp 文件夹
+                </Button>
+                <Button size="sm" disabled={busy} onClick={onBrowseLlamaExe}>
+                  选择 llama-server.exe
+                </Button>
+                {runtime.is_custom_path && (
+                  <Button size="sm" variant="ghost" disabled={busy} onClick={onClearExternalLlama}>
+                    改用托管引擎
+                  </Button>
+                )}
+              </div>
+              <Hint>
+                支持直接粘贴或选择 llama.cpp 文件夹（如{' '}
+                <span className="font-mono">D:\Tools\llama.cpp</span>，自动查找 build/bin 等子目录）或直接拖入窗口；软件会按同目录的
+                ggml-cuda / ggml-vulkan DLL 自动识别加速后端并读取版本，不复制、不修改原有文件。
+              </Hint>
+            </div>
+          </>
+        )}
+
+        {activeEngine === 'basalt' && (
+          <div className="space-y-3">
+            {!snapshot.has_blackwell_gpu && (
+              <div className="flex items-start gap-2 rounded-lg bg-[var(--warning-subtle,var(--surface-sunken))] border border-[var(--border-strong)] px-3.5 py-2.5 text-[12px] text-[var(--warning)]">
+                <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5" />
+                <span>
+                  未检测到 NVIDIA Blackwell 架构显卡（如 RTX 50 系列）：Basalt 原生内核需要
+                  sm_120+ 与 CUDA 13，旧架构显卡建议使用 llama.cpp 或 Strata。
+                </span>
+              </div>
             )}
+
+            <div className="rounded-lg bg-[var(--surface-sunken)] border border-[var(--border)] px-3.5 py-3 space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="text-[12.5px] font-medium text-[var(--text-primary)]">
+                  接入本机已有 Basalt（仅探测，不主动安装）
+                </div>
+                {settings.basalt_server_path && (
+                  <Badge tone={runtime.installed ? 'success' : 'danger'}>
+                    {runtime.installed ? '已定位' : '路径失效'}
+                  </Badge>
+                )}
+              </div>
+              <div className="flex items-center gap-2">
+                <Input
+                  value={basaltPathDraft}
+                  disabled={busy}
+                  onChange={(e) => setBasaltPathDraft(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' && basaltPathDraft.trim()) {
+                      e.preventDefault();
+                      onApplyExternalEngine('basalt', basaltPathDraft.trim(), basaltPythonDraft.trim());
+                    }
+                  }}
+                  placeholder="输入或粘贴 Basalt 根目录或 bin\basalt.exe（如 D:\Portable\LLM\basalt）"
+                  className="font-mono text-[12px] h-[30px]"
+                />
+                <Button
+                  size="sm"
+                  disabled={
+                    busy ||
+                    !basaltPathDraft.trim() ||
+                    (basaltPathDraft.trim() === settings.basalt_server_path &&
+                      basaltPythonDraft.trim() === settings.basalt_python_path)
+                  }
+                  loading={busyTask === 'local-external-engine'}
+                  onClick={() =>
+                    onApplyExternalEngine('basalt', basaltPathDraft.trim(), basaltPythonDraft.trim())
+                  }
+                >
+                  应用路径
+                </Button>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <Button
+                  variant="primary"
+                  size="sm"
+                  disabled={busy}
+                  loading={busyTask === 'local-external-engine'}
+                  onClick={() => onBrowseEngineDir('basalt')}
+                >
+                  <FolderOpen className="h-3.5 w-3.5" />
+                  选择 Basalt 文件夹
+                </Button>
+                <Button size="sm" disabled={busy} onClick={onBrowseBasaltExe}>
+                  选择 basalt.exe
+                </Button>
+                <Button
+                  size="sm"
+                  disabled={busy}
+                  loading={busyTask === 'local-detect-engine'}
+                  onClick={() => onAutoDetectEngine('basalt')}
+                >
+                  <ScanSearch className="h-3.5 w-3.5" />
+                  自动探测本机 Basalt
+                </Button>
+                {settings.basalt_server_path && (
+                  <>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      disabled={busy}
+                      onClick={() => onClearExternalEngine('basalt')}
+                    >
+                      清除路径
+                    </Button>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      disabled={busy}
+                      title="打开 Basalt 目录"
+                      onClick={() => onOpenDir('runtime')}
+                    >
+                      <FolderOpen className="h-3.5 w-3.5" />
+                    </Button>
+                  </>
+                )}
+              </div>
+
+              {/* 可选 Python 路径覆盖（默认自动复用目录内 .venv） */}
+              <div className="pt-2 border-t border-[var(--border)] space-y-1.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-[12px] text-[var(--text-secondary)]">
+                    Python 解释器（可选，留空自动使用 Basalt 目录下的 .venv）
+                  </span>
+                  {runtime.installed && (
+                    <Badge tone={runtime.python_ready ? 'success' : 'warning'}>
+                      {runtime.python_note || (runtime.python_ready ? 'Python 就绪' : '未找到 Python')}
+                    </Badge>
+                  )}
+                </div>
+                <div className="flex items-center gap-2">
+                  <Input
+                    value={basaltPythonDraft}
+                    disabled={busy}
+                    onChange={(e) => setBasaltPythonDraft(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' && basaltPathDraft.trim()) {
+                        e.preventDefault();
+                        onApplyExternalEngine('basalt', basaltPathDraft.trim(), basaltPythonDraft.trim());
+                      }
+                    }}
+                    placeholder={
+                      runtime.python_path || '留空自动查找 .venv\\Scripts\\python.exe 或系统 Python 3.12+'
+                    }
+                    className="font-mono text-[12px] h-[28px]"
+                  />
+                  <Button size="sm" disabled={busy} onClick={() => onBrowseEnginePython('basalt')}>
+                    选择 python.exe
+                  </Button>
+                </div>
+              </div>
+
+              <Hint>
+                需要本机已有包含 <span className="font-mono">bin\basalt.exe</span> 与{' '}
+                <span className="font-mono">serve\server.py</span> 的 Basalt 目录（可直接把文件夹拖入窗口），本软件只引用路径并在退出游戏后自动终止整个进程树释放显存。
+              </Hint>
+            </div>
           </div>
-          <div className="flex items-center gap-2">
-            <Input
-              value={llamaPathDraft}
-              disabled={busy}
-              onChange={(e) => setLlamaPathDraft(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter' && llamaPathDraft.trim()) {
-                  e.preventDefault();
-                  onApplyLlamaPath(llamaPathDraft.trim());
-                }
-              }}
-              placeholder="输入或粘贴 llama.cpp 文件夹或 llama-server.exe 路径（如 D:\Tools\llama.cpp）"
-              className="font-mono text-[12px] h-[30px]"
-            />
-            <Button
-              size="sm"
-              disabled={
-                busy ||
-                !llamaPathDraft.trim() ||
-                llamaPathDraft.trim() === settings.custom_server_path
-              }
-              loading={busyTask === 'local-external-llama'}
-              onClick={() => onApplyLlamaPath(llamaPathDraft.trim())}
-            >
-              应用路径
-            </Button>
+        )}
+
+        {activeEngine === 'strata' && (
+          <div className="space-y-3">
+            <div className="rounded-lg bg-[var(--surface-sunken)] border border-[var(--border)] px-3.5 py-3 space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="text-[12.5px] font-medium text-[var(--text-primary)]">
+                  接入本机已有 Strata（仅探测，不主动安装）
+                </div>
+                {settings.strata_server_path && (
+                  <Badge tone={runtime.installed ? 'success' : 'danger'}>
+                    {runtime.installed ? '已定位' : '路径失效'}
+                  </Badge>
+                )}
+              </div>
+              <div className="flex items-center gap-2">
+                <Input
+                  value={strataPathDraft}
+                  disabled={busy}
+                  onChange={(e) => setStrataPathDraft(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' && strataPathDraft.trim()) {
+                      e.preventDefault();
+                      onApplyExternalEngine('strata', strataPathDraft.trim(), strataPythonDraft.trim());
+                    }
+                  }}
+                  placeholder="输入或粘贴 Strata 根目录（含 terminal\serve\server.py）"
+                  className="font-mono text-[12px] h-[30px]"
+                />
+                <Button
+                  size="sm"
+                  disabled={
+                    busy ||
+                    !strataPathDraft.trim() ||
+                    (strataPathDraft.trim() === settings.strata_server_path &&
+                      strataPythonDraft.trim() === settings.strata_python_path)
+                  }
+                  loading={busyTask === 'local-external-engine'}
+                  onClick={() =>
+                    onApplyExternalEngine('strata', strataPathDraft.trim(), strataPythonDraft.trim())
+                  }
+                >
+                  应用路径
+                </Button>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <Button
+                  variant="primary"
+                  size="sm"
+                  disabled={busy}
+                  loading={busyTask === 'local-external-engine'}
+                  onClick={() => onBrowseEngineDir('strata')}
+                >
+                  <FolderOpen className="h-3.5 w-3.5" />
+                  选择 Strata 文件夹
+                </Button>
+                <Button
+                  size="sm"
+                  disabled={busy}
+                  loading={busyTask === 'local-detect-engine'}
+                  onClick={() => onAutoDetectEngine('strata')}
+                >
+                  <ScanSearch className="h-3.5 w-3.5" />
+                  自动探测本机 Strata
+                </Button>
+                {settings.strata_server_path && (
+                  <>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      disabled={busy}
+                      onClick={() => onClearExternalEngine('strata')}
+                    >
+                      清除路径
+                    </Button>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      disabled={busy}
+                      title="打开 Strata 目录"
+                      onClick={() => onOpenDir('runtime')}
+                    >
+                      <FolderOpen className="h-3.5 w-3.5" />
+                    </Button>
+                  </>
+                )}
+              </div>
+
+              <div className="pt-2 border-t border-[var(--border)] space-y-1.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-[12px] text-[var(--text-secondary)]">
+                    Python 解释器（可选，留空自动使用 Strata 的 terminal\.venv）
+                  </span>
+                  {runtime.installed && (
+                    <Badge tone={runtime.python_ready ? 'success' : 'warning'}>
+                      {runtime.python_note || (runtime.python_ready ? 'Python 就绪' : '未找到 Python')}
+                    </Badge>
+                  )}
+                </div>
+                <div className="flex items-center gap-2">
+                  <Input
+                    value={strataPythonDraft}
+                    disabled={busy}
+                    onChange={(e) => setStrataPythonDraft(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' && strataPathDraft.trim()) {
+                        e.preventDefault();
+                        onApplyExternalEngine('strata', strataPathDraft.trim(), strataPythonDraft.trim());
+                      }
+                    }}
+                    placeholder={
+                      runtime.python_path || '留空自动查找 terminal\\.venv\\Scripts\\python.exe 或系统 Python'
+                    }
+                    className="font-mono text-[12px] h-[28px]"
+                  />
+                  <Button size="sm" disabled={busy} onClick={() => onBrowseEnginePython('strata')}>
+                    选择 python.exe
+                  </Button>
+                </div>
+              </div>
+
+              <Hint>
+                Strata 侧以托管已有 <span className="font-mono">strata-*.json</span> Profile 为主（裸{' '}
+                <span className="font-mono">.gguf</span> 建议切回 llama.cpp）；支持把 Strata 目录或 Profile 文件直接拖入窗口。
+              </Hint>
+            </div>
           </div>
-          <div className="flex flex-wrap items-center gap-2">
-            <Button variant="primary" size="sm" disabled={busy} loading={busyTask === 'local-external-llama'} onClick={onBrowseLlamaDir}>
-              <FolderOpen className="h-3.5 w-3.5" />
-              选择 llama.cpp 文件夹
-            </Button>
-            <Button size="sm" disabled={busy} onClick={onBrowseLlamaExe}>
-              选择 llama-server.exe
-            </Button>
-            {runtime.is_custom_path && (
-              <Button size="sm" variant="ghost" disabled={busy} onClick={onClearExternalLlama}>
-                改用托管引擎
-              </Button>
-            )}
-          </div>
-          <Hint>
-            支持直接粘贴或选择 llama.cpp 文件夹（如 <span className="font-mono">D:\Tools\llama.cpp</span>，自动查找 build/bin 等子目录）或直接拖入窗口；软件会按同目录的 ggml-cuda / ggml-vulkan DLL 自动识别加速后端并读取版本，不复制、不修改原有文件。
-          </Hint>
-        </div>
+        )}
 
         {runtime.server_path && (
-          <Hint className="mt-2 font-mono text-[11.5px] truncate" >
+          <Hint className="mt-2 font-mono text-[11.5px] truncate">
             当前路径：{runtime.server_path}
           </Hint>
         )}
 
-        {isDownloadingRuntime && downloadProgress && (
+        {activeEngine === 'llama_cpp' && isDownloadingRuntime && downloadProgress && (
           <div className="mt-3 rounded-lg bg-[var(--surface-sunken)] border border-[var(--border)] px-3.5 py-2.5 space-y-1.5">
             <div className="flex items-center justify-between text-[12px]">
               <span className="text-[var(--text-primary)] truncate">{downloadProgress.message}</span>
@@ -655,296 +1114,512 @@ export function LocalModelPage({
         )}
       </Card>
 
-      {/* 4. 模型管理：推荐下载 + 已有 GGUF */}
+      {/* 4. 模型管理：按当前引擎展示对应模型与配置 */}
       <Card>
-        <div className="flex items-center justify-between gap-2 mb-3">
-          <SectionTitle className="mb-0">模型管理（下载与已有 GGUF）</SectionTitle>
-          <div className="flex items-center gap-2">
-            <Badge tone="neutral">
-              清单 {snapshot.catalog.updated_at}
-            </Badge>
-            <Button
-              size="sm"
-              disabled={busy}
-              loading={busyTask === 'local-refresh-catalog'}
-              onClick={onRefreshCatalog}
-            >
-              <RefreshCw className="h-3.5 w-3.5" />
-              刷新清单
-            </Button>
-          </div>
-        </div>
-
-        {/* 存储目录与下载源 */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mb-4">
-          <div>
-            <div className="flex items-center justify-between mb-1.5">
-              <FieldLabel className="mb-0">模型存放目录</FieldLabel>
-              {snapshot.models_dir_free_bytes !== null && (
-                <span className="text-[11.5px] text-[var(--text-muted)]">
-                  剩余 {formatBytes(snapshot.models_dir_free_bytes)}
-                </span>
-              )}
+        {activeEngine === 'llama_cpp' ? (
+          <>
+            <div className="flex items-center justify-between gap-2 mb-3">
+              <SectionTitle className="mb-0">模型管理（下载与已有 GGUF）</SectionTitle>
+              <div className="flex items-center gap-2">
+                <Badge tone="neutral">清单 {snapshot.catalog.updated_at}</Badge>
+                <Button
+                  size="sm"
+                  disabled={busy}
+                  loading={busyTask === 'local-refresh-catalog'}
+                  onClick={onRefreshCatalog}
+                >
+                  <RefreshCw className="h-3.5 w-3.5" />
+                  刷新清单
+                </Button>
+              </div>
             </div>
-            <div className="flex items-center gap-1.5">
-              <Input
-                value={settings.models_dir}
-                readOnly
-                title={settings.models_dir}
-                className="font-mono text-[12px]"
-              />
-              <Button size="sm" disabled={busy} onClick={onBrowseModelsDir}>
-                更改
-              </Button>
-              <Button
-                size="sm"
-                variant="ghost"
-                disabled={busy}
-                title="打开模型目录"
-                onClick={() => onOpenDir('models')}
-              >
-                <FolderOpen className="h-3.5 w-3.5" />
-              </Button>
+
+            {/* 存储目录与下载源 */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mb-4">
+              <div>
+                <div className="flex items-center justify-between mb-1.5">
+                  <FieldLabel className="mb-0">模型存放目录</FieldLabel>
+                  {snapshot.models_dir_free_bytes !== null && (
+                    <span className="text-[11.5px] text-[var(--text-muted)]">
+                      剩余 {formatBytes(snapshot.models_dir_free_bytes)}
+                    </span>
+                  )}
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <Input
+                    value={settings.models_dir}
+                    readOnly
+                    title={settings.models_dir}
+                    className="font-mono text-[12px]"
+                  />
+                  <Button size="sm" disabled={busy} onClick={onBrowseModelsDir}>
+                    更改
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    disabled={busy}
+                    title="打开模型目录"
+                    onClick={() => onOpenDir('models')}
+                  >
+                    <FolderOpen className="h-3.5 w-3.5" />
+                  </Button>
+                </div>
+              </div>
+
+              <div>
+                <FieldLabel htmlFor="local-dl-source">下载线路</FieldLabel>
+                <SelectDropdown
+                  id="local-dl-source"
+                  value={settings.download_source}
+                  options={DOWNLOAD_SOURCE_OPTIONS}
+                  disabled={busy}
+                  onChange={(val) =>
+                    onSaveSettings({ ...settings, download_source: val as DownloadSource }, false)
+                  }
+                />
+              </div>
             </div>
-          </div>
 
-          <div>
-            <FieldLabel htmlFor="local-dl-source">下载线路</FieldLabel>
-            <SelectDropdown
-              id="local-dl-source"
-              value={settings.download_source}
-              options={DOWNLOAD_SOURCE_OPTIONS}
-              disabled={busy}
-              onChange={(val) =>
-                onSaveSettings({ ...settings, download_source: val as DownloadSource }, false)
-              }
-            />
-          </div>
-        </div>
+            {/* 推荐无审查英译中模型 */}
+            <div className="text-[12.5px] font-medium text-[var(--text-secondary)] mb-2">
+              推荐无审查模型（英译中）
+            </div>
+            <div className="space-y-2">
+              {presets.map((item) => {
+                const isActive = settings.active_model_id === item.id;
+                const downloadingThis =
+                  isDownloadingModel &&
+                  (downloadProgress?.target_id === item.id || pendingDownloadModelId === item.id);
+                const itemPct =
+                  downloadingThis && downloadProgress?.total && downloadProgress.total > 0
+                    ? Math.min(
+                        100,
+                        Math.round((downloadProgress.downloaded / downloadProgress.total) * 100)
+                      )
+                    : null;
+                const hasPartial = !item.downloaded && item.part_bytes > 0;
 
-        {/* 推荐无审查英译中模型 */}
-        <div className="text-[12.5px] font-medium text-[var(--text-secondary)] mb-2">
-          推荐无审查模型（英译中）
-        </div>
-        <div className="space-y-2">
-          {presets.map((item) => {
-            const isActive = settings.active_model_id === item.id;
-            const downloadingThis =
-              isDownloadingModel &&
-              (downloadProgress?.target_id === item.id || pendingDownloadModelId === item.id);
-            const itemPct =
-              downloadingThis && downloadProgress?.total && downloadProgress.total > 0
-                ? Math.min(100, Math.round((downloadProgress.downloaded / downloadProgress.total) * 100))
-                : null;
-            const hasPartial = !item.downloaded && item.part_bytes > 0;
+                return (
+                  <div
+                    key={item.id}
+                    className={cn(
+                      'rounded-lg border px-3.5 py-3 transition-colors',
+                      isActive
+                        ? 'bg-[var(--accent-subtle)]/50 border-[var(--accent-border)]'
+                        : 'bg-[var(--surface-sunken)] border-[var(--border)]'
+                    )}
+                  >
+                    <div className="flex flex-wrap items-start justify-between gap-3">
+                      <div className="min-w-0 flex-1 space-y-1">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="text-[13px] font-medium text-[var(--text-primary)]">
+                            {item.name}
+                          </span>
+                          <Badge tone={fitBadgeTone(item.fit)}>{item.fit_label}</Badge>
+                          {item.uncensored && <Badge tone="neutral">无审查</Badge>}
+                          <Badge tone="neutral">{formatBytes(item.size_bytes)}</Badge>
+                        </div>
+                        <p className="text-[12px] text-[var(--text-secondary)] leading-relaxed">
+                          {item.description}
+                        </p>
+                        {hasPartial && !downloadingThis && (
+                          <p className="text-[11.5px] text-[var(--accent)]">
+                            已下载 {formatBytes(item.part_bytes)}，支持断点续传
+                          </p>
+                        )}
+                      </div>
 
-            return (
-              <div
-                key={item.id}
-                className={cn(
-                  'rounded-lg border px-3.5 py-3 transition-colors',
-                  isActive
-                    ? 'bg-[var(--accent-subtle)]/50 border-[var(--accent-border)]'
-                    : 'bg-[var(--surface-sunken)] border-[var(--border)]'
-                )}
-              >
-                <div className="flex flex-wrap items-start justify-between gap-3">
-                  <div className="min-w-0 flex-1 space-y-1">
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <span className="text-[13px] font-medium text-[var(--text-primary)]">
-                        {item.name}
-                      </span>
-                      <Badge tone={fitBadgeTone(item.fit)}>{item.fit_label}</Badge>
-                      {item.uncensored && <Badge tone="neutral">无审查</Badge>}
-                      <Badge tone="neutral">{formatBytes(item.size_bytes)}</Badge>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        {item.downloaded ? (
+                          <>
+                            {isActive ? (
+                              <Badge tone="accent">当前使用</Badge>
+                            ) : (
+                              <Button
+                                size="sm"
+                                variant="primary"
+                                disabled={busy}
+                                onClick={() => selectActiveModel(item.id)}
+                              >
+                                设为当前
+                              </Button>
+                            )}
+                            {item.can_delete_file ? (
+                              <Button
+                                size="icon"
+                                variant="ghost"
+                                disabled={busy}
+                                title="删除已下载的模型文件"
+                                onClick={() => onRemoveModel(item.id, item.name, true, true)}
+                              >
+                                <Trash2 className="h-3.5 w-3.5 text-[var(--danger)]" />
+                              </Button>
+                            ) : (
+                              <Badge tone="neutral">引用已有文件</Badge>
+                            )}
+                          </>
+                        ) : downloadingThis ? (
+                          <Button size="sm" variant="ghost" onClick={onCancelDownload}>
+                            <X className="h-3.5 w-3.5" />
+                            取消
+                          </Button>
+                        ) : (
+                          <Button
+                            size="sm"
+                            variant={item.is_recommended ? 'primary' : 'default'}
+                            disabled={busy}
+                            onClick={() => {
+                              setPendingDownloadModelId(item.id);
+                              onDownloadModel(item.id);
+                            }}
+                          >
+                            <Download className="h-3.5 w-3.5" />
+                            {hasPartial ? '继续下载' : '下载'}
+                          </Button>
+                        )}
+                      </div>
                     </div>
-                    <p className="text-[12px] text-[var(--text-secondary)] leading-relaxed">
-                      {item.description}
-                    </p>
-                    {hasPartial && !downloadingThis && (
-                      <p className="text-[11.5px] text-[var(--accent)]">
-                        已下载 {formatBytes(item.part_bytes)}，支持断点续传
-                      </p>
+
+                    {downloadingThis && downloadProgress && (
+                      <div className="mt-2.5 space-y-1">
+                        <div className="flex items-center justify-between text-[11.5px] text-[var(--text-secondary)]">
+                          <span>{downloadProgress.message}</span>
+                          <span className="font-mono">
+                            {formatBytes(downloadProgress.downloaded)}
+                            {downloadProgress.total
+                              ? ` / ${formatBytes(downloadProgress.total)}`
+                              : ''}
+                            {itemPct !== null ? ` (${itemPct}%)` : ''}
+                            {downloadProgress.speed_bps > 0
+                              ? ` · ${formatBytes(downloadProgress.speed_bps)}/s`
+                              : ''}
+                          </span>
+                        </div>
+                        <div className="h-1.5 w-full rounded-full bg-[var(--border)] overflow-hidden">
+                          <div
+                            className="h-full bg-[var(--accent)] transition-[width] duration-150"
+                            style={{ width: `${itemPct ?? 20}%` }}
+                          />
+                        </div>
+                      </div>
                     )}
                   </div>
+                );
+              })}
+            </div>
 
-                  <div className="flex items-center gap-1.5 shrink-0">
-                    {item.downloaded ? (
-                      <>
+            {/* 已有 GGUF 模型（外部路径直用） */}
+            <div className="mt-5 pt-4 border-t border-[var(--border)]">
+              <div className="flex flex-wrap items-center justify-between gap-2 mb-2.5">
+                <div>
+                  <div className="text-[12.5px] font-medium text-[var(--text-secondary)]">
+                    已有 GGUF 模型（直接引用路径，不复制文件）
+                  </div>
+                  <Hint className="mt-0.5">
+                    可直接选择手动下载或 LM Studio 的 .gguf，也可一键扫描 Ollama / LM Studio 已下载模型（无需打开 Ollama）。
+                  </Hint>
+                </div>
+                <div className="flex items-center gap-2">
+                  <Button
+                    size="sm"
+                    disabled={busy}
+                    loading={busyTask === 'local-import-gguf'}
+                    onClick={onImportGguf}
+                  >
+                    <FolderOpen className="h-3.5 w-3.5" />
+                    选择已有 GGUF
+                  </Button>
+                  <Button
+                    size="sm"
+                    disabled={busy}
+                    loading={busyTask === 'local-scan'}
+                    onClick={onScanExistingModels}
+                  >
+                    <ScanSearch className="h-3.5 w-3.5" />
+                    扫描 Ollama / LM Studio
+                  </Button>
+                </div>
+              </div>
+
+              {engineCustomModels.length === 0 ? (
+                <div className="rounded-lg border border-dashed border-[var(--border-strong)] px-4 py-4 text-center text-[12.5px] text-[var(--text-muted)]">
+                  尚未导入外部 GGUF 模型。也可直接把 .gguf 文件拖入本窗口。
+                </div>
+              ) : (
+                <div className="space-y-2">
+                  {engineCustomModels.map((item) => {
+                    const isActive = settings.active_model_id === item.id;
+                    return (
+                      <div
+                        key={item.id}
+                        className={cn(
+                          'rounded-lg border px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-3',
+                          isActive
+                            ? 'bg-[var(--accent-subtle)]/50 border-[var(--accent-border)]'
+                            : 'bg-[var(--surface-sunken)] border-[var(--border)]'
+                        )}
+                      >
+                        <div className="min-w-0 flex-1">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="text-[13px] font-medium text-[var(--text-primary)] truncate">
+                              {item.name}
+                            </span>
+                            <Badge tone="neutral">{sourceLabel(item.source)}</Badge>
+                            <Badge tone={fitBadgeTone(item.fit)}>{item.fit_label}</Badge>
+                            <Badge tone="neutral">{formatBytes(item.size_bytes)}</Badge>
+                            {!item.exists && <Badge tone="danger">文件不存在</Badge>}
+                          </div>
+                          <div
+                            className="mt-1 font-mono text-[11.5px] text-[var(--text-muted)] truncate"
+                            title={item.path}
+                          >
+                            {item.path}
+                          </div>
+                        </div>
+
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          {isActive ? (
+                            <Badge tone="accent">当前使用</Badge>
+                          ) : (
+                            <Button
+                              size="sm"
+                              variant="primary"
+                              disabled={busy || !item.exists}
+                              onClick={() => selectActiveModel(item.id)}
+                            >
+                              设为当前
+                            </Button>
+                          )}
+                          <Button
+                            size="icon"
+                            variant="ghost"
+                            disabled={busy}
+                            title={item.can_delete_file ? '移除或删除模型' : '仅从列表移除（不删外部文件）'}
+                            onClick={() =>
+                              onRemoveModel(item.id, item.name, item.can_delete_file, false)
+                            }
+                          >
+                            <Trash2 className="h-3.5 w-3.5 text-[var(--danger)]" />
+                          </Button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          </>
+        ) : activeEngine === 'basalt' ? (
+          <>
+            <div className="flex flex-wrap items-center justify-between gap-2 mb-2.5">
+              <div>
+                <SectionTitle className="mb-0">模型管理（Basalt 模型包与配置文件）</SectionTitle>
+                <Hint className="mt-1">
+                  支持直接加载 <span className="font-mono">.basalt</span> 模型包，或导入你深度调优好的{' '}
+                  <span className="font-mono">basalt_config.json</span>（仅读取引用，绝不修改原文件）。
+                </Hint>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <Button
+                  size="sm"
+                  variant="primary"
+                  disabled={busy}
+                  loading={busyTask === 'local-import-model'}
+                  onClick={() => onImportModelByKind('basalt_pack')}
+                >
+                  <FolderOpen className="h-3.5 w-3.5" />
+                  选择 .basalt 模型
+                </Button>
+                <Button
+                  size="sm"
+                  disabled={busy}
+                  loading={busyTask === 'local-import-model'}
+                  onClick={() => onImportModelByKind('basalt_config')}
+                >
+                  导入 basalt_config.json
+                </Button>
+                <Button
+                  size="sm"
+                  disabled={busy}
+                  loading={busyTask === 'local-scan'}
+                  onClick={onScanExistingModels}
+                >
+                  <ScanSearch className="h-3.5 w-3.5" />
+                  扫描已有模型
+                </Button>
+              </div>
+            </div>
+
+            {engineCustomModels.length === 0 ? (
+              <div className="rounded-lg border border-dashed border-[var(--border-strong)] px-4 py-5 text-center text-[12.5px] text-[var(--text-muted)]">
+                尚未导入 Basalt 模型。可直接把 <span className="font-mono">.basalt</span> 文件或{' '}
+                <span className="font-mono">basalt_config.json</span> 拖入本窗口，或点击上方「扫描已有模型」自动发现相邻{' '}
+                <span className="font-mono">models</span> 目录。
+              </div>
+            ) : (
+              <div className="space-y-2">
+                {engineCustomModels.map((item) => {
+                  const isActive = settings.active_model_id === item.id;
+                  return (
+                    <div
+                      key={item.id}
+                      className={cn(
+                        'rounded-lg border px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-3',
+                        isActive
+                          ? 'bg-[var(--accent-subtle)]/50 border-[var(--accent-border)]'
+                          : 'bg-[var(--surface-sunken)] border-[var(--border)]'
+                      )}
+                    >
+                      <div className="min-w-0 flex-1">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="text-[13px] font-medium text-[var(--text-primary)] truncate">
+                            {item.name}
+                          </span>
+                          <Badge tone="neutral">{formatLabel(item.format)}</Badge>
+                          {item.size_bytes > 0 && (
+                            <Badge tone="neutral">{formatBytes(item.size_bytes)}</Badge>
+                          )}
+                          {!item.exists && <Badge tone="danger">文件不存在</Badge>}
+                        </div>
+                        <div
+                          className="mt-1 font-mono text-[11.5px] text-[var(--text-muted)] truncate"
+                          title={item.path}
+                        >
+                          {item.path}
+                        </div>
+                      </div>
+
+                      <div className="flex items-center gap-1.5 shrink-0">
                         {isActive ? (
                           <Badge tone="accent">当前使用</Badge>
                         ) : (
                           <Button
                             size="sm"
                             variant="primary"
-                            disabled={busy}
+                            disabled={busy || !item.exists}
                             onClick={() => selectActiveModel(item.id)}
                           >
                             设为当前
                           </Button>
                         )}
-                        {item.can_delete_file ? (
-                          <Button
-                            size="icon"
-                            variant="ghost"
-                            disabled={busy}
-                            title="删除已下载的模型文件"
-                            onClick={() => onRemoveModel(item.id, item.name, true, true)}
-                          >
-                            <Trash2 className="h-3.5 w-3.5 text-[var(--danger)]" />
-                          </Button>
-                        ) : (
-                          <Badge tone="neutral">引用已有文件</Badge>
-                        )}
-                      </>
-                    ) : downloadingThis ? (
-                      <Button size="sm" variant="ghost" onClick={onCancelDownload}>
-                        <X className="h-3.5 w-3.5" />
-                        取消
-                      </Button>
-                    ) : (
-                      <Button
-                        size="sm"
-                        variant={item.is_recommended ? 'primary' : 'default'}
-                        disabled={busy}
-                        onClick={() => {
-                          setPendingDownloadModelId(item.id);
-                          onDownloadModel(item.id);
-                        }}
-                      >
-                        <Download className="h-3.5 w-3.5" />
-                        {hasPartial ? '继续下载' : '下载'}
-                      </Button>
-                    )}
-                  </div>
-                </div>
-
-                {downloadingThis && downloadProgress && (
-                  <div className="mt-2.5 space-y-1">
-                    <div className="flex items-center justify-between text-[11.5px] text-[var(--text-secondary)]">
-                      <span>{downloadProgress.message}</span>
-                      <span className="font-mono">
-                        {formatBytes(downloadProgress.downloaded)}
-                        {downloadProgress.total ? ` / ${formatBytes(downloadProgress.total)}` : ''}
-                        {itemPct !== null ? ` (${itemPct}%)` : ''}
-                        {downloadProgress.speed_bps > 0
-                          ? ` · ${formatBytes(downloadProgress.speed_bps)}/s`
-                          : ''}
-                      </span>
-                    </div>
-                    <div className="h-1.5 w-full rounded-full bg-[var(--border)] overflow-hidden">
-                      <div
-                        className="h-full bg-[var(--accent)] transition-[width] duration-150"
-                        style={{ width: `${itemPct ?? 20}%` }}
-                      />
-                    </div>
-                  </div>
-                )}
-              </div>
-            );
-          })}
-        </div>
-
-        {/* 已有 GGUF 模型（外部路径直用） */}
-        <div className="mt-5 pt-4 border-t border-[var(--border)]">
-          <div className="flex flex-wrap items-center justify-between gap-2 mb-2.5">
-            <div>
-              <div className="text-[12.5px] font-medium text-[var(--text-secondary)]">
-                已有 GGUF 模型（直接引用路径，不复制文件）
-              </div>
-              <Hint className="mt-0.5">
-                可直接选择手动下载或 LM Studio 的 .gguf，也可一键扫描 Ollama / LM Studio 已下载模型（无需打开 Ollama）。
-              </Hint>
-            </div>
-            <div className="flex items-center gap-2">
-              <Button
-                size="sm"
-                disabled={busy}
-                loading={busyTask === 'local-import-gguf'}
-                onClick={onImportGguf}
-              >
-                <FolderOpen className="h-3.5 w-3.5" />
-                选择已有 GGUF
-              </Button>
-              <Button
-                size="sm"
-                disabled={busy}
-                loading={busyTask === 'local-scan'}
-                onClick={onScanExistingModels}
-              >
-                <ScanSearch className="h-3.5 w-3.5" />
-                扫描 Ollama / LM Studio
-              </Button>
-            </div>
-          </div>
-
-          {custom_models.length === 0 ? (
-            <div className="rounded-lg border border-dashed border-[var(--border-strong)] px-4 py-4 text-center text-[12.5px] text-[var(--text-muted)]">
-              尚未导入外部 GGUF 模型。也可直接把 .gguf 文件拖入本窗口。
-            </div>
-          ) : (
-            <div className="space-y-2">
-              {custom_models.map((item) => {
-                const isActive = settings.active_model_id === item.id;
-                return (
-                  <div
-                    key={item.id}
-                    className={cn(
-                      'rounded-lg border px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-3',
-                      isActive
-                        ? 'bg-[var(--accent-subtle)]/50 border-[var(--accent-border)]'
-                        : 'bg-[var(--surface-sunken)] border-[var(--border)]'
-                    )}
-                  >
-                    <div className="min-w-0 flex-1">
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <span className="text-[13px] font-medium text-[var(--text-primary)] truncate">
-                          {item.name}
-                        </span>
-                        <Badge tone="neutral">{sourceLabel(item.source)}</Badge>
-                        <Badge tone={fitBadgeTone(item.fit)}>{item.fit_label}</Badge>
-                        <Badge tone="neutral">{formatBytes(item.size_bytes)}</Badge>
-                        {!item.exists && <Badge tone="danger">文件不存在</Badge>}
-                      </div>
-                      <div
-                        className="mt-1 font-mono text-[11.5px] text-[var(--text-muted)] truncate"
-                        title={item.path}
-                      >
-                        {item.path}
-                      </div>
-                    </div>
-
-                    <div className="flex items-center gap-1.5 shrink-0">
-                      {isActive ? (
-                        <Badge tone="accent">当前使用</Badge>
-                      ) : (
                         <Button
-                          size="sm"
-                          variant="primary"
-                          disabled={busy || !item.exists}
-                          onClick={() => selectActiveModel(item.id)}
+                          size="icon"
+                          variant="ghost"
+                          disabled={busy}
+                          title="仅从列表移除（不删外部文件）"
+                          onClick={() => onRemoveModel(item.id, item.name, false, false)}
                         >
-                          设为当前
+                          <Trash2 className="h-3.5 w-3.5 text-[var(--danger)]" />
                         </Button>
-                      )}
-                      <Button
-                        size="icon"
-                        variant="ghost"
-                        disabled={busy}
-                        title={item.can_delete_file ? '移除或删除模型' : '仅从列表移除（不删外部文件）'}
-                        onClick={() =>
-                          onRemoveModel(item.id, item.name, item.can_delete_file, false)
-                        }
-                      >
-                        <Trash2 className="h-3.5 w-3.5 text-[var(--danger)]" />
-                      </Button>
+                      </div>
                     </div>
-                  </div>
-                );
-              })}
+                  );
+                })}
+              </div>
+            )}
+          </>
+        ) : (
+          <>
+            <div className="flex flex-wrap items-center justify-between gap-2 mb-2.5">
+              <div>
+                <SectionTitle className="mb-0">模型管理（Strata Profile）</SectionTitle>
+                <Hint className="mt-1">
+                  托管已有 <span className="font-mono">strata-*.json</span> 运行配置 Profile，保留你在 Strata 中配好的分层卸载参数；普通裸{' '}
+                  <span className="font-mono">.gguf</span> 建议切回 llama.cpp。
+                </Hint>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <Button
+                  size="sm"
+                  variant="primary"
+                  disabled={busy}
+                  loading={busyTask === 'local-import-model'}
+                  onClick={() => onImportModelByKind('strata_profile')}
+                >
+                  <FolderOpen className="h-3.5 w-3.5" />
+                  选择 strata-*.json
+                </Button>
+                <Button
+                  size="sm"
+                  disabled={busy}
+                  loading={busyTask === 'local-scan'}
+                  onClick={onScanExistingModels}
+                >
+                  <ScanSearch className="h-3.5 w-3.5" />
+                  扫描本机 Profile
+                </Button>
+              </div>
             </div>
-          )}
-        </div>
+
+            {engineCustomModels.length === 0 ? (
+              <div className="rounded-lg border border-dashed border-[var(--border-strong)] px-4 py-5 text-center text-[12.5px] text-[var(--text-muted)]">
+                尚未导入 Strata Profile。可直接把 <span className="font-mono">strata-*.json</span> 拖入本窗口，或点击上方「扫描本机 Profile」自动发现{' '}
+                <span className="font-mono">%LOCALAPPDATA%\Strata</span> 等目录中的已有配置。
+              </div>
+            ) : (
+              <div className="space-y-2">
+                {engineCustomModels.map((item) => {
+                  const isActive = settings.active_model_id === item.id;
+                  return (
+                    <div
+                      key={item.id}
+                      className={cn(
+                        'rounded-lg border px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-3',
+                        isActive
+                          ? 'bg-[var(--accent-subtle)]/50 border-[var(--accent-border)]'
+                          : 'bg-[var(--surface-sunken)] border-[var(--border)]'
+                      )}
+                    >
+                      <div className="min-w-0 flex-1">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="text-[13px] font-medium text-[var(--text-primary)] truncate">
+                            {item.name}
+                          </span>
+                          <Badge tone="neutral">{formatLabel(item.format)}</Badge>
+                          {item.size_bytes > 0 && (
+                            <Badge tone="neutral">{formatBytes(item.size_bytes)}</Badge>
+                          )}
+                          {!item.exists && <Badge tone="danger">文件不存在</Badge>}
+                        </div>
+                        <div
+                          className="mt-1 font-mono text-[11.5px] text-[var(--text-muted)] truncate"
+                          title={item.path}
+                        >
+                          {item.path}
+                        </div>
+                      </div>
+
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        {isActive ? (
+                          <Badge tone="accent">当前使用</Badge>
+                        ) : (
+                          <Button
+                            size="sm"
+                            variant="primary"
+                            disabled={busy || !item.exists}
+                            onClick={() => selectActiveModel(item.id)}
+                          >
+                            设为当前
+                          </Button>
+                        )}
+                        <Button
+                          size="icon"
+                          variant="ghost"
+                          disabled={busy}
+                          title="仅从列表移除（不删外部文件）"
+                          onClick={() => onRemoveModel(item.id, item.name, false, false)}
+                        >
+                          <Trash2 className="h-3.5 w-3.5 text-[var(--danger)]" />
+                        </Button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </>
+        )}
       </Card>
 
       {/* 5. 自动显存释放与运行参数 */}
@@ -1033,32 +1708,69 @@ export function LocalModelPage({
                 onChange={(e) => setPortText(e.target.value)}
               />
             </div>
-            <div>
-              <FieldLabel htmlFor="local-ctx">上下文长度（Token）</FieldLabel>
-              <Input
-                id="local-ctx"
-                type="number"
-                min={1024}
-                max={32768}
-                step={512}
-                value={ctxText}
-                disabled={busy}
-                onChange={(e) => setCtxText(e.target.value)}
-              />
-            </div>
-            <div>
-              <FieldLabel htmlFor="local-ngl">GPU 卸载层数（-1=全部）</FieldLabel>
-              <Input
-                id="local-ngl"
-                type="number"
-                min={-1}
-                max={200}
-                value={gpuLayersText}
-                disabled={busy || settings.backend === 'cpu'}
-                onChange={(e) => setGpuLayersText(e.target.value)}
-              />
-            </div>
+
+            {activeEngine !== 'strata' && (
+              <div>
+                <FieldLabel htmlFor="local-ctx">上下文长度（Token）</FieldLabel>
+                <Input
+                  id="local-ctx"
+                  type="number"
+                  min={1024}
+                  max={262144}
+                  step={512}
+                  value={ctxText}
+                  disabled={busy}
+                  onChange={(e) => setCtxText(e.target.value)}
+                />
+              </div>
+            )}
+
+            {activeEngine === 'llama_cpp' && (
+              <div>
+                <FieldLabel htmlFor="local-ngl">GPU 卸载层数（-1=全部）</FieldLabel>
+                <Input
+                  id="local-ngl"
+                  type="number"
+                  min={-1}
+                  max={200}
+                  value={gpuLayersText}
+                  disabled={busy || settings.backend === 'cpu'}
+                  onChange={(e) => setGpuLayersText(e.target.value)}
+                />
+              </div>
+            )}
+
+            {activeEngine === 'basalt' && (
+              <div>
+                <FieldLabel htmlFor="local-basalt-kv">KV 缓存精度（.basalt 单文件）</FieldLabel>
+                <SelectDropdown
+                  id="local-basalt-kv"
+                  value={settings.basalt_kv_cache ?? 'auto'}
+                  options={BASALT_KV_OPTIONS}
+                  disabled={busy}
+                  onChange={(val) =>
+                    onSaveSettings(
+                      { ...settings, basalt_kv_cache: val as BasaltKvCache },
+                      false
+                    )
+                  }
+                />
+              </div>
+            )}
           </div>
+
+          {activeEngine === 'basalt' && (
+            <Hint>
+              上下文长度与 KV 缓存精度仅用于直接启动 <span className="font-mono">.basalt</span> 模型包；若当前选中你自行编写的{' '}
+              <span className="font-mono">basalt_config.json</span>，深度调优参数完全以配置文件为准（仅接管本机端口）。
+            </Hint>
+          )}
+
+          {activeEngine === 'strata' && (
+            <Hint>
+              Strata 的上下文长度与硬件分层卸载参数由选中的 <span className="font-mono">strata-*.json</span> Profile 控制；本软件统一接管网关端口、退出游戏自动释放显存与关闭思考输出。
+            </Hint>
+          )}
 
           {numericDirty && (
             <div className="flex items-center gap-2 pt-1">

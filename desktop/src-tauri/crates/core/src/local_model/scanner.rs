@@ -9,7 +9,10 @@ use crate::fs_guard::{is_inside, no_links};
 
 const MAX_OLLAMA_MANIFEST_BYTES: u64 = 512 * 1024;
 
-use super::{CustomLocalModel, should_disable_thinking_by_name, validate_gguf_file};
+use super::{
+    CustomLocalModel, LocalModelFormat, should_disable_thinking_by_name, validate_basalt_config,
+    validate_basalt_file, validate_gguf_file, validate_strata_profile,
+};
 
 /// 扫描结果条目（纯路径引用，不复制任何大文件）。
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -20,6 +23,8 @@ pub struct DiscoveredModel {
     pub size_bytes: u64,
     pub source: String,
     pub disable_thinking: bool,
+    pub format: LocalModelFormat,
+    pub api_model_name: String,
 }
 
 impl From<DiscoveredModel> for CustomLocalModel {
@@ -31,6 +36,8 @@ impl From<DiscoveredModel> for CustomLocalModel {
             size_bytes: d.size_bytes,
             source: d.source,
             disable_thinking: d.disable_thinking,
+            format: d.format,
+            api_model_name: d.api_model_name,
         }
     }
 }
@@ -137,6 +144,8 @@ fn collect_gguf_dir(
             path: info.path,
             size_bytes: info.size_bytes,
             source: source.to_string(),
+            format: LocalModelFormat::Gguf,
+            api_model_name: String::new(),
         });
     }
 }
@@ -220,6 +229,8 @@ pub fn scan_ollama_models(ollama_root: &Path) -> Vec<DiscoveredModel> {
                 path: info.path,
                 size_bytes: info.size_bytes,
                 source: "ollama".to_string(),
+                format: LocalModelFormat::Gguf,
+                api_model_name: String::new(),
             });
         }
     }
@@ -302,4 +313,198 @@ fn llama_cpp_cache_dir() -> Option<PathBuf> {
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty())
         .map(|base| PathBuf::from(base).join("llama.cpp"))
+}
+
+/// 扫描 Basalt 相关的 `.basalt` 模型包与 v2 `basalt_config.json`（只读路径引用，不复制大文件）。
+pub fn scan_basalt_models(extra_dirs: &[PathBuf]) -> Vec<DiscoveredModel> {
+    let mut found = Vec::new();
+    let mut seen_paths = HashSet::<String>::new();
+
+    for dir in extra_dirs {
+        collect_basalt_dir(dir, 3, &mut seen_paths, &mut found);
+    }
+
+    found.sort_by(|a, b| a.name.to_ascii_lowercase().cmp(&b.name.to_ascii_lowercase()));
+    found
+}
+
+fn collect_basalt_dir(
+    dir: &Path,
+    max_depth: usize,
+    seen_paths: &mut HashSet<String>,
+    out: &mut Vec<DiscoveredModel>,
+) {
+    if max_depth == 0 || !dir.is_dir() || no_links(dir).is_err() {
+        return;
+    }
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            // 跳过虚拟环境、构建缓存和源码子目录，避免无意义遍历。
+            let lower_dir = path
+                .file_name()
+                .and_then(|s| s.to_str())
+                .map(|s| s.to_ascii_lowercase())
+                .unwrap_or_default();
+            if matches!(
+                lower_dir.as_str(),
+                ".venv" | "venv" | ".git" | "__pycache__" | "node_modules" | "serve" | "tools" | "docs" | "data"
+            ) {
+                continue;
+            }
+            collect_basalt_dir(&path, max_depth - 1, seen_paths, out);
+            continue;
+        }
+        let ext = path
+            .extension()
+            .and_then(|e| e.to_str())
+            .map(|e| e.to_ascii_lowercase())
+            .unwrap_or_default();
+        if ext == "basalt" {
+            let Ok(info) = validate_basalt_file(&path) else {
+                continue;
+            };
+            let key = info.path.to_ascii_lowercase();
+            if !seen_paths.insert(key) {
+                continue;
+            }
+            let stem = path
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .unwrap_or("basalt-model");
+            let file_name = path
+                .file_name()
+                .and_then(|s| s.to_str())
+                .unwrap_or(stem);
+            out.push(DiscoveredModel {
+                id: make_custom_id("basalt", &info.path),
+                name: stem.to_string(),
+                path: info.path,
+                size_bytes: info.size_bytes,
+                source: "basalt".to_string(),
+                disable_thinking: should_disable_thinking_by_name(stem),
+                format: LocalModelFormat::BasaltPack,
+                api_model_name: file_name.to_string(),
+            });
+        } else if ext == "json" {
+            let file_name = path
+                .file_name()
+                .and_then(|s| s.to_str())
+                .map(|s| s.to_ascii_lowercase())
+                .unwrap_or_default();
+            if !file_name.contains("basalt") {
+                continue;
+            }
+            let Ok(info) = validate_basalt_config(&path) else {
+                continue;
+            };
+            let key = info.path.to_ascii_lowercase();
+            if !seen_paths.insert(key) {
+                continue;
+            }
+            out.push(DiscoveredModel {
+                id: make_custom_id("basalt-cfg", &info.path),
+                name: info.display_name,
+                path: info.path,
+                size_bytes: info.total_size_bytes,
+                source: "basalt".to_string(),
+                disable_thinking: should_disable_thinking_by_name(&info.primary_model_name),
+                format: LocalModelFormat::BasaltConfig,
+                api_model_name: info.primary_model_name,
+            });
+        }
+    }
+}
+
+/// 扫描 Strata 运行配置 Profile（`strata-*.json`），覆盖 Strata 标准用户目录及指定目录。
+pub fn scan_strata_profiles(extra_dirs: &[PathBuf]) -> Vec<DiscoveredModel> {
+    let mut found = Vec::new();
+    let mut seen_paths = HashSet::<String>::new();
+    let mut dirs = Vec::<PathBuf>::new();
+
+    if let Ok(local_app) = std::env::var("LOCALAPPDATA")
+        && !local_app.trim().is_empty()
+    {
+        let base = PathBuf::from(local_app.trim()).join("Strata");
+        dirs.push(base.join("install"));
+        dirs.push(base.join("profiles"));
+        dirs.push(base);
+    }
+    if let Ok(app_data) = std::env::var("APPDATA")
+        && !app_data.trim().is_empty()
+    {
+        dirs.push(PathBuf::from(app_data.trim()).join("Strata"));
+    }
+    if let Some(home) = user_home_dir() {
+        dirs.push(home.join(".config").join("strata").join("profiles"));
+        dirs.push(home.join(".local").join("share").join("strata").join("install"));
+    }
+    dirs.extend(extra_dirs.iter().cloned());
+
+    for dir in dirs {
+        collect_strata_profile_dir(&dir, 3, &mut seen_paths, &mut found);
+    }
+
+    found.sort_by(|a, b| a.name.to_ascii_lowercase().cmp(&b.name.to_ascii_lowercase()));
+    found
+}
+
+fn collect_strata_profile_dir(
+    dir: &Path,
+    max_depth: usize,
+    seen_paths: &mut HashSet<String>,
+    out: &mut Vec<DiscoveredModel>,
+) {
+    if max_depth == 0 || !dir.is_dir() || no_links(dir).is_err() {
+        return;
+    }
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            let lower_dir = path
+                .file_name()
+                .and_then(|s| s.to_str())
+                .map(|s| s.to_ascii_lowercase())
+                .unwrap_or_default();
+            if matches!(
+                lower_dir.as_str(),
+                ".venv" | "venv" | ".git" | "__pycache__" | "node_modules" | "components" | "docs" | "bench" | "app"
+            ) {
+                continue;
+            }
+            collect_strata_profile_dir(&path, max_depth - 1, seen_paths, out);
+            continue;
+        }
+        let file_name = path
+            .file_name()
+            .and_then(|s| s.to_str())
+            .map(|s| s.to_ascii_lowercase())
+            .unwrap_or_default();
+        if !file_name.ends_with(".json") || !file_name.starts_with("strata-") {
+            continue;
+        }
+        let Ok(info) = validate_strata_profile(&path) else {
+            continue;
+        };
+        let key = info.path.to_ascii_lowercase();
+        if !seen_paths.insert(key) {
+            continue;
+        }
+        out.push(DiscoveredModel {
+            id: make_custom_id("strata", &info.path),
+            name: info.display_name,
+            path: info.path,
+            size_bytes: info.estimated_size_bytes,
+            source: "strata".to_string(),
+            disable_thinking: should_disable_thinking_by_name(&info.model_name),
+            format: LocalModelFormat::StrataProfile,
+            api_model_name: info.model_name,
+        });
+    }
 }

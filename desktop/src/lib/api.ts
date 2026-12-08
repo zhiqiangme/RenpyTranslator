@@ -11,6 +11,7 @@ import type {
   CommitDraftResult,
   ConfigFormInput,
   ConfigView,
+  DetectEngineResult,
   DraftEntryInput,
   DroppedItem,
   ExportChunksResult,
@@ -21,6 +22,7 @@ import type {
   InstallResult,
   LoadedGamePayload,
   LocalCatalogRefreshResult,
+  LocalEngineKind,
   LocalModelPageSnapshot,
   LocalModelSettings,
   ModelOption,
@@ -100,8 +102,20 @@ export const api = {
     invoke<LocalModelPageSnapshot>('local_use_external_llama', { path }),
   localClearExternalLlama: () =>
     invoke<LocalModelPageSnapshot>('local_clear_external_llama'),
+  localUseExternalEngine: (engine: LocalEngineKind, path: string, pythonPath?: string | null) =>
+    invoke<LocalModelPageSnapshot>('local_use_external_engine', {
+      engine,
+      path,
+      pythonPath: pythonPath ?? null,
+    }),
+  localClearExternalEngine: (engine: LocalEngineKind) =>
+    invoke<LocalModelPageSnapshot>('local_clear_external_engine', { engine }),
+  localAutoDetectEngine: (engine: LocalEngineKind) =>
+    invoke<DetectEngineResult>('local_auto_detect_engine', { engine }),
   localImportGguf: (path: string, setActive: boolean) =>
     invoke<LocalModelPageSnapshot>('local_import_gguf', { path, setActive }),
+  localImportModel: (path: string, kindHint: string | null, setActive: boolean) =>
+    invoke<LocalModelPageSnapshot>('local_import_model', { path, kindHint, setActive }),
   localScanExistingModels: () => invoke<ScanModelsResult>('local_scan_existing_models'),
   localRemoveModel: (modelId: string, deleteFile: boolean) =>
     invoke<LocalModelPageSnapshot>('local_remove_model', { modelId, deleteFile }),

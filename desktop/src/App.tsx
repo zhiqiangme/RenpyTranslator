@@ -20,6 +20,7 @@ import {
   type ExportPackOptions,
   type ExportPackResult,
   type LocalDownloadProgress,
+  type LocalEngineKind,
   type LocalModelPageSnapshot,
   type LocalModelSettings,
   type LocalRuntimeSnapshot,
@@ -847,14 +848,41 @@ export function App() {
           appendLog(`已拖入自定义字体：${item.path}`, 'success');
           pushToast(`已选择自定义字体：${item.path}`, 'success');
         } else if (item.kind === 'gguf_model') {
-          const snap = await api.localImportGguf(item.path, true);
+          const snap = await api.localImportModel(item.path, 'gguf', true);
           setLocalSnapshot(snap);
           syncFormToLocalModel(snap.settings.port);
           setActivePage('local');
           appendLog(`已拖入本地 GGUF 模型：${item.path}`, 'success');
           pushToast('已导入本地 GGUF 模型并设为当前模型', 'success');
+        } else if (item.kind === 'basalt_model') {
+          const snap = await api.localImportModel(item.path, 'basalt_pack', true);
+          setLocalSnapshot(snap);
+          syncFormToLocalModel(snap.settings.port);
+          setActivePage('local');
+          appendLog(`已拖入 Basalt 模型包：${item.path}`, 'success');
+          pushToast('已导入 .basalt 模型包并切换至 Basalt 引擎', 'success');
+        } else if (item.kind === 'basalt_config') {
+          const snap = await api.localImportModel(item.path, 'basalt_config', true);
+          setLocalSnapshot(snap);
+          syncFormToLocalModel(snap.settings.port);
+          setActivePage('local');
+          appendLog(`已拖入 Basalt 配置文件：${item.path}`, 'success');
+          pushToast('已导入 basalt_config.json 并切换至 Basalt 引擎', 'success');
+        } else if (item.kind === 'strata_profile') {
+          const snap = await api.localImportModel(item.path, 'strata_profile', true);
+          setLocalSnapshot(snap);
+          syncFormToLocalModel(snap.settings.port);
+          setActivePage('local');
+          appendLog(`已拖入 Strata Profile：${item.path}`, 'success');
+          pushToast('已导入 Strata Profile 并切换至 Strata 引擎', 'success');
         } else if (item.kind === 'llama_cpp') {
           await useExternalLlama(item.path);
+          setActivePage('local');
+        } else if (item.kind === 'basalt_engine') {
+          await useExternalEngine('basalt', item.path);
+          setActivePage('local');
+        } else if (item.kind === 'strata_engine') {
+          await useExternalEngine('strata', item.path);
           setActivePage('local');
         } else if (item.kind === 'translation_pack') {
           const valid = await api.validateTranslationDir(item.directory);
@@ -1200,6 +1228,144 @@ export function App() {
     });
   };
 
+  const useExternalEngine = async (
+    engine: LocalEngineKind,
+    picked: string,
+    pythonPath?: string | null
+  ) => {
+    const snap = await api.localUseExternalEngine(engine, picked, pythonPath);
+    setLocalSnapshot(snap);
+    const label = engine === 'basalt' ? 'Basalt' : engine === 'strata' ? 'Strata' : 'llama.cpp';
+    const rt = snap.runtime;
+    if (!rt.python_ready && (engine === 'basalt' || engine === 'strata')) {
+      appendLog(`已记录本机 ${label} 路径，但 Python 环境未就绪：${rt.python_note}`, 'error');
+      pushToast(`已接入 ${label}，但请检查 Python 环境（见下方日志）`, 'warning');
+    } else {
+      appendLog(`已接入本机 ${label}：${rt.server_path}`, 'success');
+      pushToast(`已接入本机 ${label}`, 'success');
+    }
+  };
+
+  const handleBrowseEngineDir = (engine: LocalEngineKind) => {
+    const title =
+      engine === 'basalt'
+        ? '选择本机 Basalt 根目录（含 bin\\basalt.exe 与 serve）'
+        : '选择本机 Strata 根目录（含 terminal\\serve\\server.py）';
+    void runTask('local-external-engine', async () => {
+      const picked = await openDialog({ directory: true, multiple: false, title });
+      if (typeof picked === 'string' && picked) {
+        await useExternalEngine(engine, picked);
+      }
+    });
+  };
+
+  const handleBrowseBasaltExe = () => {
+    void runTask('local-external-engine', async () => {
+      const picked = await openDialog({
+        directory: false,
+        multiple: false,
+        title: '选择本机 basalt.exe',
+        filters: [{ name: '可执行文件', extensions: ['exe'] }],
+      });
+      if (typeof picked === 'string' && picked) {
+        await useExternalEngine('basalt', picked);
+      }
+    });
+  };
+
+  const handleBrowseEnginePython = (engine: LocalEngineKind) => {
+    if (!localSnapshot) return;
+    void runTask('local-external-engine', async () => {
+      const picked = await openDialog({
+        directory: false,
+        multiple: false,
+        title: `选择 ${engine === 'basalt' ? 'Basalt' : 'Strata'} 使用的 python.exe`,
+        filters: [{ name: 'Python 可执行文件', extensions: ['exe'] }],
+      });
+      if (typeof picked === 'string' && picked) {
+        const currentPath =
+          engine === 'basalt'
+            ? localSnapshot.settings.basalt_server_path
+            : localSnapshot.settings.strata_server_path;
+        if (currentPath.trim()) {
+          await useExternalEngine(engine, currentPath, picked);
+        } else {
+          const next =
+            engine === 'basalt'
+              ? { ...localSnapshot.settings, basalt_python_path: picked }
+              : { ...localSnapshot.settings, strata_python_path: picked };
+          const snap = await api.localSaveSettings(next);
+          setLocalSnapshot(snap);
+          pushToast('已保存 Python 路径', 'success');
+        }
+      }
+    });
+  };
+
+  const handleApplyExternalEngine = (
+    engine: LocalEngineKind,
+    rawPath: string,
+    pythonPath?: string | null
+  ) => {
+    const trimmed = rawPath.trim();
+    if (!trimmed) return;
+    void runTask('local-external-engine', async () => {
+      await useExternalEngine(engine, trimmed, pythonPath);
+    });
+  };
+
+  const handleClearExternalEngine = (engine: LocalEngineKind) => {
+    void runTask('local-external-engine', async () => {
+      const snap = await api.localClearExternalEngine(engine);
+      setLocalSnapshot(snap);
+      const label = engine === 'basalt' ? 'Basalt' : engine === 'strata' ? 'Strata' : 'llama.cpp';
+      appendLog(`已清除 ${label} 路径配置。`, 'info');
+      pushToast(`已清除 ${label} 路径`, 'info');
+    });
+  };
+
+  const handleAutoDetectEngine = (engine: LocalEngineKind) => {
+    void runTask('local-detect-engine', async () => {
+      const res = await api.localAutoDetectEngine(engine);
+      setLocalSnapshot(res.snapshot);
+      appendLog(res.message, res.found ? 'success' : 'info');
+      pushToast(res.message, res.found ? 'success' : 'info');
+    });
+  };
+
+  const handleImportModelByKind = (kind: 'basalt_pack' | 'basalt_config' | 'strata_profile') => {
+    void runTask('local-import-model', async () => {
+      const dialogConfig =
+        kind === 'basalt_pack'
+          ? {
+              title: '选择已有 .basalt 模型包（仅记录路径，不复制大文件）',
+              filters: [{ name: 'Basalt 模型包', extensions: ['basalt'] }],
+            }
+          : kind === 'basalt_config'
+            ? {
+                title: '选择已有 basalt_config.json（仅读取配置，不修改原文件）',
+                filters: [{ name: 'Basalt 配置文件', extensions: ['json'] }],
+              }
+            : {
+                title: '选择已有 Strata Profile（strata-*.json）',
+                filters: [{ name: 'Strata Profile JSON', extensions: ['json'] }],
+              };
+      const picked = await openDialog({
+        directory: false,
+        multiple: false,
+        title: dialogConfig.title,
+        filters: dialogConfig.filters,
+      });
+      if (typeof picked === 'string' && picked) {
+        const snap = await api.localImportModel(picked, kind, true);
+        setLocalSnapshot(snap);
+        syncFormToLocalModel(snap.settings.port);
+        appendLog(`已导入并设为当前模型：${picked}`, 'success');
+        pushToast('已导入模型路径并同步切换为本机模型', 'success');
+      }
+    });
+  };
+
   const handleBrowseModelsDir = () => {
     if (!localSnapshot) return;
     void runTask('local-save', async () => {
@@ -1265,15 +1431,28 @@ export function App() {
   };
 
   const handleLocalScanExisting = () => {
+    const activeEngine = localSnapshot?.settings.engine ?? 'llama_cpp';
     void runTask('local-scan', async () => {
       const res = await api.localScanExistingModels();
       setLocalSnapshot(res.snapshot);
+      const label =
+        activeEngine === 'basalt'
+          ? 'Basalt 模型/配置'
+          : activeEngine === 'strata'
+            ? 'Strata Profile'
+            : 'GGUF 模型';
+      const emptyHint =
+        activeEngine === 'basalt'
+          ? '未在 Basalt 目录或相邻 models 目录中发现新的 .basalt / basalt_config.json。'
+          : activeEngine === 'strata'
+            ? '未在 Strata 常见目录中发现新的 strata-*.json Profile。'
+            : '未在 Ollama / LM Studio 或模型目录中发现新的 GGUF 模型。';
       const msg =
         res.added_count > 0
-          ? `扫描完成：发现 ${res.total_found} 个 GGUF 模型，新导入 ${res.added_count} 个。`
+          ? `扫描完成：发现 ${res.total_found} 项${label}，新导入 ${res.added_count} 项。`
           : res.total_found > 0
-            ? `扫描完成：找到的 ${res.total_found} 个模型均已在列表中。`
-            : '未在 Ollama / LM Studio 或模型目录中发现新的 GGUF 模型。';
+            ? `扫描完成：找到的 ${res.total_found} 项${label}均已在列表中。`
+            : emptyHint;
       appendLog(msg, res.added_count > 0 ? 'success' : 'info');
       pushToast(msg, res.added_count > 0 ? 'success' : 'info');
     });
@@ -2161,10 +2340,17 @@ export function App() {
                 onBrowseLlamaExe={handleBrowseLlamaExe}
                 onApplyLlamaPath={handleApplyLlamaPath}
                 onClearExternalLlama={handleClearExternalLlama}
+                onBrowseEngineDir={handleBrowseEngineDir}
+                onBrowseBasaltExe={handleBrowseBasaltExe}
+                onBrowseEnginePython={handleBrowseEnginePython}
+                onApplyExternalEngine={handleApplyExternalEngine}
+                onClearExternalEngine={handleClearExternalEngine}
+                onAutoDetectEngine={handleAutoDetectEngine}
                 onBrowseModelsDir={handleBrowseModelsDir}
                 onDownloadModel={handleLocalDownloadModel}
                 onCancelDownload={handleLocalCancelDownload}
                 onImportGguf={handleLocalImportGguf}
+                onImportModelByKind={handleImportModelByKind}
                 onScanExistingModels={handleLocalScanExisting}
                 onRemoveModel={handleLocalRemoveModel}
                 onStartServer={handleLocalStartServer}
@@ -2298,8 +2484,8 @@ export function App() {
             </div>
             <div className="text-[12.5px] text-[var(--text-secondary)] max-w-[360px]">
               {activePage === 'pretranslate'
-                ? '松开以解析预译文结果文件（.json / .txt / .jsonl），或导入游戏目录、字体、GGUF 模型与汉化包文件夹'
-                : "支持 Ren'Py 游戏目录（或游戏 .exe）、本地中文字体（.ttf / .otf / .ttc）、本地模型（.gguf）、llama.cpp 文件夹及含 JSONL 的汉化包文件夹"}
+                ? '松开以解析预译文结果文件（.json / .txt / .jsonl），或导入游戏目录、字体、本地模型与汉化包文件夹'
+                : "支持 Ren'Py 游戏目录（或游戏 .exe）、本地中文字体（.ttf / .otf / .ttc）、本地模型（.gguf / .basalt / basalt_config.json / strata-*.json）、推理引擎（llama.cpp / Basalt / Strata）及含 JSONL 的汉化包文件夹"}
             </div>
           </div>
         </div>

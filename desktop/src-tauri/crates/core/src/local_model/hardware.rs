@@ -158,6 +158,26 @@ pub fn estimate_runtime_vram_mb(size_bytes: u64) -> u64 {
     model_mb.saturating_add(700)
 }
 
+/// 粗略判断本机是否具备 NVIDIA Blackwell（RTX 50 系列 / RTX PRO Blackwell / GB10 等）显卡，
+/// 仅用于在 Basalt 界面展示温和提示，不用于强行阻断运行。
+pub fn has_likely_blackwell_gpu(hw: &HardwareInfo) -> bool {
+    hw.gpus.iter().any(|gpu| {
+        if !gpu.vendor.eq_ignore_ascii_case("NVIDIA") {
+            return false;
+        }
+        let lower = gpu.name.to_ascii_lowercase();
+        lower.contains("blackwell")
+            || lower.contains("rtx 50")
+            || lower.contains("gb10")
+            || lower.contains("b100")
+            || lower.contains("b200")
+            || lower.contains("rtx pro 6000")
+            || lower.contains("rtx pro 5000")
+            || lower.contains("rtx pro 4500")
+            || lower.contains("rtx pro 4000")
+    })
+}
+
 pub fn evaluate_model_fit(
     hw: &HardwareInfo,
     size_bytes: u64,
