@@ -86,6 +86,89 @@ Name: "{autodesktop}\{#AppName}"; Filename: "{app}\RenpyTranslator.exe"; Tasks: 
 Filename: "{app}\RenpyTranslator.exe"; Description: "启动 {#AppName}"; Flags: nowait postinstall skipifsilent
 
 [Code]
+const
+  // 与 [Setup] 的 AppId 保持一致，用于判断本机是否已安装过旧版本。
+  UninstallRegKey = 'Software\Microsoft\Windows\CurrentVersion\Uninstall\{8F7A6B5C-4D3E-4F2A-9B1C-2D3E4F5A6B7C}_is1';
+  BN_CLICKED = 0;
+  WM_COMMAND = $0111;
+  CN_BASE = $BC00;
+  CN_COMMAND = CN_BASE + WM_COMMAND;
+
+var
+  AutoUpgrade: Boolean;
+  AutoInstallPosted: Boolean;
+  AutoFinishPosted: Boolean;
+
+function DetectExistingInstall: Boolean;
+var
+  PrevDir: String;
+  DefaultDir: String;
+begin
+  Result := False;
+  PrevDir := '';
+  if not RegQueryStringValue(HKA, UninstallRegKey, 'Inno Setup: App Path', PrevDir) then
+    RegQueryStringValue(HKA, UninstallRegKey, 'InstallLocation', PrevDir);
+
+  PrevDir := Trim(PrevDir);
+  if PrevDir <> '' then
+  begin
+    Result := FileExists(AddBackslash(PrevDir) + 'RenpyTranslator.exe');
+    Exit;
+  end;
+
+  // 若未写入过安装器注册表但默认安装目录已有主程序（例如覆盖便携版），同样按覆盖安装处理。
+  DefaultDir := ExpandConstant('{localappdata}\Programs\RenpyTranslator');
+  Result := FileExists(AddBackslash(DefaultDir) + 'RenpyTranslator.exe');
+end;
+
+function InitializeSetup: Boolean;
+begin
+  Result := True;
+  // 仅在交互式升级/覆盖安装时自动执行并启动；首次安装以及 /SILENT、/VERYSILENT 静默部署保持原行为。
+  AutoUpgrade := (not WizardSilent) and DetectExistingInstall;
+  AutoInstallPosted := False;
+  AutoFinishPosted := False;
+end;
+
+function ShouldSkipPage(PageID: Integer): Boolean;
+begin
+  Result := False;
+  if AutoUpgrade then
+  begin
+    case PageID of
+      wpWelcome, wpSelectDir, wpSelectProgramGroup, wpSelectTasks:
+        Result := True;
+    end;
+  end;
+end;
+
+procedure CurPageChanged(CurPageID: Integer);
+var
+  ClickParam: Longint;
+begin
+  if not AutoUpgrade then
+    Exit;
+
+  ClickParam := 0 or (BN_CLICKED shl 16);
+
+  // Inno Setup 不允许通过 ShouldSkipPage 跳过 wpReady；异步投递 VCL 控件通知以自动触发安装，
+  // 且仅自动触发一次，避免准备阶段报错（如缺少 WebView2）用户点“返回”后死循环。
+  if (CurPageID = wpReady) and (not AutoInstallPosted) then
+  begin
+    AutoInstallPosted := True;
+    PostMessage(WizardForm.NextButton.Handle, CN_COMMAND, ClickParam, 0);
+  end
+  // 安装完成后在无需重启时自动勾选启动并触发“完成”，由 [Run] 启动主程序并关闭向导。
+  else if (CurPageID = wpFinished) and (not AutoFinishPosted) and
+          (not WizardForm.YesRadio.Visible) then
+  begin
+    AutoFinishPosted := True;
+    if WizardForm.RunList.Items.Count > 0 then
+      WizardForm.RunList.Checked[0] := True;
+    PostMessage(WizardForm.NextButton.Handle, CN_COMMAND, ClickParam, 0);
+  end;
+end;
+
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 var
   Args: String;
