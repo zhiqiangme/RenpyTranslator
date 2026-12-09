@@ -11,13 +11,13 @@ use renpy_translator_core::api::{
 };
 use renpy_translator_core::config::{
     AppPaths, AppThemeMode, CUSTOM_FONT_PRESET, DroppedItem, INSTALL_SUCCESS_HINT,
-    THEME_SETTING_KEY, default_config, font_preset, game_data_dir, hint_hidden,
-    inspect_dropped_path as core_inspect_dropped_path, load_game_config, manager_version,
+    THEME_SETTING_KEY, bundled_protected_names, default_config, font_preset, game_data_dir,
+    hint_hidden, inspect_dropped_path as core_inspect_dropped_path, load_game_config, manager_version,
     read_bool, read_games_history, read_string, remove_game_from_history,
     set_hint_hidden, system_font, system_prefers_dark, validate_custom_font, validate_game_root,
     write_games_history, write_setting,
 };
-use renpy_translator_core::fs_guard::{atomic_write, read_json_object};
+use renpy_translator_core::fs_guard::atomic_write;
 use renpy_translator_core::install::{
     self, BackupEntry, CacheStats, InstallationState, clear_cache as core_clear_cache,
     export_cache as core_export_cache, inspect_cache_stats, inspect_installation,
@@ -616,11 +616,8 @@ pub fn restore_default_params(
 ) -> Result<ParamsView, String> {
     let mut basic = default_config(&state.paths).map_err(to_err)?;
     if bundled {
-        let full_defaults =
-            read_json_object(&state.paths.default_config_path()).map_err(to_err)?;
-        if let Some(names) = full_defaults.get("protected_names") {
-            basic.insert("protected_names".into(), names.clone());
-        }
+        let names = bundled_protected_names(&state.paths).map_err(to_err)?;
+        basic.insert("protected_names".into(), serde_json::json!(names));
     }
     Ok(params_view_from_map(&basic))
 }

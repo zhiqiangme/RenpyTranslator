@@ -81,6 +81,7 @@ try {
     Get-ChildItem -LiteralPath (Join-Path $repo "translations/camp-buddy-scoutmaster") -Filter "*.jsonl" | ForEach-Object {
         Copy-Item -LiteralPath $_.FullName -Destination $resBundled -Force
     }
+    Copy-Item -LiteralPath (Join-Path $repo "translations/camp-buddy-scoutmaster/protected-names.json") -Destination $resBundled -Force
     Copy-Item -LiteralPath (Join-Path $repo "skills/renpy-pretranslate/SKILL.md") -Destination $resSkill -Force
     foreach ($file in @("config.default.json", "providers.json", "local-models.json", "LICENSE")) {
         Copy-Item -LiteralPath (Join-Path $repo $file) -Destination $resRoot -Force

@@ -7,6 +7,7 @@ use crate::fs_guard::{
     atomic_write, is_inside, no_links, normalize_absolute, read_json_object, trim_trailing_sep,
     write_json_object,
 };
+use crate::regex_check::parse_string_array;
 use crate::secret;
 use crate::{CoreError, CoreResult};
 
@@ -722,8 +723,16 @@ pub fn default_config(paths: &AppPaths) -> CoreResult<Map<String, Value>> {
     let mut cfg = read_json_object(&paths.default_config_path())?;
     cfg.insert("api_key".into(), Value::String(String::new()));
     cfg.insert("api_key_encrypted".into(), Value::String(String::new()));
+    // 兼容旧版资源目录，通用默认值始终不继承其中的 CB 人名。
     cfg.insert("protected_names".into(), Value::Array(Vec::new()));
     Ok(cfg)
+}
+
+/// 供选择 Camp Buddy 专属资源的安装和参数重置共用。
+pub fn bundled_protected_names(paths: &AppPaths) -> CoreResult<Vec<String>> {
+    let path = paths.bundled_translations_dir().join("protected-names.json");
+    let text = std::fs::read_to_string(path)?;
+    parse_string_array(&text, "protected_names")
 }
 
 /// 读取游戏配置；缺失时返回默认配置；旧版缺少的新字段按游戏默认值补齐（密钥字段不补）。
@@ -733,10 +742,9 @@ pub fn load_game_config(paths: &AppPaths, root: &Path) -> CoreResult<Map<String,
         return default_config(paths);
     }
     let mut config = read_json_object(&path)?;
-    let bundled_defaults = read_json_object(&paths.default_config_path())?;
-    for (key, value) in bundled_defaults {
-        if key != "api_key" && key != "api_key_encrypted" && !config.contains_key(&key) {
-            config.insert(key, value);
+    for (key, value) in default_config(paths)? {
+        if key != "api_key" && key != "api_key_encrypted" {
+            config.entry(key).or_insert(value);
         }
     }
     Ok(config)

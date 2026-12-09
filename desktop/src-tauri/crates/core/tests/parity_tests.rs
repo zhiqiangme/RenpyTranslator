@@ -12,9 +12,10 @@ use renpy_translator_core::api::{
 };
 use renpy_translator_core::config::{
     AppPaths, AppThemeMode, CUSTOM_FONT_PRESET, INSTALL_SUCCESS_HINT, LEGACY_BUNDLED_FONT,
-    SYSTEM_FONTS, THEME_SETTING_KEY, default_config, default_font, font_preset, fonts_dir,
-    game_data_dir, hint_hidden, load_game_config, manager_version, normalize_key, read_bool,
-    read_setting, read_string, set_hint_hidden, system_font, validate_game_root, write_setting,
+    SYSTEM_FONTS, THEME_SETTING_KEY, bundled_protected_names, default_config, default_font,
+    font_preset, fonts_dir, game_data_dir, hint_hidden, load_game_config, manager_version,
+    normalize_key, read_bool, read_setting, read_string, set_hint_hidden, system_font,
+    validate_game_root, write_setting,
 };
 use renpy_translator_core::fs_guard::{
     atomic_write, is_inside, is_link, prune_backups, read_json_object, transaction,
@@ -385,6 +386,12 @@ fn full_install_repair_custom_pack_uninstall_and_dpapi() {
     assert!(bundled_count > 0);
     assert!(fs::read_to_string(&confirm_script).unwrap().contains("screen confirm("));
     assert!(inspect_installation(&root).unwrap().status.contains("文件完整"));
+    let names = bundled_protected_names(&paths).unwrap();
+    assert!(names.iter().any(|name| name == "Keitaro"));
+    assert_eq!(
+        load_game_config(&paths, &root).unwrap()["protected_names"],
+        json!(names)
+    );
 
     // 自定义汉化包递归导入与错误隔离
     let custom_pack = tmp.path().join("custom-pack");
@@ -531,8 +538,14 @@ fn legacy_config_backfill_and_non_boolean_flag() {
     let game = tmp.path().join("legacy-game");
     fs::create_dir_all(game.join("game").join("live_translator")).unwrap();
     fs::create_dir_all(game.join("renpy")).unwrap();
+    let config_path = game_data_dir(&game).unwrap().join("config.json");
+    assert_eq!(
+        load_game_config(&paths, &game).unwrap()["protected_names"],
+        json!([])
+    );
+
     fs::write(
-        game.join("game").join("live_translator").join("config.json"),
+        &config_path,
         r#"{"model":"legacy-model","enabled":false}"#,
     )
     .unwrap();
@@ -541,8 +554,25 @@ fn legacy_config_backfill_and_non_boolean_flag() {
     assert_eq!(read_string(&cfg, "model").unwrap(), "legacy-model");
     assert!(!read_bool(&cfg, "enabled").unwrap());
     assert!(read_bool(&cfg, "json_response_format").unwrap());
-    assert!(!cfg.get("protected_names").unwrap().as_array().unwrap().is_empty());
-    assert!(read_string(&cfg, "api_key_encrypted").unwrap().is_empty());
+    assert_eq!(cfg["protected_names"], json!([]));
+    assert!(!cfg.contains_key("api_key_encrypted"));
+
+    let mut legacy_paths = paths.clone();
+    legacy_paths.resources = tmp.path().join("legacy-resources");
+    fs::create_dir_all(&legacy_paths.resources).unwrap();
+    let mut legacy_defaults = read_json_object(&paths.default_config_path()).unwrap();
+    legacy_defaults.insert("protected_names".into(), json!(["Keitaro"]));
+    write_json_object(&legacy_paths.default_config_path(), &legacy_defaults).unwrap();
+    assert_eq!(load_game_config(&legacy_paths, &game).unwrap(), cfg);
+
+    fs::write(
+        &config_path,
+        r#"{"protected_names":["Player"],"api_key_encrypted":"stored-key"}"#,
+    )
+    .unwrap();
+    let saved = load_game_config(&paths, &game).unwrap();
+    assert_eq!(saved["protected_names"], json!(["Player"]));
+    assert_eq!(saved["api_key_encrypted"], json!("stored-key"));
 
     let mut bad_bool = Map::new();
     bad_bool.insert("enabled".into(), Value::String("true".into()));

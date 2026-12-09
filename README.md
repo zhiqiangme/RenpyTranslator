@@ -145,6 +145,8 @@ cargo test --manifest-path desktop/src-tauri/Cargo.toml --workspace
 
 现有 Camp Buddy Scoutmaster Season 译文统一位于 `translations/camp-buddy-scoutmaster/`，管理器的专属安装与译文校验只读取该游戏目录。后续其他游戏的译文应使用各自子目录。
 
+根目录的 `config.default.json` 提供通用默认参数。安装 Camp Buddy 专属译文或选中该资源时恢复默认参数，会读取 `translations/camp-buddy-scoutmaster/protected-names.json`。
+
 ## 许可证
 
 沿用项目 [LICENSE](LICENSE)。本项目是第三方翻译模组，与游戏开发商无关，请支持正版游戏。

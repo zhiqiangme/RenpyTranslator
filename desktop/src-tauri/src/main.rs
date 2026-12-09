@@ -11,7 +11,9 @@ use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
 
 use chrono::Local;
-use renpy_translator_core::config::{AppPaths, AppThemeMode, THEME_SETTING_KEY, read_setting};
+use renpy_translator_core::config::{
+    AppPaths, AppThemeMode, THEME_SETTING_KEY, bundled_protected_names, read_setting,
+};
 use renpy_translator_core::local_model::catalog::{
     load_bundled_local_catalog_strict, load_local_catalog,
 };
@@ -293,6 +295,15 @@ fn run_smoke_self_test(paths: &AppPaths) -> bool {
             return Err("Bundled translations are empty".into());
         }
         log.push(format!("PASS Bundled translations valid ({count} lines)"));
+
+        let names = bundled_protected_names(paths).map_err(|e| e.explain())?;
+        if names.is_empty() {
+            return Err("Bundled Camp Buddy protected names are empty".into());
+        }
+        log.push(format!(
+            "PASS Bundled Camp Buddy protected names loaded ({} entries)",
+            names.len()
+        ));
 
         let enc = renpy_translator_core::secret::protect("self-test-secret")
             .map_err(|e| e.explain())?;

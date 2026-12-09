@@ -10,8 +10,8 @@ use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
 
 use crate::config::{
-    AppPaths, LEGACY_BUNDLED_FONT, default_font, game_data_dir, manager_version, normalize_key,
-    read_string, validate_game_root,
+    AppPaths, LEGACY_BUNDLED_FONT, bundled_protected_names, default_font, game_data_dir,
+    manager_version, normalize_key, read_string, validate_game_root,
 };
 use crate::fs_guard::{
     BACKUP_ABSENT_FILE, atomic_write, atomic_write_bytes, is_inside, no_links, normalize_absolute,
@@ -195,10 +195,8 @@ pub fn install(
 
     normalize_key(&mut config, "", false)?;
     if bundled {
-        let bundled_defaults = read_json_object(&paths.default_config_path())?;
-        if let Some(names) = bundled_defaults.get("protected_names") {
-            config.insert("protected_names".into(), names.clone());
-        }
+        let names = bundled_protected_names(paths)?;
+        config.insert("protected_names".into(), serde_json::json!(names));
     }
 
     let game_root = validate_game_root(&root.to_string_lossy())?;
