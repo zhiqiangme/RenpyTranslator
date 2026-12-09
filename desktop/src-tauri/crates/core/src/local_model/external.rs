@@ -202,66 +202,10 @@ pub fn probe_version(server: &Path) -> String {
     let Some(dir) = server.parent() else {
         return String::new();
     };
-    let mut cmd = Command::new(server);
-    cmd.arg("--version")
-        .current_dir(dir)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        cmd.creation_flags(CREATE_NO_WINDOW);
-    }
-    let Ok(mut child) = cmd.spawn() else {
+    let Some(output) = run_short_probe(server, &["--version"], Some(dir)) else {
         return String::new();
     };
-
-    // 立即并发排空 stdout/stderr，避免 Windows 4 KiB 管道缓冲区写满导致子进程死锁假超时。
-    let stderr_handle = child.stderr.take().map(|err| {
-        std::thread::spawn(move || {
-            let mut buf = Vec::new();
-            let _ = err.take(MAX_PROBE_PIPE_BYTES).read_to_end(&mut buf);
-            buf
-        })
-    });
-    let stdout_handle = child.stdout.take().map(|out| {
-        std::thread::spawn(move || {
-            let mut buf = Vec::new();
-            let _ = out.take(MAX_PROBE_PIPE_BYTES).read_to_end(&mut buf);
-            buf
-        })
-    });
-
-    let deadline = Instant::now() + VERSION_PROBE_TIMEOUT;
-    let exited = loop {
-        match child.try_wait() {
-            Ok(Some(_)) => break true,
-            Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(50)),
-            _ => {
-                let _ = child.kill();
-                let _ = child.wait();
-                break false;
-            }
-        }
-    };
-
-    let err_bytes = stderr_handle
-        .and_then(|h| h.join().ok())
-        .unwrap_or_default();
-    let out_bytes = stdout_handle
-        .and_then(|h| h.join().ok())
-        .unwrap_or_default();
-    if !exited {
-        return String::new();
-    }
-
-    let text = format!(
-        "{}\n{}",
-        String::from_utf8_lossy(&err_bytes),
-        String::from_utf8_lossy(&out_bytes)
-    );
+    let text = format!("{}\n{}", output.stderr, output.stdout);
     text.lines()
         .map(str::trim)
         .find(|l| l.to_ascii_lowercase().starts_with("version:"))
@@ -1014,7 +958,220 @@ struct ProbeOutput {
     stderr: String,
 }
 
+#[cfg(windows)]
+fn is_app_exec_link(path: &Path) -> bool {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Storage::FileSystem::{
+        FILE_ATTRIBUTE_REPARSE_POINT, FindClose, FindFirstFileW, GetFileAttributesW,
+        INVALID_FILE_ATTRIBUTES, WIN32_FIND_DATAW,
+    };
+
+    // Microsoft Store 应用执行别名（%LOCALAPPDATA%\Microsoft\WindowsApps\*.exe）的重解析标签。
+    const IO_REPARSE_TAG_APPEXECLINK: u32 = 0x8000_001B;
+
+    let cleaned = trim_trailing_sep(path);
+    let raw = cleaned.to_string_lossy();
+    if raw.len() <= 3 && raw.ends_with('\\') {
+        return false;
+    }
+
+    let wide: Vec<u16> = cleaned
+        .as_os_str()
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect();
+    let attrs = unsafe { GetFileAttributesW(wide.as_ptr()) };
+    if attrs == INVALID_FILE_ATTRIBUTES || (attrs & FILE_ATTRIBUTE_REPARSE_POINT) == 0 {
+        return false;
+    }
+
+    let mut find_data: WIN32_FIND_DATAW = unsafe { std::mem::zeroed() };
+    let handle = unsafe { FindFirstFileW(wide.as_ptr(), &mut find_data) };
+    if handle == windows_sys::Win32::Foundation::INVALID_HANDLE_VALUE {
+        return false;
+    }
+    unsafe {
+        FindClose(handle);
+    }
+    find_data.dwReserved0 == IO_REPARSE_TAG_APPEXECLINK
+}
+
+/// 在 Windows 上调用 CreateProcess 前预检目标文件是否为当前架构可执行的 PE32/PE32+ 可执行镜像。
+/// 64 位 Windows 对非合法 PE（如 0 字节、纯文本、截断文件或 16 位 NE/DOS 镜像）的 .exe 调用
+/// CreateProcess 时，会回退到 16 位兼容路径并弹出阻塞式对话框“不支持的 16 位应用程序”。
+#[cfg(windows)]
+pub(crate) fn validate_windows_executable(exe: &Path) -> Result<(), &'static str> {
+    use std::io::{Seek, SeekFrom};
+
+    // 显式指定的 .bat / .cmd 包装脚本由命令解释器执行，不按二进制 PE 头校验。
+    if exe
+        .extension()
+        .and_then(|s| s.to_str())
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("bat") || ext.eq_ignore_ascii_case("cmd"))
+    {
+        return if exe.is_file() {
+            Ok(())
+        } else {
+            Err("可执行脚本不存在")
+        };
+    }
+
+    // Store 应用执行别名由内核重解析加载，直接 File::open 会报 ERROR_CANT_ACCESS_FILE，此处放行。
+    if is_app_exec_link(exe) {
+        return Ok(());
+    }
+
+    let mut file = std::fs::File::open(exe).map_err(|_| "无法读取可执行文件")?;
+    let file_len = file
+        .metadata()
+        .map(|m| m.len())
+        .map_err(|_| "无法读取可执行文件信息")?;
+    // IMAGE_DOS_HEADER 固定 64 字节，其中 e_lfanew 位于偏移 0x3C..0x40。
+    if file_len < 64 {
+        return Err("不是有效的 Windows 可执行文件（PE 头不完整）");
+    }
+
+    let mut dos = [0u8; 64];
+    file.read_exact(&mut dos)
+        .map_err(|_| "无法读取可执行文件头")?;
+    if &dos[0..2] != b"MZ" {
+        return Err("不是有效的 Windows 可执行文件");
+    }
+
+    let e_lfanew = u32::from_le_bytes([dos[60], dos[61], dos[62], dos[63]]) as u64;
+    // NT 头最少包含：4 字节 "PE\0\0" + 20 字节 IMAGE_FILE_HEADER + 2 字节 OptionalHeader.Magic。
+    if e_lfanew < 4 || e_lfanew.checked_add(26).is_none_or(|end| end > file_len) {
+        return Err("不是有效的 Windows 可执行文件（缺少 PE 头）");
+    }
+
+    file.seek(SeekFrom::Start(e_lfanew))
+        .map_err(|_| "无法定位可执行文件 PE 头")?;
+    let mut nt = [0u8; 26];
+    file.read_exact(&mut nt)
+        .map_err(|_| "无法读取可执行文件 PE 头")?;
+    if &nt[0..4] != b"PE\0\0" {
+        return Err("不是有效的 Windows PE 可执行文件（可能是 16 位或已损坏文件）");
+    }
+
+    let machine = u16::from_le_bytes([nt[4], nt[5]]);
+    let size_of_optional_header = u16::from_le_bytes([nt[20], nt[21]]) as u64;
+    let characteristics = u16::from_le_bytes([nt[22], nt[23]]);
+    let optional_magic = u16::from_le_bytes([nt[24], nt[25]]);
+
+    // COFF 特征位：必须具备 EXECUTABLE_IMAGE（0x0002）且不得为 DLL（0x2000）。
+    const IMAGE_FILE_EXECUTABLE_IMAGE: u16 = 0x0002;
+    const IMAGE_FILE_DLL: u16 = 0x2000;
+    if (characteristics & IMAGE_FILE_EXECUTABLE_IMAGE) == 0
+        || (characteristics & IMAGE_FILE_DLL) != 0
+    {
+        return Err("目标文件不是可执行程序（可能是 DLL 或损坏镜像）");
+    }
+
+    if size_of_optional_header < 2
+        || e_lfanew
+            .checked_add(24)
+            .and_then(|v| v.checked_add(size_of_optional_header))
+            .is_none_or(|end| end > file_len)
+    {
+        return Err("可执行文件 PE 可选头不完整");
+    }
+
+    // 仅允许当前 Windows 架构可原生/兼容运行的 PE32（0x010B）/ PE32+（0x020B）组合。
+    const IMAGE_FILE_MACHINE_I386: u16 = 0x014C;
+    #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
+    const IMAGE_FILE_MACHINE_AMD64: u16 = 0x8664;
+    #[cfg(target_arch = "aarch64")]
+    const IMAGE_FILE_MACHINE_ARM64: u16 = 0xAA64;
+    const PE32_MAGIC: u16 = 0x010B;
+    #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
+    const PE32_PLUS_MAGIC: u16 = 0x020B;
+
+    let arch_and_magic_ok = match (machine, optional_magic) {
+        #[cfg(any(target_arch = "x86_64", target_arch = "aarch64", target_arch = "x86"))]
+        (IMAGE_FILE_MACHINE_I386, PE32_MAGIC) => true,
+        #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
+        (IMAGE_FILE_MACHINE_AMD64, PE32_PLUS_MAGIC) => true,
+        #[cfg(target_arch = "aarch64")]
+        (IMAGE_FILE_MACHINE_ARM64, PE32_PLUS_MAGIC) => true,
+        _ => false,
+    };
+    if !arch_and_magic_ok {
+        return Err("可执行文件架构与当前 Windows 系统不兼容");
+    }
+
+    Ok(())
+}
+
+#[cfg(not(windows))]
+pub(crate) fn validate_windows_executable(exe: &Path) -> Result<(), &'static str> {
+    if exe.is_file() {
+        Ok(())
+    } else {
+        Err("可执行文件不存在")
+    }
+}
+
+/// 在屏蔽 Windows 关键错误/缺失 DLL/崩溃弹窗的保护下启动子进程，避免异常二进制导致系统弹窗挂起。
+#[cfg(windows)]
+pub(crate) fn spawn_without_error_dialogs(
+    cmd: &mut Command,
+) -> std::io::Result<std::process::Child> {
+    use std::sync::Once;
+    use windows_sys::Win32::System::Diagnostics::Debug::{
+        SEM_FAILCRITICALERRORS, SEM_NOGPFAULTERRORBOX, SEM_NOOPENFILEERRORBOX, SetErrorMode,
+        SetThreadErrorMode,
+    };
+
+    const SUPPRESS_FLAGS: u32 =
+        SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX | SEM_NOOPENFILEERRORBOX;
+
+    // 子进程默认继承父进程的进程级错误模式：仅单调补充一次，无多线程竞态，
+    // 确保外部探测或推理进程缺少依赖 DLL（如 cudart64_13.dll）时直接返回错误码而不弹出系统对话框。
+    static PROCESS_ERROR_MODE_INIT: Once = Once::new();
+    PROCESS_ERROR_MODE_INIT.call_once(|| unsafe {
+        let prev = SetErrorMode(SUPPRESS_FLAGS);
+        let desired = prev | SUPPRESS_FLAGS;
+        if desired != SUPPRESS_FLAGS {
+            SetErrorMode(desired);
+        }
+    });
+
+    // 同步为当前线程叠加线程级错误模式，在 spawn 返回后恢复，避免影响外部调用方的线程配置。
+    struct ThreadErrorModeGuard {
+        previous: u32,
+        active: bool,
+    }
+    impl Drop for ThreadErrorModeGuard {
+        fn drop(&mut self) {
+            if self.active {
+                unsafe {
+                    let _ = SetThreadErrorMode(self.previous, std::ptr::null_mut());
+                }
+            }
+        }
+    }
+
+    let mut prev_thread_mode: u32 = 0;
+    let active = unsafe { SetThreadErrorMode(SUPPRESS_FLAGS, &mut prev_thread_mode) != 0 };
+    let _guard = ThreadErrorModeGuard {
+        previous: prev_thread_mode,
+        active,
+    };
+
+    cmd.spawn()
+}
+
+#[cfg(not(windows))]
+pub(crate) fn spawn_without_error_dialogs(
+    cmd: &mut Command,
+) -> std::io::Result<std::process::Child> {
+    cmd.spawn()
+}
+
 fn run_short_probe(exe: &Path, args: &[&str], work_dir: Option<&Path>) -> Option<ProbeOutput> {
+    if validate_windows_executable(exe).is_err() {
+        return None;
+    }
     let mut cmd = Command::new(exe);
     cmd.args(args)
         .stdin(Stdio::null())
@@ -1029,7 +1186,7 @@ fn run_short_probe(exe: &Path, args: &[&str], work_dir: Option<&Path>) -> Option
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
         cmd.creation_flags(CREATE_NO_WINDOW);
     }
-    let mut child = cmd.spawn().ok()?;
+    let mut child = spawn_without_error_dialogs(&mut cmd).ok()?;
     let stderr_handle = child.stderr.take().map(|err| {
         std::thread::spawn(move || {
             let mut buf = Vec::new();
@@ -1069,4 +1226,87 @@ fn run_short_probe(exe: &Path, args: &[&str], work_dir: Option<&Path>) -> Option
         stdout: String::from_utf8_lossy(&out_bytes).into_owned(),
         stderr: String::from_utf8_lossy(&err_bytes).into_owned(),
     })
+}
+
+#[cfg(all(test, windows))]
+mod tests {
+    use super::*;
+    use std::fs;
+    use uuid::Uuid;
+
+    fn make_minimal_pe(machine: u16, characteristics: u16, optional_magic: u16) -> Vec<u8> {
+        let mut buf = vec![0u8; 0x100];
+        buf[0..2].copy_from_slice(b"MZ");
+        buf[60..64].copy_from_slice(&0x40u32.to_le_bytes());
+        buf[0x40..0x44].copy_from_slice(b"PE\0\0");
+        buf[0x44..0x46].copy_from_slice(&machine.to_le_bytes());
+        // SizeOfOptionalHeader = 0x20（落在文件范围内）
+        buf[0x54..0x56].copy_from_slice(&0x20u16.to_le_bytes());
+        buf[0x56..0x58].copy_from_slice(&characteristics.to_le_bytes());
+        buf[0x58..0x5A].copy_from_slice(&optional_magic.to_le_bytes());
+        buf
+    }
+
+    #[test]
+    fn windows_pe_precheck_rejects_broken_or_16bit_images_and_accepts_valid_pe() {
+        let dir = std::env::temp_dir().join(format!(
+            "renpy-core-pe-precheck-{}",
+            Uuid::new_v4().simple()
+        ));
+        fs::create_dir_all(&dir).unwrap();
+
+        // 1. 当前测试进程自身必然是合法的本机 PE 可执行文件
+        let self_exe = std::env::current_exe().unwrap();
+        assert!(validate_windows_executable(&self_exe).is_ok());
+
+        // 2. 纯文本假 exe / 截断 MZ / 0 字节文件必须被拒绝（不进入 CreateProcess 触发 16 位弹窗）
+        let text_exe = dir.join("text.exe");
+        fs::write(&text_exe, b"not-a-valid-pe-binary").unwrap();
+        assert!(validate_windows_executable(&text_exe).is_err());
+        assert!(probe_version(&text_exe).is_empty());
+
+        let tiny_mz = dir.join("tiny_mz.exe");
+        fs::write(&tiny_mz, b"MZ").unwrap();
+        assert!(validate_windows_executable(&tiny_mz).is_err());
+
+        let empty_exe = dir.join("empty.exe");
+        fs::write(&empty_exe, b"").unwrap();
+        assert!(validate_windows_executable(&empty_exe).is_err());
+
+        // 3. 16 位 NE 签名（MZ + "NE\0\0"）必须被拒绝
+        let mut ne_bytes = vec![0u8; 0x80];
+        ne_bytes[0..2].copy_from_slice(b"MZ");
+        ne_bytes[60..64].copy_from_slice(&0x40u32.to_le_bytes());
+        ne_bytes[0x40..0x44].copy_from_slice(b"NE\0\0");
+        let ne_exe = dir.join("legacy16.exe");
+        fs::write(&ne_exe, &ne_bytes).unwrap();
+        assert!(validate_windows_executable(&ne_exe).is_err());
+
+        // 4. 带 IMAGE_FILE_DLL 标志的 PE 镜像必须被拒绝
+        let dll_as_exe = dir.join("fake_dll.exe");
+        fs::write(&dll_as_exe, make_minimal_pe(0x8664, 0x2002, 0x020B)).unwrap();
+        assert!(validate_windows_executable(&dll_as_exe).is_err());
+
+        // 5. 合法 PE32（x86）与 PE32+（x64）头可通过预检
+        let pe32 = dir.join("valid32.exe");
+        fs::write(&pe32, make_minimal_pe(0x014C, 0x0002, 0x010B)).unwrap();
+        assert!(validate_windows_executable(&pe32).is_ok());
+
+        #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
+        {
+            let pe64 = dir.join("valid64.exe");
+            fs::write(&pe64, make_minimal_pe(0x8664, 0x0002, 0x020B)).unwrap();
+            assert!(validate_windows_executable(&pe64).is_ok());
+        }
+
+        // 6. 与当前架构不兼容的镜像（如 x64 上放 ARM64）应被拒绝
+        #[cfg(target_arch = "x86_64")]
+        {
+            let arm64 = dir.join("arm64.exe");
+            fs::write(&arm64, make_minimal_pe(0xAA64, 0x0002, 0x020B)).unwrap();
+            assert!(validate_windows_executable(&arm64).is_err());
+        }
+
+        let _ = fs::remove_dir_all(&dir);
+    }
 }

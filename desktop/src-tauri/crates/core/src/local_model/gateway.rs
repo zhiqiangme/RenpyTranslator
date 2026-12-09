@@ -23,7 +23,8 @@ use super::catalog::LocalModelCatalog;
 use super::download::inspect_runtime;
 use super::external::{
     describe_external_basalt, describe_external_strata, has_cached_python_probe,
-    locate_basalt_installation, locate_strata_installation,
+    locate_basalt_installation, locate_strata_installation, spawn_without_error_dialogs,
+    validate_windows_executable,
 };
 use super::job_object::{ChildJobObject, is_pid_alive_with_time, process_creation_time};
 use super::{
@@ -1136,8 +1137,10 @@ impl LocalModelManager {
             cmd.creation_flags(CREATE_NO_WINDOW);
         }
 
-        let child = cmd
-            .spawn()
+        validate_windows_executable(Path::new(server_exe))
+            .map_err(|reason| CoreError::user(format!("启动 llama-server.exe 失败：{reason}")))?;
+
+        let child = spawn_without_error_dialogs(&mut cmd)
             .map_err(|e| CoreError::user(format!("启动 llama-server.exe 失败：{e}")))?;
 
         self.attach_and_wait_child(
@@ -1210,8 +1213,10 @@ impl LocalModelManager {
             cmd.creation_flags(CREATE_NO_WINDOW);
         }
 
-        let child = cmd
-            .spawn()
+        validate_windows_executable(&layout.exe_path)
+            .map_err(|reason| CoreError::user(format!("启动 basalt.exe 失败：{reason}")))?;
+
+        let child = spawn_without_error_dialogs(&mut cmd)
             .map_err(|e| CoreError::user(format!("启动 basalt.exe 失败：{e}")))?;
 
         let upstream_model = self
@@ -1308,8 +1313,10 @@ impl LocalModelManager {
             cmd.creation_flags(CREATE_NO_WINDOW);
         }
 
-        let child = cmd
-            .spawn()
+        validate_windows_executable(Path::new(&info.python_path))
+            .map_err(|reason| CoreError::user(format!("启动 Strata 服务进程失败：{reason}")))?;
+
+        let child = spawn_without_error_dialogs(&mut cmd)
             .map_err(|e| CoreError::user(format!("启动 Strata 服务进程失败：{e}")))?;
 
         let upstream_model = self
