@@ -79,7 +79,8 @@ Source: "{#SourceDir}\*"; Excludes: "\RenpyTranslator.exe"; DestDir: "{app}"; Fl
 
 [Icons]
 Name: "{autoprograms}\{#AppName}"; Filename: "{app}\RenpyTranslator.exe"
-Name: "{autodesktop}\{#AppName}"; Filename: "{app}\RenpyTranslator.exe"; Tasks: desktopicon
+; 仅首次安装按任务选项创建桌面快捷方式；覆盖/升级安装时不触碰桌面，避免重置已有图标位置或重建用户已删除的快捷方式。
+Name: "{autodesktop}\{#AppName}"; Filename: "{app}\RenpyTranslator.exe"; Tasks: desktopicon; Check: ShouldCreateDesktopIcon
 
 [Run]
 ; “完成”页的运行复选框；静默安装（/VERYSILENT）时自动跳过。
@@ -95,9 +96,15 @@ const
   CN_COMMAND = CN_BASE + WM_COMMAND;
 
 var
+  ExistingInstall: Boolean;
   AutoUpgrade: Boolean;
   AutoInstallPosted: Boolean;
   AutoFinishPosted: Boolean;
+
+function ShouldCreateDesktopIcon: Boolean;
+begin
+  Result := not ExistingInstall;
+end;
 
 function DetectExistingInstall: Boolean;
 var
@@ -124,8 +131,9 @@ end;
 function InitializeSetup: Boolean;
 begin
   Result := True;
+  ExistingInstall := DetectExistingInstall;
   // 仅在交互式升级/覆盖安装时自动执行并启动；首次安装以及 /SILENT、/VERYSILENT 静默部署保持原行为。
-  AutoUpgrade := (not WizardSilent) and DetectExistingInstall;
+  AutoUpgrade := (not WizardSilent) and ExistingInstall;
   AutoInstallPosted := False;
   AutoFinishPosted := False;
 end;
