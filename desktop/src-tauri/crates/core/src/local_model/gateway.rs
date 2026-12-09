@@ -1407,8 +1407,7 @@ impl LocalModelManager {
             .build()?;
         let deadline = Instant::now() + Duration::from_secs(timeout_secs);
         let mut last_logged_pct: Option<i64> = None;
-        let mut lazy_idle_polls: u32 = 0;
-        let mut non_lazy_idle_polls: u32 = 0;
+        let mut idle_polls: u32 = 0;
 
         while Instant::now() < deadline {
             if self.shutting_down.load(Ordering::SeqCst) {
@@ -1504,62 +1503,34 @@ impl LocalModelManager {
                                 }
                             }
 
-                            let mut ready = match (loaded, loading) {
-                                (Some(true), false) => true,
-                                (Some(false), false) if lazy_config && health_status == "ok" => {
-                                    lazy_idle_polls += 1;
-                                    lazy_idle_polls >= 4
-                                }
-                                (None, false) if health_status == "ok" => true,
-                                _ => {
-                                    lazy_idle_polls = 0;
-                                    false
-                                }
-                            };
-                            // 多模型 basalt_config.json 中若 models[0] 启动失败而其他模型成功，Basalt 不会预加载后续槽位，
-                            // 导致 /health 长期保持 200 {loaded:false, loading:false}；连续 12 次（约 3 秒）时查询 /v1/status 快速裁决。
-                            if !ready && !lazy_config && loaded == Some(false) && !loading && health_status == "ok" {
-                                non_lazy_idle_polls += 1;
-                                if non_lazy_idle_polls == 12 {
-                                    if let Ok(st_resp) = client.get(&status_url).send().await
-                                        && st_resp.status().is_success()
-                                        && let Ok(st_bytes) = st_resp.bytes().await
-                                        && let Ok(st_val) = serde_json::from_slice::<Value>(&st_bytes)
-                                    {
-                                        let startup_ready = st_val
-                                            .get("startup")
-                                            .and_then(|s| s.get("state"))
-                                            .and_then(Value::as_str)
-                                            == Some("ready");
-                                        let has_live_models = st_val
-                                            .get("models")
-                                            .and_then(Value::as_array)
-                                            .is_some_and(|arr| !arr.is_empty());
-                                        let failure_summary = extract_basalt_startup_failure(Some(&st_val));
-                                        if startup_ready {
-                                            if !has_live_models {
-                                                let detail = failure_summary.unwrap_or_else(|| {
-                                                    "配置中没有可启动的模型槽位。".to_string()
-                                                });
-                                                return Err(CoreError::user(format!(
-                                                    "Basalt 启动检查失败：{detail}"
-                                                )));
+                            let ready = !loading
+                                && (loaded == Some(true) || (loaded.is_none() && health_status == "ok"));
+                            if loaded == Some(false) && !loading && health_status == "ok" {
+                                // 注册完成和加载成功是两件事。按槽位状态选出能接收首条请求的模型。
+                                idle_polls += 1;
+                                let poll_interval = if lazy_config { 4 } else { 12 };
+                                if idle_polls >= poll_interval {
+                                    idle_polls = 0;
+                                    if let Ok(resp) = client.get(&status_url).send().await {
+                                        if resp.status().is_success() {
+                                            if let Ok(frame) = resp.json::<Value>().await
+                                                && let Some(model) = basalt_available_model(&frame, fallback_model_name)?
+                                            {
+                                                if model != fallback_model_name {
+                                                    self.push_log("info", format!("Basalt 已选择可用模型「{model}」。"));
+                                                }
+                                                return Ok(model.to_owned());
                                             }
-                                            if let Some(warn_msg) = failure_summary {
-                                                self.push_log(
-                                                    "warning",
-                                                    format!(
-                                                        "Basalt 配置中有部分模型启动失败（{warn_msg}），将改用可用模型按需加载。"
-                                                    ),
-                                                );
-                                            }
-                                            ready = true;
+                                        } else if lazy_config && resp.status() == reqwest::StatusCode::NOT_FOUND {
+                                            // 旧服务没有 /v1/status，延迟加载时仍可由首条请求唤醒。
+                                            return Ok(resolve_upstream_model_id(
+                                                &client, &models_url, parsed.as_ref(), fallback_model_name,
+                                            ).await);
                                         }
                                     }
-                                    non_lazy_idle_polls = 0;
                                 }
                             } else {
-                                non_lazy_idle_polls = 0;
+                                idle_polls = 0;
                             }
                             if ready {
                                 let model_id = resolve_upstream_model_id(
@@ -1899,6 +1870,41 @@ fn extract_basalt_startup_failure(parsed: Option<&Value>) -> Option<String> {
         }
     }
     None
+}
+
+fn basalt_available_model<'a>(frame: &'a Value, preferred: &str) -> CoreResult<Option<&'a str>> {
+    if frame.pointer("/startup/state").and_then(Value::as_str).is_some_and(|s| s != "ready") {
+        return Ok(None);
+    }
+    let rows = frame["models"].as_array().map(Vec::as_slice).unwrap_or_default();
+    let mut failures = Vec::new();
+    let mut available = Vec::new();
+    let mut loading = false;
+    for row in rows {
+        let Some(id) = row["id"].as_str().filter(|id| !id.is_empty()) else { continue };
+        match row.pointer("/status/value").and_then(Value::as_str) {
+            Some("loaded") => return Ok(Some(id)),
+            Some("unloaded") => available.push(id),
+            Some("starting" | "loading") => loading = true,
+            Some("failed") => {
+                let detail = row.pointer("/status/error").and_then(Value::as_str).unwrap_or("加载失败");
+                failures.push(format!("{id}：{detail}"));
+            }
+            _ => {}
+        }
+    }
+    if let Some(model) = available.iter().find(|&&id| id == preferred).or(available.first()) {
+        return Ok(Some(*model));
+    }
+    if loading {
+        return Ok(None);
+    }
+    let detail = if failures.is_empty() {
+        extract_basalt_startup_failure(Some(frame)).unwrap_or_else(|| "配置中没有可用模型。".into())
+    } else {
+        failures.join("；")
+    };
+    Err(CoreError::user(format!("Basalt 启动检查失败：{detail}")))
 }
 
 async fn resolve_upstream_model_id(
@@ -2615,6 +2621,17 @@ mod tests {
     use super::*;
     use crate::local_model::catalog::fallback_local_catalog;
     use std::sync::atomic::AtomicUsize;
+
+    #[test]
+    fn basalt_registry_ready_still_requires_a_usable_slot() {
+        let failed = json!({"id":"first", "status":{"value":"failed", "error":"out of memory"}});
+        let mut frame = json!({"startup":{"state":"ready","failed":[]}, "models":[failed]});
+        assert!(basalt_available_model(&frame, "first").unwrap_err().explain().contains("out of memory"));
+        frame["models"].as_array_mut().unwrap().push(json!({"id":"second","status":{"value":"unloaded"}}));
+        assert_eq!(basalt_available_model(&frame, "first").unwrap(), Some("second"));
+        frame["models"][1]["status"]["value"] = json!("loading");
+        assert_eq!(basalt_available_model(&frame, "first").unwrap(), None);
+    }
 
     fn test_default_settings() -> LocalModelSettings {
         serde_json::from_str("{}").unwrap()

@@ -2571,6 +2571,8 @@ fn basalt_and_strata_validation_discovery_scanning_and_payloads() {
         let mut bytes = vec![0u8; 64 * 1024 + 128];
         bytes[0..8].copy_from_slice(b"BASALTMF");
         bytes[8..12].copy_from_slice(&version.to_le_bytes());
+        let declared_size = bytes.len() as u64;
+        bytes[16..24].copy_from_slice(&declared_size.to_le_bytes());
         fs::write(file_path, bytes).unwrap();
     };
 
@@ -2586,6 +2588,10 @@ fn basalt_and_strata_validation_discovery_scanning_and_payloads() {
     assert_eq!(validate_basalt_file(&good_basalt).unwrap().version, 2);
     assert_user_err(validate_basalt_file(&v1_basalt), "basalt_v1_to_v2.py");
     assert_user_err(validate_basalt_file(&bad_basalt), "BASALTMF");
+    let truncated = models_dir.join("partial.basalt");
+    make_basalt_file(&truncated, 2);
+    fs::OpenOptions::new().write(true).open(&truncated).unwrap().set_len(65536).unwrap();
+    assert_user_err(validate_basalt_file(&truncated), "文件头声明");
 
     // 2. 构造 Basalt 目录布局（模拟 D:\Portable\LLM\basalt）
     let basalt_root = llm_root.join("basalt");

@@ -700,14 +700,14 @@ pub fn validate_basalt_file(raw_path: &Path) -> CoreResult<BasaltFileInfo> {
     if !abs.is_file() {
         return Err(CoreError::user("所选 .basalt 模型文件不存在。"));
     }
-    let meta = fs::metadata(&abs)?;
+    let mut file = File::open(&abs)?;
+    let meta = file.metadata()?;
     if meta.len() < BASALT_HEADER_BYTES {
         return Err(CoreError::user(
             "所选文件体积过小（不足 64 KiB 文件头），不是有效的 .basalt 模型包。",
         ));
     }
-    let mut file = File::open(&abs)?;
-    let mut header = [0u8; 16];
+    let mut header = [0u8; 24];
     file.read_exact(&mut header)
         .map_err(|_| CoreError::user("无法读取 .basalt 文件头，请检查文件权限或完整性。"))?;
     if &header[0..8] != b"BASALTMF" {
@@ -724,6 +724,14 @@ pub fn validate_basalt_file(raw_path: &Path) -> CoreResult<BasaltFileInfo> {
     if version != 2 {
         return Err(CoreError::user(format!(
             "不支持的 .basalt 文件格式版本（v{version}），当前需要 v2。"
+        )));
+    }
+    // v2 头的第 16..24 字节是打包完成时的总长度。与上游读取器一致，允许尾部附加数据。
+    let declared_size = u64::from_le_bytes(header[16..24].try_into().unwrap());
+    if declared_size < BASALT_HEADER_BYTES || meta.len() < declared_size {
+        return Err(CoreError::user(format!(
+            ".basalt 模型包长度异常：文件头声明 {declared_size} 字节，实际 {} 字节，请检查文件是否完整。",
+            meta.len()
         )));
     }
     Ok(BasaltFileInfo {
