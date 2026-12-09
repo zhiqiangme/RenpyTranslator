@@ -1014,6 +1014,9 @@ init 999 python:
         timeout_seconds = float(
             _live_translator_config.get("request_timeout_seconds", 60)
         )
+        if is_loopback and model == "local-managed":
+            # 与桌面网关一致：冷启动 300 秒，首批推理 300 秒，另留 30 秒给进程探测与通信。
+            timeout_seconds = max(timeout_seconds, 630)
 
         # 组批期间可能按 F9 关闭；发送前再次检查，已发出的请求不强行中断。
         with _live_translator_lock:

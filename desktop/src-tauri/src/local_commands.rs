@@ -1332,19 +1332,6 @@ pub async fn local_test_translation(state: State<'_, AppState>) -> Result<ApiTes
         .await
         .map_err(to_err)?;
 
-    let is_moe_engine = matches!(
-        settings.engine,
-        LocalEngineKind::Basalt | LocalEngineKind::Strata
-    );
-    if is_moe_engine && state.local_manager.snapshot().phase != "running" {
-        // MoE 大模型冷启动耗时可达数分钟，测试前先独立完成模型预热，避免与单次 HTTP 翻译超时叠加。
-        state
-            .local_manager
-            .start_model()
-            .await
-            .map_err(to_err)?;
-    }
-
     let mut cfg = default_config(&state.paths).map_err(to_err)?;
     cfg.insert(
         "base_url".into(),
@@ -1353,12 +1340,6 @@ pub async fn local_test_translation(state: State<'_, AppState>) -> Result<ApiTes
     cfg.insert("model".into(), Value::String(LOCAL_MODEL_ID.to_string()));
     cfg.insert("api_key".into(), Value::String(String::new()));
     cfg.insert("api_key_encrypted".into(), Value::String(String::new()));
-    // Basalt（含 lazy:true 配置）与 Strata 的测试超时对齐 300 秒（与 api.rs 允许上限及 MoE 加载预算一致）。
-    let test_timeout_secs: u64 = if is_moe_engine { 300 } else { 120 };
-    cfg.insert(
-        "request_timeout_seconds".into(),
-        Value::Number(test_timeout_secs.into()),
-    );
     cfg.insert("thinking_enabled".into(), Value::Bool(false));
     cfg.insert("json_response_format".into(), Value::Bool(true));
 

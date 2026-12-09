@@ -38,6 +38,8 @@ const MAX_HTTP_BODY_BYTES: usize = 4 * 1024 * 1024;
 const SERVER_STARTUP_TIMEOUT_SECS: u64 = 90;
 /// Basalt / Strata 常加载数十 GB 的 MoE 权重到显存与内存，冷启动放宽至 5 分钟。
 const MOE_STARTUP_TIMEOUT_SECS: u64 = 300;
+/// 客户端等候两段连续操作（冷启动、首批推理），另留 30 秒给进程探测和 HTTP 开销。
+pub(crate) const MANAGED_CHAT_TIMEOUT_SECS: u64 = 2 * MOE_STARTUP_TIMEOUT_SECS + 30;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct LocalLogEntry {
@@ -742,7 +744,7 @@ impl LocalModelManager {
             }
             super::download::validate_preset_model(path, preset)?;
             return Ok(ActiveModelSpec {
-                client: upstream_client(engine, None)?,
+                client: upstream_client(None)?,
                 id: preset.id.clone(),
                 name: preset.name.clone(),
                 path: path.to_path_buf(),
@@ -811,7 +813,7 @@ impl LocalModelManager {
                 }
             };
             return Ok(ActiveModelSpec {
-                client: upstream_client(engine, authorization)?,
+                client: upstream_client(authorization)?,
                 id: custom.id.clone(),
                 name: custom.name.clone(),
                 path,
@@ -1891,21 +1893,16 @@ fn strata_authorization(profile: &Value, env_key: Option<&str>) -> CoreResult<Op
     Ok(Some(header))
 }
 
-fn upstream_client(engine: LocalEngineKind, authorization: Option<HeaderValue>) -> CoreResult<reqwest::Client> {
+fn upstream_client(authorization: Option<HeaderValue>) -> CoreResult<reqwest::Client> {
     let mut headers = HeaderMap::new();
     if let Some(value) = authorization {
         headers.insert(AUTHORIZATION, value);
     }
-    let timeout = match engine {
-        LocalEngineKind::LlamaCpp => 180,
-        LocalEngineKind::Basalt | LocalEngineKind::Strata => MOE_STARTUP_TIMEOUT_SECS,
-    };
     // 客户端仅供此子进程的内部回环地址使用，密钥不经代理或重定向。
     Ok(reqwest::Client::builder()
         .no_proxy()
         .redirect(reqwest::redirect::Policy::none())
         .default_headers(headers)
-        .timeout(Duration::from_secs(timeout))
         .build()?)
 }
 
@@ -2586,10 +2583,19 @@ async fn forward_chat_with_downgrade(
     engine: LocalEngineKind,
     mgr: &LocalModelManager,
 ) -> Result<(reqwest::StatusCode, Vec<u8>), String> {
+    // 三种 response_format 是同一次翻译；重试只能使用这一批剩余的时间。
+    let timeout_secs = match engine {
+        LocalEngineKind::LlamaCpp => 180,
+        LocalEngineKind::Basalt | LocalEngineKind::Strata => MOE_STARTUP_TIMEOUT_SECS,
+    };
+    let deadline = Instant::now() + Duration::from_secs(timeout_secs);
     let mut current_body = prepared_body;
     loop {
+        let remaining = deadline.checked_duration_since(Instant::now())
+            .ok_or_else(|| format!("本地 {} 翻译超时。", engine.short_name()))?;
         let resp = client
             .post(forward_url)
+            .timeout(remaining)
             .header("Content-Type", "application/json")
             .body(current_body.clone())
             .send()
@@ -2817,7 +2823,7 @@ mod tests {
             } else {
                 None
             };
-            let client = upstream_client(engine, authorization).unwrap();
+            let client = upstream_client(authorization).unwrap();
 
             // 1. 验证 resolve_upstream_model_id 从 /v1/models 回退解析模型名
             let models_url = format!("http://127.0.0.1:{port}/v1/models");

@@ -89,7 +89,7 @@ export function AdvancedPage({
   }[] = [
     { id: 'param-batch-size', key: 'batch_size', label: '每批条数', rangeNote: '建议 4 ~ 16' },
     { id: 'param-batch-wait', key: 'batch_wait_ms', label: '批量等待（毫秒）', rangeNote: '建议 100 ~ 500' },
-    { id: 'param-timeout', key: 'request_timeout_seconds', label: '请求超时（秒）', rangeNote: '建议 30 ~ 120' },
+    { id: 'param-timeout', key: 'request_timeout_seconds', label: '请求超时（秒）', rangeNote: '在线接口建议 30 ~ 120，本机托管至少 630' },
     { id: 'param-cooldown', key: 'retry_cooldown_seconds', label: '重试冷却（秒）', rangeNote: '建议 15 ~ 60' },
     { id: 'param-max-tokens', key: 'max_output_tokens', label: '最大输出 token', rangeNote: '建议 1200 ~ 8192' },
   ];

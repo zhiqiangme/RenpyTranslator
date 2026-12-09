@@ -639,6 +639,7 @@ class RuntimeTests(unittest.TestCase):
         self.run_one_batch()
 
         headers = self.local_session.post.call_args.kwargs["headers"]
+        self.assertEqual(self.local_session.post.call_args.kwargs["timeout"], 630)
         self.assertNotIn("Authorization", headers)
         self.assertEqual(headers.get("X-Renpy-Pid"), str(os.getpid()))
         self.assertIs(self.local_session.trust_env, False)
@@ -656,6 +657,19 @@ class RuntimeTests(unittest.TestCase):
         self.assertEqual(call.args[0], "http://[::1]:18321/v1/session/exit")
         self.assertEqual(json.loads(call.kwargs["data"]), {"pid": os.getpid()})
         self.requests.post.assert_not_called()
+
+    def test_custom_apis_keep_the_configured_request_timeout(self):
+        config = self.scope["_live_translator_config"]
+        config["request_timeout_seconds"] = 15
+        self.response({"translations": ["你好"]})
+        for base, model, post in [
+            ("https://example.org/v1", "local-managed", self.requests.post),
+            ("http://localhost:11434/v1", "other-local-model", self.local_session.post),
+        ]:
+            with self.subTest(base=base):
+                config.update(base_url=base, model=model)
+                self.scope["_live_translator_request_batch"](["Hello"])
+                self.assertEqual(post.call_args.kwargs["timeout"], 15)
 
     def test_ipv6_loopback_and_think_block_stripping(self):
         self.scope["_live_translator_config"]["base_url"] = "http://[::1]:18321/v1"

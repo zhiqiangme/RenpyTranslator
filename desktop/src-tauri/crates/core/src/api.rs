@@ -8,6 +8,7 @@ use serde_json::{Map, Value, json};
 use url::Url;
 
 use crate::config::{manager_version, normalize_key, read_bool, read_string};
+use crate::local_model::{LOCAL_MODEL_ID, gateway::MANAGED_CHAT_TIMEOUT_SECS};
 use crate::providers::read_bounded_utf8;
 use crate::secret;
 use crate::{CoreError, CoreResult};
@@ -482,6 +483,19 @@ pub fn openai_text(response: &Value) -> CoreResult<String> {
     Ok(text)
 }
 
+fn chat_timeout_seconds(config: &Map<String, Value>, loopback: bool) -> u64 {
+    let configured = config
+        .get("request_timeout_seconds")
+        .and_then(Value::as_u64)
+        .unwrap_or(60);
+    if loopback && config.get("model").and_then(Value::as_str) == Some(LOCAL_MODEL_ID) {
+        // 与桌面设置允许的最大秒数一致，并保留用户为慢速机器设置的更长等待时间。
+        configured.clamp(MANAGED_CHAT_TIMEOUT_SECS, 100_000)
+    } else {
+        configured.clamp(1, 300)
+    }
+}
+
 /// 向已配置的翻译接口批量发送文本数组，返回与输入等长的译文数组。
 /// 同时兼容 Anthropic `/messages`、OpenAI 兼容 `/chat/completions` 以及本机回环免密钥网关。
 pub async fn translate_texts_batch(
@@ -508,11 +522,7 @@ pub async fn translate_texts_batch(
         secret::unprotect(&secret_b64)?
     };
 
-    let timeout = config
-        .get("request_timeout_seconds")
-        .and_then(Value::as_u64)
-        .unwrap_or(60)
-        .clamp(1, 300);
+    let timeout = chat_timeout_seconds(config, loopback);
 
     let mut client_builder = reqwest::Client::builder()
         .redirect(Policy::none())
@@ -670,4 +680,23 @@ pub async fn test_connection(config: &Map<String, Value>) -> CoreResult<String> 
     results
         .pop()
         .ok_or_else(|| CoreError::user("连接成功，但响应不是模组要求的 translations JSON 数组。"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_managed_loopback_chats_receive_a_cold_start_budget() {
+        let mut config = Map::new();
+        config.insert("request_timeout_seconds".into(), json!(15));
+        config.insert("model".into(), json!(LOCAL_MODEL_ID));
+        assert_eq!(chat_timeout_seconds(&config, true), 630);
+        assert_eq!(chat_timeout_seconds(&config, false), 15);
+        config.insert("model".into(), json!("other-local-model"));
+        assert_eq!(chat_timeout_seconds(&config, true), 15);
+        config.insert("model".into(), json!(LOCAL_MODEL_ID));
+        config.insert("request_timeout_seconds".into(), json!(900));
+        assert_eq!(chat_timeout_seconds(&config, true), 900);
+    }
 }
