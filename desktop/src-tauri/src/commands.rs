@@ -529,21 +529,21 @@ pub async fn load_game(
         .map_err(|e| e.to_string())?
         .map_err(to_err)?;
 
-    let mut history = read_games_history(&state.paths.games_path()).unwrap_or_default();
-    if !history
-        .iter()
-        .any(|existing| existing.eq_ignore_ascii_case(&canonical_root))
-    {
-        history.push(canonical_root.clone());
-        let _ = write_games_history(&state.paths.games_path(), &history);
-    }
-
     let view = config_view_from_map(&cfg);
-    {
+    let history = {
         let mut inner = state.inner.lock().map_err(|_| "内部状态锁定失败。")?;
+        let games_path = state.paths.games_path();
+        let mut history = read_games_history(&games_path).unwrap_or_default();
+        // 沿用旧版历史数组格式，将最近成功加载的游戏放在末尾，供下次启动恢复。
+        if history.last() != Some(&canonical_root) {
+            history.retain(|existing| !existing.eq_ignore_ascii_case(&canonical_root));
+            history.push(canonical_root.clone());
+            let _ = write_games_history(&games_path, &history);
+        }
         inner.loaded_root = canonical_root.clone();
         inner.config = cfg;
-    }
+        history
+    };
 
     Ok(LoadedGamePayload {
         root: canonical_root,
@@ -559,6 +559,7 @@ pub fn remove_game_history(
     state: State<'_, AppState>,
     root: String,
 ) -> Result<Vec<String>, String> {
+    let _inner = state.inner.lock().map_err(|_| "内部状态锁定失败。")?;
     remove_game_from_history(&state.paths.games_path(), &root).map_err(to_err)
 }
 

@@ -19,6 +19,7 @@ import {
   type ConfigView,
   type ExportPackOptions,
   type ExportPackResult,
+  type LoadedGamePayload,
   type LocalDownloadProgress,
   type LocalEngineKind,
   type LocalModelPageSnapshot,
@@ -123,8 +124,11 @@ export function App() {
   });
   const [noticeInstallSuccess, setNoticeInstallSuccess] = React.useState(true);
 
+  const [initializing, setInitializing] = React.useState(true);
   const [busyTask, setBusyTask] = React.useState<BusyTask | null>(null);
-  const busy = busyTask !== null;
+  // 同步互斥锁：启动恢复、手动读取和拖放不会同时更改当前游戏。
+  const busyRef = React.useRef(true);
+  const busy = initializing || busyTask !== null;
 
   const [statusText, setStatusText] = React.useState('就绪');
   const [statusLevel, setStatusLevel] = React.useState<LogLevel>('info');
@@ -279,6 +283,27 @@ export function App() {
     []
   );
 
+  const applyLoadedGame = React.useCallback(
+    (
+      loaded: LoadedGamePayload,
+      activeCatalog: ProviderCatalog,
+      { refreshConfig = true, refreshPack = true, portForLocal = localPortRef.current } = {}
+    ) => {
+      setGameRoot(loaded.root);
+      setLoadedRoot(loaded.root);
+      setGamesHistory(loaded.games_history);
+      setCacheStats(loaded.cache_stats);
+      setGameStatus(loaded.installation.status);
+      if (refreshPack) {
+        setCustomPackDir(loaded.installation.custom_directory);
+        setPackIndex(loaded.installation.bundled ? 1 : loaded.installation.custom_pack ? 2 : 0);
+      }
+      if (refreshConfig) applyConfigToForm(loaded.config, activeCatalog, portForLocal);
+      appendLog(loaded.installation.status);
+    },
+    [appendLog, applyConfigToForm]
+  );
+
   const syncFormToLocalModel = React.useCallback((port: number) => {
     const targetUrl = `http://127.0.0.1:${port}/v1`;
     setSelectedProviderId(LOCAL_PROVIDER_ID);
@@ -347,6 +372,18 @@ export function App() {
     let unlistenLocalDownload: (() => void) | undefined;
     let unlistenPretranslateBatch: (() => void) | undefined;
 
+    const finishStartup = () => {
+      if (!mounted) return;
+      busyRef.current = false;
+      setInitializing(false);
+      // 等待两帧确保主题样式应用完毕后再显示窗口，杜绝深色启动白屏闪屏。
+      requestAnimationFrame(() => {
+        requestAnimationFrame(() => {
+          if (mounted) void api.windowReady();
+        });
+      });
+    };
+
     const init = async () => {
       try {
         const data = await api.bootstrap();
@@ -360,12 +397,19 @@ export function App() {
         setLocalSnapshot(data.local_snapshot);
         applyConfigToForm(data.config, data.catalog, data.local_snapshot.settings.port);
 
-        // 等待两帧确保主题样式应用完毕后再显示窗口，杜绝深色启动白屏闪屏。
-        requestAnimationFrame(() => {
-          requestAnimationFrame(() => {
-            void api.windowReady();
-          });
-        });
+        const lastRoot = data.games_history.at(-1);
+        if (lastRoot) {
+          try {
+            const loaded = await api.loadGame(lastRoot);
+            if (mounted) {
+              applyLoadedGame(loaded, data.catalog, { portForLocal: data.local_snapshot.settings.port });
+            }
+          } catch (err) {
+            if (mounted) appendLog(`无法恢复上次选择的游戏：${errorMessage(err)}`, 'error');
+          }
+        }
+        if (!mounted) return;
+        finishStartup();
 
         // 后台静默刷新模型清单（24h 冷却，失败不打扰用户）。
         try {
@@ -392,8 +436,8 @@ export function App() {
           // 后台静默失败忽略
         }
       } catch (err) {
-        appendLog(errorMessage(err), 'error');
-        void api.windowReady();
+        if (mounted) appendLog(errorMessage(err), 'error');
+        finishStartup();
       }
     };
 
@@ -480,7 +524,7 @@ export function App() {
       unlistenPretranslateBatch?.();
       media.removeEventListener('change', onSystemThemeChange);
     };
-  }, [appendLog, applyConfigToForm, applyThemeClass]);
+  }, [appendLog, applyConfigToForm, applyLoadedGame, applyThemeClass]);
 
   const closePendingRef = React.useRef(false);
   const handleCloseRequest = React.useEffectEvent(async () => {
@@ -549,9 +593,6 @@ export function App() {
     };
   }, []);
 
-  // 同步互斥锁：避免同帧双击或重复拖放事件在 React 状态刷新前并发启动两个任务。
-  const busyRef = React.useRef(false);
-
   const runTask = React.useCallback(
     async (task: BusyTask, work: () => Promise<void>) => {
       if (busyRef.current || closePendingRef.current) return;
@@ -601,23 +642,6 @@ export function App() {
     [baseUrl, clearKey, draftKey, gameRoot, loadedRoot, model, params]
   );
 
-  const applyLoadedGame = React.useCallback(
-    (loaded: Awaited<ReturnType<typeof api.loadGame>>, { refreshConfig = true, refreshPack = true } = {}) => {
-      setGameRoot(loaded.root);
-      setLoadedRoot(loaded.root);
-      setGamesHistory(loaded.games_history);
-      setCacheStats(loaded.cache_stats);
-      setGameStatus(loaded.installation.status);
-      if (refreshPack) {
-        setCustomPackDir(loaded.installation.custom_directory);
-        setPackIndex(loaded.installation.bundled ? 1 : loaded.installation.custom_pack ? 2 : 0);
-      }
-      if (refreshConfig) applyConfigToForm(loaded.config, catalog);
-      appendLog(loaded.installation.status);
-    },
-    [appendLog, applyConfigToForm, catalog]
-  );
-
   const confirmDiscardIfDirty = React.useCallback(async (operation: string): Promise<boolean> => {
     if (!anyConfigDirty) return true;
     const { confirmed } = await showNotice({
@@ -636,10 +660,10 @@ export function App() {
       if (!(await confirmDiscardIfDirty('读取游戏配置'))) return false;
       const target = overrideRoot ?? gameRoot;
       const loaded = await api.loadGame(target);
-      applyLoadedGame(loaded);
+      applyLoadedGame(loaded, catalog);
       return true;
     },
-    [applyLoadedGame, confirmDiscardIfDirty, gameRoot]
+    [applyLoadedGame, catalog, confirmDiscardIfDirty, gameRoot]
   );
 
   const handleReloadOrSelectGame = (overrideRoot?: string) => {
@@ -1031,7 +1055,7 @@ export function App() {
         return;
       }
 
-      applyLoadedGame(result.loaded);
+      applyLoadedGame(result.loaded, catalog);
       await refreshPretranslateSessionForCurrentGame(result.loaded.root);
       const imported =
         result.imported_count > 0
@@ -1078,7 +1102,7 @@ export function App() {
 
       if (purgeAll && !(await confirmDiscardIfDirty('卸载并清除游戏数据'))) return;
       const loaded = await api.uninstallMod(gameRoot, purgeAll);
-      applyLoadedGame(loaded, { refreshConfig: purgeAll });
+      applyLoadedGame(loaded, catalog, { refreshConfig: purgeAll });
       appendLog('汉化已卸载，原始游戏文件和存档未修改。', 'success');
       pushToast('汉化已卸载', 'success');
     });
@@ -2117,7 +2141,7 @@ export function App() {
       setRestoringBackupId(entry.id);
       try {
         const res = await api.restoreBackup(loadedRoot, entry.id);
-        applyLoadedGame(res.loaded, { refreshConfig, refreshPack });
+        applyLoadedGame(res.loaded, catalog, { refreshConfig, refreshPack });
         await refreshPretranslateSessionForCurrentGame(loadedRoot);
         setRestoreDialogOpen(false);
         const msg = `已从快照（${entry.created_at}）恢复 ${res.restored_files} 个文件的状态。`;
