@@ -13,7 +13,7 @@ use renpy_translator_core::config::{
     AppPaths, AppThemeMode, CUSTOM_FONT_PRESET, DroppedItem, INSTALL_SUCCESS_HINT,
     THEME_SETTING_KEY, bundled_protected_names, default_config, font_preset, game_data_dir,
     hint_hidden, inspect_dropped_path as core_inspect_dropped_path, load_game_config, manager_version,
-    read_bool, read_games_history, read_string, remove_game_from_history,
+    pack_protected_names, read_bool, read_games_history, read_string, remove_game_from_history,
     set_hint_hidden, system_font, system_prefers_dark, validate_custom_font, validate_game_root,
     write_games_history, write_setting,
 };
@@ -613,10 +613,18 @@ pub fn validate_translation_dir(directory: String) -> Result<String, String> {
 pub fn restore_default_params(
     state: State<'_, AppState>,
     bundled: bool,
+    custom_directory: Option<String>,
 ) -> Result<ParamsView, String> {
     let mut basic = default_config(&state.paths).map_err(to_err)?;
-    if bundled {
-        let names = bundled_protected_names(&state.paths).map_err(to_err)?;
+    let names = if bundled {
+        Some(bundled_protected_names(&state.paths).map_err(to_err)?)
+    } else if let Some(raw) = custom_directory {
+        let directory = validate_translation_directory(&raw).map_err(to_err)?;
+        pack_protected_names(&directory).map_err(to_err)?
+    } else {
+        None
+    };
+    if let Some(names) = names {
         basic.insert("protected_names".into(), serde_json::json!(names));
     }
     Ok(params_view_from_map(&basic))
@@ -851,11 +859,16 @@ pub async fn validate_translations(
     } else {
         state.paths.bundled_translations_dir()
     };
-    let count = tauri::async_runtime::spawn_blocking(move || merge_translations(&dir, custom_pack))
-        .await
-        .map_err(|e| e.to_string())?
-        .map_err(to_err)?
-        .1;
+    let count = tauri::async_runtime::spawn_blocking(move || {
+        if custom_pack {
+            pack_protected_names(&dir)?;
+        }
+        merge_translations(&dir, custom_pack)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+    .map_err(to_err)?
+    .1;
     Ok(count)
 }
 

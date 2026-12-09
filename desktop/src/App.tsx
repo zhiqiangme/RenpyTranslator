@@ -2020,7 +2020,10 @@ export function App() {
       });
       if (!confirmed) return;
 
-      const restored = await api.restoreDefaultParams(packIndex === 1);
+      const restored = await api.restoreDefaultParams(
+        packIndex === 1,
+        packIndex === 2 ? customPackDir.trim() || undefined : undefined,
+      );
       setParams(restored);
       appendLog('已载入默认参数，点保存后写入游戏目录。');
       pushToast('已载入默认参数，点击「保存配置」后生效', 'info');

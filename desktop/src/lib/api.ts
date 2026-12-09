@@ -57,8 +57,8 @@ export const api = {
     invoke<DroppedItem>('inspect_dropped_path', { path }),
   validateTranslationDir: (directory: string) =>
     invoke<string>('validate_translation_dir', { directory }),
-  restoreDefaultParams: (bundled: boolean) =>
-    invoke<ParamsView>('restore_default_params', { bundled }),
+  restoreDefaultParams: (bundled: boolean, customDirectory?: string) =>
+    invoke<ParamsView>('restore_default_params', { bundled, customDirectory }),
   saveConfig: (input: ConfigFormInput) => invoke<ConfigView>('save_config', { input }),
   installMod: (input: InstallInput) => invoke<InstallResult>('install_mod', { input }),
   uninstallMod: (root: string, removeData: boolean) =>

@@ -11,7 +11,7 @@ use sha2::{Digest, Sha256};
 
 use crate::config::{
     AppPaths, LEGACY_BUNDLED_FONT, bundled_protected_names, default_font, game_data_dir,
-    manager_version, normalize_key, read_string, validate_game_root,
+    manager_version, normalize_key, pack_protected_names, read_string, validate_game_root,
 };
 use crate::fs_guard::{
     BACKUP_ABSENT_FILE, atomic_write, atomic_write_bytes, is_inside, no_links, normalize_absolute,
@@ -197,6 +197,26 @@ pub fn install(
     if bundled {
         let names = bundled_protected_names(paths)?;
         config.insert("protected_names".into(), serde_json::json!(names));
+    } else if let Some(src) = &source_dir
+        && let Some(names) = pack_protected_names(src)?
+    {
+        // 安装或修复时追加包内人名，保留玩家为这个游戏填写的名单。
+        let existing = config
+            .entry("protected_names")
+            .or_insert_with(|| Value::Array(Vec::new()))
+            .as_array_mut()
+            .ok_or_else(|| CoreError::user("保护人名必须是 JSON 字符串数组。"))?;
+        let mut seen: HashSet<_> = existing
+            .iter()
+            .filter_map(Value::as_str)
+            .map(|name| name.trim().to_lowercase())
+            .collect();
+        existing.extend(
+            names
+                .into_iter()
+                .filter(|name| seen.insert(name.trim().to_lowercase()))
+                .map(Value::String),
+        );
     }
 
     let game_root = validate_game_root(&root.to_string_lossy())?;

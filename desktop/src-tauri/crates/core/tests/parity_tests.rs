@@ -403,12 +403,16 @@ fn full_install_repair_custom_pack_uninstall_and_dpapi() {
     fs::write(&first_part, first_line).unwrap();
     fs::write(&second_part, second_line).unwrap();
     fs::write(custom_pack.join("README.txt"), "not a translation").unwrap();
+    let names_path = custom_pack.join("protected-names.json");
+    fs::write(&names_path, r#"["Max", "Anwu"]"#).unwrap();
+    let mut custom_config = load_game_config(&paths, &root).unwrap();
+    custom_config.insert("protected_names".into(), json!(["Player", "max"]));
 
     let custom_count = install(
         &paths,
         &paths.backups,
         &root,
-        load_game_config(&paths, &root).unwrap(),
+        custom_config,
         false,
         &sys_font,
         Some(&custom_pack.to_string_lossy()),
@@ -420,6 +424,12 @@ fn full_install_repair_custom_pack_uninstall_and_dpapi() {
     assert_eq!(custom_state.custom_directory, custom_pack.to_string_lossy());
     assert!(custom_state.status.contains("文件完整"));
     assert!(!confirm_script.exists());
+    assert_eq!(
+        load_game_config(&paths, &root).unwrap()["protected_names"],
+        json!(["Player", "max", "Anwu"])
+    );
+
+    let config_before_invalid = fs::read(data.join("config.json")).unwrap();
 
     // 重复原文与畸形 JSON 拒绝且不破坏已安装译文
     let installed_before_invalid = fs::read(data.join("pretranslated.jsonl")).unwrap();
@@ -448,6 +458,28 @@ fn full_install_repair_custom_pack_uninstall_and_dpapi() {
             Some(&custom_pack.to_string_lossy()),
         ),
         "b.jsonl:1",
+    );
+    assert_eq!(
+        fs::read(data.join("pretranslated.jsonl")).unwrap(),
+        installed_before_invalid
+    );
+    fs::write(&second_part, second_line).unwrap();
+    fs::write(&names_path, r#"["Anwu", 42]"#).unwrap();
+    assert_user_err(
+        install(
+            &paths,
+            &paths.backups,
+            &root,
+            load_game_config(&paths, &root).unwrap(),
+            false,
+            &sys_font,
+            Some(&custom_pack.to_string_lossy()),
+        ),
+        "保护人名",
+    );
+    assert_eq!(
+        fs::read(data.join("config.json")).unwrap(),
+        config_before_invalid
     );
     assert_eq!(
         fs::read(data.join("pretranslated.jsonl")).unwrap(),

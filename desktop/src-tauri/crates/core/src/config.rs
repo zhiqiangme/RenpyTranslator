@@ -730,9 +730,20 @@ pub fn default_config(paths: &AppPaths) -> CoreResult<Map<String, Value>> {
 
 /// 供选择 Camp Buddy 专属资源的安装和参数重置共用。
 pub fn bundled_protected_names(paths: &AppPaths) -> CoreResult<Vec<String>> {
-    let path = paths.bundled_translations_dir().join("protected-names.json");
-    let text = std::fs::read_to_string(path)?;
-    parse_string_array(&text, "protected_names")
+    pack_protected_names(&paths.bundled_translations_dir())?
+        .ok_or_else(|| CoreError::user("缺少 Camp Buddy 专属的 protected-names.json。"))
+}
+
+/// 读取包根目录的保护人名。已有自定义包可以省略此文件。
+pub fn pack_protected_names(directory: &Path) -> CoreResult<Option<Vec<String>>> {
+    let path = directory.join("protected-names.json");
+    no_links(&path)?;
+    let text = match std::fs::read_to_string(path) {
+        Ok(text) => text,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(err) => return Err(err.into()),
+    };
+    parse_string_array(&text, "protected_names").map(Some)
 }
 
 /// 读取游戏配置；缺失时返回默认配置；旧版缺少的新字段按游戏默认值补齐（密钥字段不补）。

@@ -147,6 +147,8 @@ cargo test --manifest-path desktop/src-tauri/Cargo.toml --workspace
 
 根目录的 `config.default.json` 提供通用默认参数。安装 Camp Buddy 专属译文或选中该资源时恢复默认参数，会读取 `translations/camp-buddy-scoutmaster/protected-names.json`。
 
+自定义汉化包也可以在根目录提供 `protected-names.json`，格式为 JSON 字符串数组。安装、升级或修复时会把其中的人名加入当前游戏的保护名单。在选中该包时恢复默认参数，编辑区会载入包内名单。
+
 ## 许可证
 
 沿用项目 [LICENSE](LICENSE)。本项目是第三方翻译模组，与游戏开发商无关，请支持正版游戏。
