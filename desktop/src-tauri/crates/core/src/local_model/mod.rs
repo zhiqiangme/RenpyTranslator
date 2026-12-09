@@ -904,6 +904,11 @@ impl StrataProfileInfo {
 
 /// 校验 Strata 运行配置 Profile（`strata-*.json`）：识别 `model_name`、`exe` / `args` / `pack` 等核心字段。
 pub fn validate_strata_profile(raw_path: &Path) -> CoreResult<StrataProfileInfo> {
+    read_strata_profile(raw_path).map(|(info, _)| info)
+}
+
+// 启动网关时还需读取延迟加载与鉴权配置。原始 Profile 仅留在内存，不进入模型列表或快照。
+fn read_strata_profile(raw_path: &Path) -> CoreResult<(StrataProfileInfo, serde_json::Value)> {
     const MAX_PROFILE_BYTES: u64 = 1024 * 1024;
     let abs = normalize_absolute(raw_path)
         .map_err(|_| CoreError::user("所选 Strata Profile 路径无效，请重新选择。"))?;
@@ -930,7 +935,7 @@ pub fn validate_strata_profile(raw_path: &Path) -> CoreResult<StrataProfileInfo>
             "所选文件看起来是 Basalt 配置文件，不是 Strata Profile（strata-*.json）。",
         ));
     }
-    if ["base_url", "api_key", "api_key_encrypted", "target_lang"]
+    if ["base_url", "api_key_encrypted", "target_lang"]
         .iter()
         .any(|k| root.contains_key(*k))
         && root.get("args").is_none()
@@ -1013,13 +1018,14 @@ pub fn validate_strata_profile(raw_path: &Path) -> CoreResult<StrataProfileInfo>
         format!("{model_name}（{stem}）")
     };
 
-    Ok(StrataProfileInfo {
+    let info = StrataProfileInfo {
         path: abs.to_string_lossy().to_string(),
         display_name,
         model_name,
         model_hint: hint_parts.join(" "),
         estimated_size_bytes: est_size,
-    })
+    };
+    Ok((info, val))
 }
 
 /// 根据文件名粗略判断是否为需要关闭思考输出的模型家族（如 Qwen3 / Qwen3.5 / Qwen4 / DeepSeek / GLM / ERNIE / Inkling）。

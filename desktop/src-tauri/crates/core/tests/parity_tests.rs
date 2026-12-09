@@ -2698,7 +2698,7 @@ fn basalt_and_strata_validation_discovery_scanning_and_payloads() {
 
     let strata_info = describe_external_strata(&strata_root, "", false).unwrap();
     assert_eq!(strata_info.backend, RuntimeBackend::Cuda);
-    assert!(strata_info.python_ready);
+    assert!(!strata_info.python_ready);
     assert!(strata_info.python_path.contains("terminal"));
 
     let scanned_strata = scan_strata_profiles(&[strata_root.clone()]);
@@ -2771,7 +2771,7 @@ fn basalt_and_strata_validation_discovery_scanning_and_payloads() {
     let rt_strata = inspect_runtime(&loaded);
     assert!(rt_strata.installed);
     assert_eq!(rt_strata.engine, LocalEngineKind::Strata);
-    assert!(rt_strata.python_ready);
+    assert!(!rt_strata.python_ready);
 
     // 7. 网关请求体按引擎适配：Basalt & Strata 改写 model、使用 repetition_penalty、关闭 thinking 并升级 json_schema
     let raw_req = serde_json::to_vec(&json!({

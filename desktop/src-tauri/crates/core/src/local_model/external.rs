@@ -656,14 +656,15 @@ pub fn describe_external_strata(
     let (python_path, python_ready, python_note) = match resolved_py {
         ResolvedPython::Found { path, source } => {
             let (ready, note) = if with_probe {
-                // Strata 的 serve/server.py 仅依赖 Python 标准库，无第三方强制包要求。
-                let (r, n) = probe_python_env(&path, (3, 10), &[], source);
+                // 与 Strata 入口 strata.py 的 SERVER_PACKAGES 保持一致，使用可导入的模块名。
+                let modules = ["jinja2", "yaml", "regex", "psutil", "requests", "numpy", "PIL"];
+                let (r, n) = probe_python_env(&path, (3, 10), &modules, source);
                 store_python_probe(LocalEngineKind::Strata, &path, r, &n);
                 (r, n)
             } else if let Some(cached) = cached_python_probe(LocalEngineKind::Strata, &path) {
                 cached
             } else {
-                (true, format!("已定位 Python（{source}）"))
+                (false, format!("已定位 Python（{source}），启动时检查依赖"))
             };
             (Some(path), ready, note)
         }

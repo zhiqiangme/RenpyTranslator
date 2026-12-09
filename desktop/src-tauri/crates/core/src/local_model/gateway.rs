@@ -9,6 +9,7 @@ use std::thread::JoinHandle as StdJoinHandle;
 use std::time::{Duration, Instant};
 
 use chrono::Local;
+use reqwest::header::{AUTHORIZATION, HeaderMap, HeaderValue};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -28,7 +29,7 @@ use super::job_object::{ChildJobObject, is_pid_alive_with_time, process_creation
 use super::{
     LOCAL_MODEL_ID, LocalEngineKind, LocalModelFormat, LocalModelSettings, PresetModelPaths,
     RuntimeBackend, should_disable_thinking_by_name, validate_basalt_config, validate_basalt_file,
-    validate_gguf_file, validate_strata_profile,
+    validate_gguf_file, read_strata_profile,
 };
 
 const MAX_LOG_ENTRIES: usize = 400;
@@ -68,6 +69,7 @@ pub struct LocalRuntimeSnapshot {
 }
 
 struct ActiveModelSpec {
+    client: reqwest::Client,
     id: String,
     name: String,
     path: PathBuf,
@@ -78,6 +80,7 @@ struct ActiveModelSpec {
 }
 
 struct RunningChild {
+    client: reqwest::Client,
     child: Child,
     engine: LocalEngineKind,
     internal_port: u16,
@@ -90,6 +93,7 @@ struct RunningChild {
 }
 
 struct ReadyEngine {
+    client: reqwest::Client,
     engine: LocalEngineKind,
     internal_port: u16,
     disable_thinking: bool,
@@ -738,6 +742,7 @@ impl LocalModelManager {
             }
             super::download::validate_preset_model(path, preset)?;
             return Ok(ActiveModelSpec {
+                client: upstream_client(engine, None)?,
                 id: preset.id.clone(),
                 name: preset.name.clone(),
                 path: path.to_path_buf(),
@@ -759,6 +764,7 @@ impl LocalModelManager {
                 )));
             }
             let path = PathBuf::from(&custom.path);
+            let mut authorization = None;
             let (api_model_name, lazy_config, model_supports_disable_thinking) = match custom.format {
                 LocalModelFormat::Gguf => {
                     validate_gguf_file(&path)?;
@@ -793,17 +799,19 @@ impl LocalModelManager {
                     (name, info.lazy, think)
                 }
                 LocalModelFormat::StrataProfile => {
-                    let info = validate_strata_profile(&path)?;
+                    let (info, profile) = read_strata_profile(&path)?;
+                    authorization = strata_authorization(&profile, std::env::var("STRATA_API_KEY").ok().as_deref())?;
                     let name = if info.model_name.trim().is_empty() {
                         custom.api_model_name.trim().to_string()
                     } else {
                         info.model_name.clone()
                     };
                     let think = custom.disable_thinking || info.should_disable_thinking();
-                    (name, false, think)
+                    (name, profile["lazy_load"].as_bool() == Some(true), think)
                 }
             };
             return Ok(ActiveModelSpec {
+                client: upstream_client(engine, authorization)?,
                 id: custom.id.clone(),
                 name: custom.name.clone(),
                 path,
@@ -837,6 +845,7 @@ impl LocalModelManager {
             if let Some(ref mut running) = *c_guard {
                 if running.child.try_wait().ok().flatten().is_none() {
                     return Ok(ReadyEngine {
+                        client: running.client.clone(),
                         engine: running.engine,
                         internal_port: running.internal_port,
                         disable_thinking: running.disable_thinking,
@@ -1054,7 +1063,7 @@ impl LocalModelManager {
                         &mut inner,
                         "success",
                         format!(
-                            "本地模型「{}」加载完成，已就绪（{}）。",
+                            "本地模型「{}」的推理服务已就绪（{}）。",
                             spec.name,
                             settings.engine.short_name()
                         ),
@@ -1063,6 +1072,7 @@ impl LocalModelManager {
                 };
                 self.emit_status(snap);
                 Ok(ReadyEngine {
+                    client: spec.client.clone(),
                     engine: settings.engine,
                     internal_port,
                     disable_thinking: spec.disable_thinking,
@@ -1132,10 +1142,8 @@ impl LocalModelManager {
             LocalEngineKind::LlamaCpp,
             child,
             internal_port,
-            spec.disable_thinking,
+            spec,
             SERVER_STARTUP_TIMEOUT_SECS,
-            false,
-            "",
         )
         .await?;
         Ok(internal_port)
@@ -1209,10 +1217,8 @@ impl LocalModelManager {
                 LocalEngineKind::Basalt,
                 child,
                 internal_port,
-                spec.disable_thinking,
+                spec,
                 MOE_STARTUP_TIMEOUT_SECS,
-                spec.lazy_config,
-                &spec.api_model_name,
             )
             .await?;
         Ok((internal_port, upstream_model))
@@ -1283,13 +1289,7 @@ impl LocalModelManager {
         cmd.env("PYTHONUTF8", "1").env("PYTHONUNBUFFERED", "1");
 
         cmd.arg(&layout.server_script);
-        if layout.uses_strata_cli {
-            cmd.arg("serve").arg("--profile").arg(&spec.path);
-        } else if force_profile_flag {
-            cmd.arg("--profile").arg(&spec.path);
-        } else {
-            cmd.arg("--config").arg(&spec.path);
-        }
+        set_strata_profile_args(&mut cmd, layout.uses_strata_cli, force_profile_flag, &spec.path);
         cmd.arg("--host")
             .arg("127.0.0.1")
             .arg("--port")
@@ -1315,26 +1315,23 @@ impl LocalModelManager {
                 LocalEngineKind::Strata,
                 child,
                 internal_port,
-                spec.disable_thinking,
+                spec,
                 MOE_STARTUP_TIMEOUT_SECS,
-                false,
-                &spec.api_model_name,
             )
             .await?;
         Ok((internal_port, upstream_model))
     }
 
-    #[allow(clippy::too_many_arguments)]
     async fn attach_and_wait_child(
         self: &Arc<Self>,
         engine: LocalEngineKind,
         mut child: Child,
         internal_port: u16,
-        disable_thinking: bool,
+        spec: &ActiveModelSpec,
         timeout_secs: u64,
-        lazy_config: bool,
-        fallback_model_name: &str,
     ) -> CoreResult<String> {
+        let fallback_model_name = spec.api_model_name.as_str();
+        let lazy_config = spec.lazy_config;
         let job = ChildJobObject::new();
         if let Some(ref j) = job
             && !j.assign_pid(child.id())
@@ -1385,10 +1382,11 @@ impl LocalModelManager {
         {
             let mut c_guard = self.child.lock().unwrap_or_else(|e| e.into_inner());
             *c_guard = Some(RunningChild {
+                client: spec.client.clone(),
                 child,
                 engine,
                 internal_port,
-                disable_thinking,
+                disable_thinking: spec.disable_thinking,
                 upstream_model_id: fallback_model_name.to_string(),
                 preserve_upstream_sampling: false,
                 _job: job,
@@ -1400,11 +1398,7 @@ impl LocalModelManager {
         let health_url = format!("http://127.0.0.1:{internal_port}/health");
         let models_url = format!("http://127.0.0.1:{internal_port}/v1/models");
         let status_url = format!("http://127.0.0.1:{internal_port}/v1/status");
-        // 本机健康检查必须禁用系统代理，防止 Clash/v2rayN 等全局代理劫持 127.0.0.1。
-        let client = reqwest::Client::builder()
-            .no_proxy()
-            .timeout(Duration::from_secs(2))
-            .build()?;
+        let client = &spec.client;
         let deadline = Instant::now() + Duration::from_secs(timeout_secs);
         let mut last_logged_pct: Option<i64> = None;
         let mut idle_polls: u32 = 0;
@@ -1456,7 +1450,7 @@ impl LocalModelManager {
                 return Err(CoreError::user(detail));
             }
 
-            if let Ok(resp) = client.get(&health_url).send().await {
+            if let Ok(resp) = client.get(&health_url).timeout(Duration::from_secs(2)).send().await {
                 let status = resp.status();
                 let body_bytes = resp.bytes().await.unwrap_or_default();
                 let parsed = serde_json::from_slice::<Value>(&body_bytes).ok();
@@ -1511,7 +1505,7 @@ impl LocalModelManager {
                                 let poll_interval = if lazy_config { 4 } else { 12 };
                                 if idle_polls >= poll_interval {
                                     idle_polls = 0;
-                                    if let Ok(resp) = client.get(&status_url).send().await {
+                                    if let Ok(resp) = client.get(&status_url).timeout(Duration::from_secs(2)).send().await {
                                         if resp.status().is_success() {
                                             if let Ok(frame) = resp.json::<Value>().await
                                                 && let Some(model) = basalt_available_model(&frame, fallback_model_name)?
@@ -1524,7 +1518,7 @@ impl LocalModelManager {
                                         } else if lazy_config && resp.status() == reqwest::StatusCode::NOT_FOUND {
                                             // 旧服务没有 /v1/status，延迟加载时仍可由首条请求唤醒。
                                             return Ok(resolve_upstream_model_id(
-                                                &client, &models_url, parsed.as_ref(), fallback_model_name,
+                                                client, &models_url, parsed.as_ref(), fallback_model_name,
                                             ).await);
                                         }
                                     }
@@ -1534,7 +1528,7 @@ impl LocalModelManager {
                             }
                             if ready {
                                 let model_id = resolve_upstream_model_id(
-                                    &client,
+                                    client,
                                     &models_url,
                                     parsed.as_ref(),
                                     fallback_model_name,
@@ -1545,33 +1539,13 @@ impl LocalModelManager {
                         }
                     }
                     LocalEngineKind::Strata => {
-                        if status.is_success() {
-                            let loaded = parsed.as_ref().and_then(|v| v.get("loaded")).and_then(Value::as_bool);
-                            let loading = parsed
-                                .as_ref()
-                                .and_then(|v| v.get("loading"))
-                                .and_then(Value::as_bool)
-                                .unwrap_or(false);
-                            let health_status = parsed
-                                .as_ref()
-                                .and_then(|v| v.get("status"))
-                                .and_then(Value::as_str)
-                                .unwrap_or("")
-                                .to_ascii_lowercase();
-                            let still_starting = matches!(
-                                health_status.as_str(),
-                                "starting" | "loading" | "initializing"
-                            );
-                            if !loading && !still_starting && loaded != Some(false) {
-                                let model_id = resolve_upstream_model_id(
-                                    &client,
-                                    &models_url,
-                                    parsed.as_ref(),
-                                    fallback_model_name,
-                                )
-                                .await;
-                                return Ok(model_id);
-                            }
+                        if status.is_success()
+                            && let Some(health) = parsed.as_ref()
+                            && strata_ready(health, lazy_config)?
+                        {
+                            return Ok(resolve_upstream_model_id(
+                                client, &models_url, Some(health), fallback_model_name,
+                            ).await);
                         }
                     }
                 }
@@ -1872,6 +1846,69 @@ fn extract_basalt_startup_failure(parsed: Option<&Value>) -> Option<String> {
     None
 }
 
+fn set_strata_profile_args(cmd: &mut Command, cli: bool, force_profile_flag: bool, profile: &Path) {
+    if cli {
+        cmd.arg("serve");
+    }
+    let flag = if cli || force_profile_flag { "--profile" } else { "--config" };
+    // 直接运行 server.py 时上游默认选择 mock，两个入口都显式选择推理引擎。
+    cmd.args(["--engine", "strata", flag]).arg(profile);
+}
+
+fn strata_ready(health: &Value, lazy: bool) -> CoreResult<bool> {
+    let status = health["status"].as_str().unwrap_or("").to_ascii_lowercase();
+    if matches!(status.as_str(), "failed" | "error")
+        || health.get("error").is_some_and(|e| !e.is_null() && e != "")
+    {
+        return Err(CoreError::user("Strata 健康检查报告加载失败，请查看引擎日志。"));
+    }
+    if health["loading"].as_bool() == Some(true) {
+        return Ok(false);
+    }
+    let loaded = health["loaded"].as_bool();
+    Ok(match status.as_str() {
+        "ok" | "ready" | "healthy" => loaded != Some(false) || lazy,
+        "" => loaded == Some(true),
+        _ => false,
+    })
+}
+
+fn strata_authorization(profile: &Value, env_key: Option<&str>) -> CoreResult<Option<HeaderValue>> {
+    // Strata 优先读取环境变量。字符串按逗号分隔，JSON 数组中的单个密钥则可以包含逗号。
+    let raw = env_key.filter(|s| !s.is_empty()).or_else(|| profile["api_key"].as_str());
+    if raw.is_some_and(|s| s.trim().eq_ignore_ascii_case("none")) {
+        return Ok(None);
+    }
+    let primary = match raw {
+        Some(s) => s.split(',').map(str::trim).find(|k| !k.is_empty()),
+        None => profile["api_key"].as_array().and_then(|a| a.first()).and_then(Value::as_str),
+    };
+    let key = primary.or_else(|| profile["api_keys"].as_object()?.keys().next().map(String::as_str));
+    let Some(key) = key else { return Ok(None) };
+    let mut header = HeaderValue::from_bytes(format!("Bearer {}", key.trim()).as_bytes())
+        .map_err(|_| CoreError::user("Strata API 密钥包含无效的 HTTP 头字符。"))?;
+    header.set_sensitive(true);
+    Ok(Some(header))
+}
+
+fn upstream_client(engine: LocalEngineKind, authorization: Option<HeaderValue>) -> CoreResult<reqwest::Client> {
+    let mut headers = HeaderMap::new();
+    if let Some(value) = authorization {
+        headers.insert(AUTHORIZATION, value);
+    }
+    let timeout = match engine {
+        LocalEngineKind::LlamaCpp => 180,
+        LocalEngineKind::Basalt | LocalEngineKind::Strata => MOE_STARTUP_TIMEOUT_SECS,
+    };
+    // 客户端仅供此子进程的内部回环地址使用，密钥不经代理或重定向。
+    Ok(reqwest::Client::builder()
+        .no_proxy()
+        .redirect(reqwest::redirect::Policy::none())
+        .default_headers(headers)
+        .timeout(Duration::from_secs(timeout))
+        .build()?)
+}
+
 fn basalt_available_model<'a>(frame: &'a Value, preferred: &str) -> CoreResult<Option<&'a str>> {
     if frame.pointer("/startup/state").and_then(Value::as_str).is_some_and(|s| s != "ready") {
         return Ok(None);
@@ -1921,7 +1958,7 @@ async fn resolve_upstream_model_id(
     {
         return m.to_string();
     }
-    if let Ok(resp) = client.get(models_url).send().await
+    if let Ok(resp) = client.get(models_url).timeout(Duration::from_secs(2)).send().await
         && resp.status().is_success()
         && let Ok(bytes) = resp.bytes().await
         && let Ok(val) = serde_json::from_slice::<Value>(&bytes)
@@ -2255,37 +2292,9 @@ async fn handle_http_connection(mgr: Arc<LocalModelManager>, mut stream: TcpStre
                 "http://127.0.0.1:{}/v1/chat/completions",
                 ready.internal_port
             );
-            // Basalt（尤其是 lazy:true 配置）与 Strata 的首条推理可能触发大模型冷加载，转发超时对齐 300 秒。
-            let forward_timeout_secs = match ready.engine {
-                LocalEngineKind::Basalt | LocalEngineKind::Strata => MOE_STARTUP_TIMEOUT_SECS,
-                LocalEngineKind::LlamaCpp => 180,
-            };
-            // 禁用系统代理，避免全局代理软件拦截发往内部推理引擎的回环请求。
-            let client = match reqwest::Client::builder()
-                .no_proxy()
-                .timeout(Duration::from_secs(forward_timeout_secs))
-                .build()
-            {
-                Ok(c) => c,
-                Err(err) => {
-                    let body = serde_json::to_vec(&json!({
-                        "error": { "message": format!("本地转发客户端初始化失败：{err}") }
-                    }))
-                    .unwrap_or_default();
-                    let _ = write_http_response(
-                        &mut stream,
-                        500,
-                        "Internal Server Error",
-                        "application/json",
-                        &body,
-                    )
-                    .await;
-                    return;
-                }
-            };
 
             match forward_chat_with_downgrade(
-                &client,
+                &ready.client,
                 &forward_url,
                 prepared_body,
                 ready.engine,
@@ -2638,6 +2647,39 @@ mod tests {
     }
 
     #[test]
+    fn strata_launch_selects_inference_for_both_entrypoints_and_retry() {
+        for (cli, retry, expected) in [
+            (false, false, vec!["--engine", "strata", "--config", "model.json"]),
+            (false, true, vec!["--engine", "strata", "--profile", "model.json"]),
+            (true, false, vec!["serve", "--engine", "strata", "--profile", "model.json"]),
+        ] {
+            let mut cmd = Command::new("python");
+            set_strata_profile_args(&mut cmd, cli, retry, Path::new("model.json"));
+            assert_eq!(cmd.get_args().collect::<Vec<_>>(), expected);
+        }
+    }
+
+    #[test]
+    fn strata_lazy_readiness_and_key_selection() {
+        let idle = json!({"status":"ok", "service":"strata", "loaded":false});
+        assert!(strata_ready(&idle, true).unwrap());
+        assert!(!strata_ready(&idle, false).unwrap());
+        assert!(!strata_ready(&json!({"status":"loading"}), true).unwrap());
+        assert!(strata_ready(&json!({"status":"failed"}), true).is_err());
+        assert!(!strata_ready(&json!({}), true).unwrap());
+
+        let profile = json!({"api_key":["a,b", "c"], "api_keys":{"limited":{}}});
+        for (env, expected) in [(None, "Bearer a,b"), (Some(" env1,env2 "), "Bearer env1")] {
+            let header = strata_authorization(&profile, env).unwrap().unwrap();
+            assert_eq!(header, expected);
+            assert!(header.is_sensitive());
+        }
+        assert!(strata_authorization(&profile, Some("none")).unwrap().is_none());
+        let policy_only = json!({"api_keys":{"limited": {}}});
+        assert_eq!(strata_authorization(&policy_only, None).unwrap().unwrap(), "Bearer limited");
+    }
+
+    #[test]
     fn basalt_stdout_diagnostics_and_sm120_guard() {
         let settings = test_default_settings();
         let mgr = LocalModelManager::new(
@@ -2694,7 +2736,7 @@ mod tests {
     #[test]
     fn mock_http_two_step_response_format_downgrade_and_model_resolution() {
         let rt = tokio::runtime::Runtime::new().unwrap();
-        rt.block_on(async {
+        let check = |engine| async move {
             let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
             let port = listener.local_addr().unwrap().port();
             let attempts = Arc::new(AtomicUsize::new(0));
@@ -2708,6 +2750,8 @@ mod tests {
                     let Ok(req) = read_http_request(&mut sock).await else {
                         continue;
                     };
+                    let expected = (engine == LocalEngineKind::Strata).then_some("Bearer test-key");
+                    assert_eq!(req.headers.get("authorization").and_then(Value::as_str), expected);
                     if req.method == "GET" && req.path == "/v1/models" {
                         let body = br#"{"object":"list","data":[{"id":"Qwen4-35B-NVFP4"}]}"#;
                         let _ = write_http_response(&mut sock, 200, "OK", "application/json", body)
@@ -2768,11 +2812,12 @@ mod tests {
                 }
             });
 
-            let client = reqwest::Client::builder()
-                .no_proxy()
-                .timeout(Duration::from_secs(5))
-                .build()
-                .unwrap();
+            let authorization = if engine == LocalEngineKind::Strata {
+                strata_authorization(&json!({"api_key":"test-key"}), None).unwrap()
+            } else {
+                None
+            };
+            let client = upstream_client(engine, authorization).unwrap();
 
             // 1. 验证 resolve_upstream_model_id 从 /v1/models 回退解析模型名
             let models_url = format!("http://127.0.0.1:{port}/v1/models");
@@ -2792,7 +2837,7 @@ mod tests {
             .unwrap();
             let prepared = prepare_local_chat_payload_for_engine_opts(
                 &raw_req,
-                LocalEngineKind::Basalt,
+                engine,
                 &resolved,
                 true,
                 true,
@@ -2808,7 +2853,7 @@ mod tests {
                 &client,
                 &forward_url,
                 prepared,
-                LocalEngineKind::Basalt,
+                engine,
                 &mgr,
             )
             .await
@@ -2817,7 +2862,9 @@ mod tests {
             assert_eq!(attempts.load(Ordering::SeqCst), 3);
             assert!(String::from_utf8_lossy(&resp_bytes).contains("你好"));
 
-            let _ = server_task.await;
-        });
+            server_task.await.unwrap();
+        };
+        rt.block_on(check(LocalEngineKind::Basalt));
+        rt.block_on(check(LocalEngineKind::Strata));
     }
 }

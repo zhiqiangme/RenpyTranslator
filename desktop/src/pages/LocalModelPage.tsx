@@ -349,7 +349,8 @@ export function LocalModelPage({
   }, [activeEngine, engineCustomModels, presets, settings.active_model_id]);
 
   const runtimeReadyForStart =
-    runtime.installed && (activeEngine === 'llama_cpp' || runtime.python_ready);
+    runtime.installed && (activeEngine === 'llama_cpp' || runtime.python_ready ||
+      (activeEngine === 'strata' && Boolean(runtime.python_path)));
 
   const activeModelDisplay = React.useMemo(() => {
     if (!settings.active_model_id) return '未选择模型';
@@ -363,7 +364,7 @@ export function LocalModelPage({
   const phaseBadge = React.useMemo(() => {
     switch (engine.phase) {
       case 'running':
-        return <Badge tone="success">已加载显存 · 运行中</Badge>;
+        return <Badge tone="success">推理服务运行中</Badge>;
       case 'starting':
         return <Badge tone="accent">正在加载模型…</Badge>;
       case 'standby':
