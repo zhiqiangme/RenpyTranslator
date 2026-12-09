@@ -878,17 +878,7 @@ pub async fn local_import_model(
         disable_thinking: bool,
         format: LocalModelFormat,
         api_model_name: String,
-        sibling_basalt: Option<(String, String)>,
-        sibling_strata: Option<(String, String)>,
     }
-
-    let (need_sibling_basalt, need_sibling_strata) = {
-        let s = state.local_manager.current_settings();
-        (
-            s.basalt_server_path.trim().is_empty(),
-            s.strata_server_path.trim().is_empty(),
-        )
-    };
 
     let entry = tauri::async_runtime::spawn_blocking(move || -> CoreResult<ImportedEntry> {
         let p = Path::new(&raw);
@@ -925,34 +915,14 @@ pub async fn local_import_model(
                 disable_thinking: should_disable_thinking_by_name(&stem),
                 format: LocalModelFormat::BasaltPack,
                 api_model_name: file_name,
-                sibling_basalt: None,
-                sibling_strata: None,
             });
         }
-
-        let probe_sibling_basalt = |cfg_path: &str| -> Option<(String, String)> {
-            if !need_sibling_basalt {
-                return None;
-            }
-            let layout = locate_basalt_installation(Path::new(cfg_path)).ok()?;
-            let probed = describe_external_basalt(&layout.exe_path, "", true).ok()?;
-            Some((probed.server_path, probed.version))
-        };
-        let probe_sibling_strata = |profile_path: &str| -> Option<(String, String)> {
-            if !need_sibling_strata {
-                return None;
-            }
-            let layout = locate_strata_installation(Path::new(profile_path)).ok()?;
-            let probed = describe_external_strata(&layout.root_dir, "", true).ok()?;
-            Some((probed.root_dir, probed.version))
-        };
 
         if hint == "basalt_config"
             || (ext == "json" && (hint == "basalt" || lower_name.contains("basalt")))
         {
             let info = validate_basalt_config(p)?;
             let disable_thinking = info.should_disable_thinking();
-            let sibling_basalt = probe_sibling_basalt(&info.path);
             return Ok(ImportedEntry {
                 id: make_custom_id("basalt-cfg", &info.path),
                 name: info.display_name,
@@ -962,8 +932,6 @@ pub async fn local_import_model(
                 disable_thinking,
                 format: LocalModelFormat::BasaltConfig,
                 api_model_name: info.primary_model_name,
-                sibling_basalt,
-                sibling_strata: None,
             });
         }
 
@@ -973,7 +941,6 @@ pub async fn local_import_model(
         {
             let info = validate_strata_profile(p)?;
             let disable_thinking = info.should_disable_thinking();
-            let sibling_strata = probe_sibling_strata(&info.path);
             return Ok(ImportedEntry {
                 id: make_custom_id("strata", &info.path),
                 name: info.display_name,
@@ -983,8 +950,6 @@ pub async fn local_import_model(
                 disable_thinking,
                 format: LocalModelFormat::StrataProfile,
                 api_model_name: info.model_name,
-                sibling_basalt: None,
-                sibling_strata,
             });
         }
 
@@ -992,7 +957,6 @@ pub async fn local_import_model(
         if ext == "json" {
             if let Ok(info) = validate_basalt_config(p) {
                 let disable_thinking = info.should_disable_thinking();
-                let sibling_basalt = probe_sibling_basalt(&info.path);
                 return Ok(ImportedEntry {
                     id: make_custom_id("basalt-cfg", &info.path),
                     name: info.display_name,
@@ -1002,13 +966,10 @@ pub async fn local_import_model(
                     disable_thinking,
                     format: LocalModelFormat::BasaltConfig,
                     api_model_name: info.primary_model_name,
-                    sibling_basalt,
-                    sibling_strata: None,
                 });
             }
             if let Ok(info) = validate_strata_profile(p) {
                 let disable_thinking = info.should_disable_thinking();
-                let sibling_strata = probe_sibling_strata(&info.path);
                 return Ok(ImportedEntry {
                     id: make_custom_id("strata", &info.path),
                     name: info.display_name,
@@ -1018,8 +979,6 @@ pub async fn local_import_model(
                     disable_thinking,
                     format: LocalModelFormat::StrataProfile,
                     api_model_name: info.model_name,
-                    sibling_basalt: None,
-                    sibling_strata,
                 });
             }
             return Err(CoreError::user(
@@ -1043,8 +1002,6 @@ pub async fn local_import_model(
             disable_thinking: should_disable_thinking_by_name(&stem),
             format: LocalModelFormat::Gguf,
             api_model_name: String::new(),
-            sibling_basalt: None,
-            sibling_strata: None,
         })
     })
     .await
@@ -1079,20 +1036,7 @@ pub async fn local_import_model(
             entry.id.clone()
         };
 
-        // 如果尚未绑定对应引擎且配置文件旁恰好就是该引擎目录，自动顺带关联路径与版本/Python 探测结果。
-        if let Some((ref b_exe, ref b_ver)) = entry.sibling_basalt
-            && settings.basalt_server_path.trim().is_empty()
-        {
-            settings.basalt_server_path = b_exe.clone();
-            settings.basalt_server_version = b_ver.clone();
-        }
-        if let Some((ref s_root, ref s_ver)) = entry.sibling_strata
-            && settings.strata_server_path.trim().is_empty()
-        {
-            settings.strata_server_path = s_root.clone();
-            settings.strata_server_version = s_ver.clone();
-        }
-
+        // 模型导入只登记数据路径。引擎路径由用户在选择安装目录或检测引擎时绑定。
         if set_active || settings.active_model_id.trim().is_empty() {
             settings.engine = entry.format.engine();
             settings.active_model_id = target_id;
