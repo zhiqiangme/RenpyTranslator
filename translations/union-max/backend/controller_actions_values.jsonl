@@ -1,0 +1,7 @@
+{"source": "Toggle the inversion of the %s stick on the %s axis", "translation": "切换 %s 摇杆在 %s 轴上的反转状态"}
+{"source": "Deadzone for the %s stick", "translation": "%s 摇杆死区"}
+{"source": "Adjust the deadzone for the %s stick. The deadzone is the area where the stick is considered to be at rest.", "translation": "调整 %s 摇杆的死区。摇杆处于死区内时，系统会将其视为未操作。"}
+{"source": "Sensitivity for the %s stick", "translation": "%s 摇杆灵敏度"}
+{"source": "Adjust the sensitivity of the %s stick. High sensitivity moves faster.", "translation": "调整 %s 摇杆的灵敏度。灵敏度越高，移动越快。"}
+{"source": "Invert the %s stick on the %s axis", "translation": "反转 %s 摇杆在 %s 轴上的方向"}
+{"source": "Do not invert the %s stick on the %s axis", "translation": "保持 %s 摇杆在 %s 轴上的原方向"}

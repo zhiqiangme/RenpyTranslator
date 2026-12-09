@@ -1,0 +1,10 @@
+{"source": "Autosave", "translation": "自动存档"}
+{"source": "{#file_time}%A, %B %d %Y, %H:%M", "translation": "{#file_time}%A, %B %d %Y, %H:%M"}
+{"source": "Empty Slot", "translation": "空存档位"}
+{"source": "{b}{size=25}{#file_time}%A,{/b}{/size}\n%B %d %Y\n%H:%M", "translation": "{b}{size=25}{#file_time}%A,{/b}{/size}\n%B %d %Y\n%H:%M"}
+{"source": "Day [selected_day]", "translation": "第 [selected_day] 天"}
+{"source": "Are you sure you want to overwrite your save?", "translation": "确定覆盖此存档吗？"}
+{"source": "{size=-10}Loading will lose unsaved progress.\nAre you sure you want to do this?", "translation": "{size=-10}读取存档会丢失未保存的进度。\n确定读取吗？"}
+{"source": "Are you sure you want to delete your save?", "translation": "确定删除此存档吗？"}
+{"source": "{size=-2}WARNING:{size=-30}\n\n{/size}{size=-15}This will delete all saves & persistent data. This cannot be undone.\nThe game will restart. Are you sure you wish to continue?", "translation": "{size=-2}警告：{size=-30}\n\n{/size}{size=-15}此操作会删除所有存档和持久数据，且无法撤销。\n游戏将重新启动。确定继续吗？"}
+{"source": "Rename this save?", "translation": "要重命名此存档吗？"}

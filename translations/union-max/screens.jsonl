@@ -1,0 +1,64 @@
+{"source": "Start", "translation": "开始游戏"}
+{"source": "Load", "translation": "读取存档"}
+{"source": "Preferences", "translation": "偏好设置"}
+{"source": "End Replay", "translation": "结束回放"}
+{"source": "About", "translation": "关于"}
+{"source": "Help", "translation": "帮助"}
+{"source": "Quit", "translation": "退出"}
+{"source": "Version [config.version!t]\n", "translation": "版本 [config.version!t]\n"}
+{"source": "Made with {a=https://www.renpy.org/}Ren'Py{/a} [renpy.version_only].\n\n[renpy.license!t]", "translation": "本游戏使用 {a=https://www.renpy.org/}Ren'Py{/a} [renpy.version_only] 制作。\n\n[renpy.license!t]"}
+{"source": "empty slot", "translation": "空存档位"}
+{"source": "{#auto_page}A", "translation": "{#auto_page}A"}
+{"source": "{#quick_page}Q", "translation": "{#quick_page}Q"}
+{"source": "Upload Sync", "translation": "上传同步"}
+{"source": "Download Sync", "translation": "下载同步"}
+{"source": "Display", "translation": "显示模式"}
+{"source": "Unseen Text", "translation": "未读文本"}
+{"source": "After Choices", "translation": "选项之后继续跳过"}
+{"source": "Transitions", "translation": "转场效果"}
+{"source": "Text Speed", "translation": "文字速度"}
+{"source": "Auto-Forward Time", "translation": "自动播放间隔"}
+{"source": "Music Volume", "translation": "音乐音量"}
+{"source": "Sound Volume", "translation": "音效音量"}
+{"source": "Test", "translation": "测试"}
+{"source": "Voice Volume", "translation": "语音音量"}
+{"source": "Mute All", "translation": "全部静音"}
+{"source": "The dialogue history is empty.", "translation": "暂无对话记录。"}
+{"source": "Keyboard", "translation": "键盘"}
+{"source": "Mouse", "translation": "鼠标"}
+{"source": "Gamepad", "translation": "手柄"}
+{"source": "Enter", "translation": "Enter"}
+{"source": "Advances dialogue and activates the interface.", "translation": "推进对话或确认当前界面操作。"}
+{"source": "Advances dialogue without selecting choices.", "translation": "推进对话，不会确认选项。"}
+{"source": "Arrow Keys", "translation": "方向键"}
+{"source": "Navigate the interface.", "translation": "在界面上移动焦点。"}
+{"source": "Escape", "translation": "Escape"}
+{"source": "Accesses the game menu.", "translation": "打开游戏菜单。"}
+{"source": "Ctrl", "translation": "Ctrl"}
+{"source": "Skips dialogue while held down.", "translation": "按住即可跳过对话。"}
+{"source": "Tab", "translation": "Tab"}
+{"source": "Toggles dialogue skipping.", "translation": "开启或关闭跳过对话。"}
+{"source": "Page Up", "translation": "Page Up"}
+{"source": "Rolls back to earlier dialogue.", "translation": "回退到前面的对话。"}
+{"source": "Page Down", "translation": "Page Down"}
+{"source": "Rolls forward to later dialogue.", "translation": "前进到后面的对话。"}
+{"source": "H", "translation": "H"}
+{"source": "Hides the user interface.", "translation": "隐藏界面。"}
+{"source": "S", "translation": "S"}
+{"source": "Takes a screenshot.", "translation": "截取屏幕画面。"}
+{"source": "V", "translation": "V"}
+{"source": "Toggles assistive {a=https://www.renpy.org/l/voicing}self-voicing{/a}.", "translation": "开启或关闭辅助功能中的{a=https://www.renpy.org/l/voicing}自动朗读{/a}。"}
+{"source": "Shift+A", "translation": "Shift+A"}
+{"source": "Opens the accessibility menu.", "translation": "打开辅助功能菜单。"}
+{"source": "Left Click", "translation": "鼠标左键"}
+{"source": "Middle Click", "translation": "鼠标中键"}
+{"source": "Right Click", "translation": "鼠标右键"}
+{"source": "Mouse Wheel Up", "translation": "鼠标滚轮向上"}
+{"source": "Mouse Wheel Down", "translation": "鼠标滚轮向下"}
+{"source": "Right Trigger\nA/Bottom Button", "translation": "右扳机键\nA 键／下侧按键"}
+{"source": "Left Trigger\nLeft Shoulder", "translation": "左扳机键\n左肩键"}
+{"source": "Right Shoulder", "translation": "右肩键"}
+{"source": "D-Pad, Sticks", "translation": "十字键、摇杆"}
+{"source": "Start, Guide, B/Right Button", "translation": "Start、Guide、B 键／右侧按键"}
+{"source": "Y/Top Button", "translation": "Y 键／上侧按键"}
+{"source": "Calibrate", "translation": "校准"}

@@ -1,0 +1,34 @@
+{"source": "Select Gamepad to Calibrate", "translation": "选择要校准的手柄"}
+{"source": "No Gamepads Available", "translation": "未找到可用手柄"}
+{"source": "Calibrating [name]\n([i]/[total])", "translation": "正在校准 [name]\n（[i]/[total]）"}
+{"source": "Cancel {image=pad_x_small}{alt}X{/alt}", "translation": "取消 {image=pad_x_small}{alt}X{/alt}"}
+{"source": "Skip {image=pad_a_small}{alt}A{/alt}", "translation": "跳过 {image=pad_a_small}{alt}A{/alt}"}
+{"source": "Back {image=pad_b_small}{alt}B{/alt}", "translation": "返回 {image=pad_b_small}{alt}B{/alt}"}
+{"source": "Press the button you want to remap to [title!t].", "translation": "请按下要映射到「[title!t]」的按键。"}
+{"source": "Calibrate Gamepad Buttons", "translation": "校准手柄按键"}
+{"source": "Change Icon Set", "translation": "更换图标样式"}
+{"source": "Warning: Control set is not currently valid", "translation": "警告：当前按键配置无效"}
+{"source": "The following events are missing:", "translation": "缺少以下操作："}
+{"source": "Reset to Defaults", "translation": "恢复默认设置"}
+{"source": "Are you sure you want to reset the controller bindings to the default?", "translation": "确定将手柄按键恢复为默认设置吗？"}
+{"source": "Press or move the {image=pad_a_small}{alt}a{/alt} button.", "translation": "请按下 {image=pad_a_small}{alt}a{/alt} 键。"}
+{"source": "Press or move the {image=pad_b_small}{alt}b{/alt} button.", "translation": "请按下 {image=pad_b_small}{alt}b{/alt} 键。"}
+{"source": "Press or move the {image=pad_x_small}{alt}x{/alt} button.", "translation": "请按下 {image=pad_x_small}{alt}x{/alt} 键。"}
+{"source": "Press or move the {image=pad_y_small}{alt}y{/alt} button.", "translation": "请按下 {image=pad_y_small}{alt}y{/alt} 键。"}
+{"source": "Press or move the {image=pad_select_small}{alt}select{/alt} button.", "translation": "请按下 {image=pad_select_small}{alt}select{/alt} 键。"}
+{"source": "Press or move the {image=pad_home_small}{alt}home{/alt} button.", "translation": "请按下 {image=pad_home_small}{alt}home{/alt} 键。"}
+{"source": "Press or move the {image=pad_start_small}{alt}start{/alt} button.", "translation": "请按下 {image=pad_start_small}{alt}start{/alt} 键。"}
+{"source": "Click the {image=pad_l3_small} left stick.", "translation": "请按下 {image=pad_l3_small} 左摇杆。"}
+{"source": "Click the {image=pad_r3_small} right stick.", "translation": "请按下 {image=pad_r3_small} 右摇杆。"}
+{"source": "Press or move the {image=pad_l1_small}{alt}left shoulder{/alt} button.", "translation": "请按下 {image=pad_l1_small}{alt}left shoulder{/alt} 左肩键。"}
+{"source": "Press or move the {image=pad_r1_small}{alt}right shoulder{/alt} button.", "translation": "请按下 {image=pad_r1_small}{alt}right shoulder{/alt} 右肩键。"}
+{"source": "Press or move the {image=pad_up_small} d-pad up.", "translation": "请按下 {image=pad_up_small} 十字键的上键。"}
+{"source": "Press or move the {image=pad_down_small} d-pad down.", "translation": "请按下 {image=pad_down_small} 十字键的下键。"}
+{"source": "Press or move the {image=pad_left_small} d-pad left.", "translation": "请按下 {image=pad_left_small} 十字键的左键。"}
+{"source": "Press or move the {image=pad_right_small} d-pad right.", "translation": "请按下 {image=pad_right_small} 十字键的右键。"}
+{"source": "Move the {image=pad_left_stick_small} left stick to the left or right.", "translation": "请向左或向右拨动 {image=pad_left_stick_small} 左摇杆。"}
+{"source": "Move the {image=pad_left_stick_small} left stick up or down.", "translation": "请向上或向下拨动 {image=pad_left_stick_small} 左摇杆。"}
+{"source": "Move the {image=pad_right_stick_small} right stick to the left or right.", "translation": "请向左或向右拨动 {image=pad_right_stick_small} 右摇杆。"}
+{"source": "Move the {image=pad_right_stick_small} right stick up or down.", "translation": "请向上或向下拨动 {image=pad_right_stick_small} 右摇杆。"}
+{"source": "Press or move the {image=pad_l2_small}{alt}left trigger{/alt} button.", "translation": "请按下 {image=pad_l2_small}{alt}left trigger{/alt} 左扳机键。"}
+{"source": "Press or move the {image=pad_r2_small}{alt}right trigger{/alt} button.", "translation": "请按下 {image=pad_r2_small}{alt}right trigger{/alt} 右扳机键。"}

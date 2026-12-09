@@ -1,0 +1,6 @@
+{"source": "Close Game", "translation": "退出游戏"}
+{"source": "{size=+10}Warning:\n{/size}{size=-15}This will reset all settings to their default values. \nDo you wish to continue?", "translation": "{size=+10}警告：\n{/size}{size=-15}此操作会将所有设置恢复为默认值。 \n确定继续吗？"}
+{"source": "Fullscreen", "translation": "全屏"}
+{"source": "Window", "translation": "窗口"}
+{"source": "{size=-10}Are you sure you want to return to the main menu?\n{size=-5}\nUnsaved progress will be lost.", "translation": "{size=-10}确定返回主菜单吗？\n{size=-5}\n未保存的进度将丢失。"}
+{"source": "Are you sure you want to quit?\n{size=-12}\nUnsaved progress will be lost.", "translation": "确定退出游戏吗？\n{size=-12}\n未保存的进度将丢失。"}
