@@ -3,8 +3,6 @@ config.json
 cache.jsonl
 backups/
 work/
-/translations - 副本/
-translations_bak/
 __pycache__/
 *.pyc
 *.rpyc
