@@ -25,8 +25,10 @@
     --accent-border: rgba(47, 125, 225, 0.34);
     --success: #1f9254;
     --success-subtle: rgba(31, 146, 84, 0.11);
+    --success-border: rgba(31, 146, 84, 0.28);
     --warning: #b7791f;
     --warning-subtle: rgba(183, 121, 31, 0.12);
+    --warning-border: rgba(183, 121, 31, 0.32);
     --danger: #d13438;
     --danger-hover: #bc2b2f;
     --danger-subtle: rgba(209, 52, 56, 0.1);
@@ -36,6 +38,8 @@
     --scroll-thumb: #c6ccd4;
     --scroll-thumb-hover: #a5aeb9;
     --code-bg: #eef1f5;
+    --shadow-card: 0 1px 2px rgba(15, 23, 42, 0.045), 0 0 0 1px rgba(15, 23, 42, 0.015);
+    --shadow-sticky: 0 -6px 20px -12px rgba(15, 23, 42, 0.16);
     --shadow-popover: 0 10px 30px -6px rgba(15, 23, 42, 0.14), 0 4px 10px -4px rgba(15, 23, 42, 0.08);
     --shadow-dialog: 0 24px 60px -12px rgba(15, 23, 42, 0.24), 0 8px 20px -8px rgba(15, 23, 42, 0.12);
   }
@@ -64,8 +68,10 @@
     --accent-border: rgba(77, 141, 246, 0.36);
     --success: #34c77b;
     --success-subtle: rgba(52, 199, 123, 0.13);
+    --success-border: rgba(52, 199, 123, 0.32);
     --warning: #e5a93b;
     --warning-subtle: rgba(229, 169, 59, 0.13);
+    --warning-border: rgba(229, 169, 59, 0.34);
     --danger: #f06064;
     --danger-hover: #f37477;
     --danger-subtle: rgba(240, 96, 100, 0.14);
@@ -75,6 +81,8 @@
     --scroll-thumb: #3c3f4c;
     --scroll-thumb-hover: #525768;
     --code-bg: #141519;
+    --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.22), inset 0 1px 0 rgba(255, 255, 255, 0.03);
+    --shadow-sticky: 0 -8px 22px -10px rgba(0, 0, 0, 0.48);
     --shadow-popover: 0 12px 32px -6px rgba(0, 0, 0, 0.52), 0 4px 12px -4px rgba(0, 0, 0, 0.36);
     --shadow-dialog: 0 24px 64px -12px rgba(0, 0, 0, 0.72), 0 8px 24px -8px rgba(0, 0, 0, 0.5);
   }
@@ -104,6 +112,13 @@
   code,
   .selectable {
     user-select: text;
+  }
+
+  /* 隐藏 WebView2 下原生数字框的突兀微调箭头 */
+  input[type="number"]::-webkit-inner-spin-button,
+  input[type="number"]::-webkit-outer-spin-button {
+    -webkit-appearance: none;
+    margin: 0;
   }
 
   /* 精致细滚动条 */
@@ -158,6 +173,96 @@
 
 .animate-toast-in {
   animation: toast-enter 180ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/* 弹层、对话框与页面切换微动效（使用独立 translate / scale 避免覆盖定位 transform） */
+@keyframes popover-in {
+  from {
+    opacity: 0;
+    translate: 0 -2px;
+    scale: 0.98;
+  }
+  to {
+    opacity: 1;
+    translate: 0 0;
+    scale: 1;
+  }
+}
+
+.animate-popover-in {
+  animation: popover-in 130ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@keyframes dialog-overlay-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+.animate-dialog-overlay {
+  animation: dialog-overlay-in 150ms ease-out;
+}
+
+@keyframes dialog-content-in {
+  from {
+    opacity: 0;
+    scale: 0.96;
+  }
+  to {
+    opacity: 1;
+    scale: 1;
+  }
+}
+
+.animate-dialog-content {
+  animation: dialog-content-in 160ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@keyframes page-enter {
+  from {
+    opacity: 0;
+    translate: 0 4px;
+  }
+  to {
+    opacity: 1;
+    translate: 0 0;
+  }
+}
+
+.animate-page-in {
+  animation: page-enter 140ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-toast-in,
+  .animate-popover-in,
+  .animate-dialog-overlay,
+  .animate-dialog-content,
+  .animate-page-in {
+    animation: none;
+  }
+}
+
+/* 状态栏快捷键键帽 */
+.kbd-key {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 22px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 4px;
+  border: 1px solid var(--border-strong);
+  background: var(--surface);
+  box-shadow: 0 1px 0 var(--border-strong);
+  font-family: "Cascadia Code", "JetBrains Mono", Consolas, monospace;
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 1;
+  color: var(--text-primary);
 }
 
 /* 更新日志 Markdown 排版 */
@@ -250,4 +355,57 @@
   background: var(--surface-sunken);
   color: var(--text-primary);
   font-weight: 600;
+}
+.release-markdown details {
+  margin: 8px 0;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  overflow: hidden;
+  transition: border-color 150ms ease;
+}
+.release-markdown details:hover {
+  border-color: var(--border-strong);
+}
+.release-markdown details > summary {
+  list-style: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-primary);
+  cursor: pointer;
+  user-select: none;
+  transition: background-color 150ms ease;
+}
+.release-markdown details > summary::-webkit-details-marker {
+  display: none;
+}
+.release-markdown details > summary::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  flex-shrink: 0;
+  border-right: 1.75px solid var(--text-muted);
+  border-bottom: 1.75px solid var(--text-muted);
+  transform: rotate(-45deg);
+  transition: transform 150ms ease, border-color 150ms ease;
+}
+.release-markdown details[open] > summary::before {
+  transform: rotate(45deg);
+  border-color: var(--accent);
+}
+.release-markdown details > summary:hover {
+  background: var(--hover);
+}
+.release-markdown details[open] > summary {
+  border-bottom: 1px solid var(--border);
+  background: var(--surface-alt);
+}
+.release-markdown details > ul,
+.release-markdown details > ol {
+  margin: 0;
+  padding: 10px 14px 10px 30px;
 }

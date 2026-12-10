@@ -3,7 +3,7 @@ import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import {
   Check,
-  Copy,
+  ChevronDown,
   Minus,
   Monitor,
   Moon,
@@ -17,18 +17,40 @@ import appIconUrl from '../../../src-tauri/icons/32x32.png';
 import type { ThemeMode, ThemeState } from '@/lib/types';
 import { cn } from '@/lib/utils';
 
+/** Windows 11 风格窗口向下还原图标（两个精致叠加矩形）。 */
+function WindowRestoreIcon({ className }: { className?: string }) {
+  return (
+    <svg
+      viewBox="0 0 12 12"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.25"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      className={className}
+      aria-hidden="true"
+    >
+      <rect x="2" y="4" width="6.5" height="6.5" rx="1" />
+      <path d="M4.2 4V2.8a1 1 0 0 1 1-1h4.6a1 1 0 0 1 1 1v4.6a1 1 0 0 1-1 1H8.5" />
+    </svg>
+  );
+}
+
 export function TitleBar({
   sidebarCollapsed,
   onToggleSidebar,
   theme,
   onChangeTheme,
+  onThemeMenuOpenChange,
 }: {
   sidebarCollapsed: boolean;
   onToggleSidebar: () => void;
   theme: ThemeState;
   onChangeTheme: (mode: ThemeMode) => void;
+  onThemeMenuOpenChange?: (open: boolean) => void;
 }) {
   const [maximized, setMaximized] = React.useState(false);
+  const [themeOpen, setThemeOpen] = React.useState(false);
 
   React.useEffect(() => {
     const win = getCurrentWindow();
@@ -114,15 +136,32 @@ export function TitleBar({
 
       {/* 右侧：主题快捷切换 + 窗口三键 */}
       <div className="flex items-center h-full">
-        <DropdownMenu.Root>
+        <DropdownMenu.Root
+          open={themeOpen}
+          onOpenChange={(next) => {
+            setThemeOpen(next);
+            onThemeMenuOpenChange?.(next);
+          }}
+        >
           <DropdownMenu.Trigger asChild>
             <button
               type="button"
               title="切换外观主题（跟随系统 / 浅色 / 深色）"
-              className="h-[28px] px-2 mr-1 inline-flex items-center gap-1.5 rounded-md text-[12px] text-[var(--text-secondary)] hover:bg-[var(--titlebar-hover)] hover:text-[var(--text-primary)] active:bg-[var(--titlebar-pressed)] transition-colors cursor-pointer focus:outline-none"
+              className={cn(
+                'h-[28px] px-2 mr-1 inline-flex items-center gap-1.5 rounded-md text-[12px] transition-colors cursor-pointer focus:outline-none',
+                themeOpen
+                  ? 'bg-[var(--titlebar-hover)] text-[var(--text-primary)]'
+                  : 'text-[var(--text-secondary)] hover:bg-[var(--titlebar-hover)] hover:text-[var(--text-primary)] active:bg-[var(--titlebar-pressed)]'
+              )}
             >
               <ThemeIcon className="h-3.5 w-3.5" />
               <span className="whitespace-nowrap">{theme.display_name}</span>
+              <ChevronDown
+                className={cn(
+                  'h-3 w-3 opacity-70 transition-transform duration-150',
+                  themeOpen && 'rotate-180'
+                )}
+              />
             </button>
           </DropdownMenu.Trigger>
           <DropdownMenu.Portal>
@@ -131,7 +170,7 @@ export function TitleBar({
               sideOffset={6}
               collisionPadding={8}
               style={{ boxShadow: 'var(--shadow-popover)' }}
-              className="z-50 min-w-[144px] rounded-xl bg-[var(--surface)] border border-[var(--border-strong)] p-1 text-[var(--text-primary)]"
+              className="animate-popover-in z-50 min-w-[148px] rounded-xl bg-[var(--surface)] border border-[var(--border-strong)] p-1 text-[var(--text-primary)]"
             >
               {themeOptions.map((item) => {
                 const active = theme.mode === item.mode;
@@ -175,7 +214,7 @@ export function TitleBar({
           className="h-full w-[44px] inline-flex items-center justify-center text-[var(--text-secondary)] hover:bg-[var(--titlebar-hover)] hover:text-[var(--text-primary)] active:bg-[var(--titlebar-pressed)] transition-colors cursor-pointer"
         >
           {maximized ? (
-            <Copy className="h-3 w-3 stroke-[1.75] -scale-x-100" />
+            <WindowRestoreIcon className="h-3 w-3" />
           ) : (
             <Square className="h-3 w-3 stroke-[1.75]" />
           )}

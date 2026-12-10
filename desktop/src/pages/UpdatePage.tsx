@@ -1,13 +1,14 @@
 import Markdown, { type ExtraProps } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { openUrl } from '@tauri-apps/plugin-opener';
-import { Download, RefreshCw, X } from 'lucide-react';
+import { AppWindow, Download, Package, RefreshCw, X } from 'lucide-react';
 import {
   Badge,
   Button,
   Card,
   Hint,
   PageHeader,
+  ProgressBar,
   SectionTitle,
 } from '@/components/ui/primitives';
 import type { BusyTask, ReleaseInfo, UpdateProgress } from '@/lib/types';
@@ -83,15 +84,25 @@ export function UpdatePage({
         <SectionTitle>当前版本</SectionTitle>
         <div className="grid grid-cols-2 gap-3">
           <div className="rounded-lg bg-[var(--surface-sunken)] border border-[var(--border)] px-3.5 py-2.5">
-            <div className="text-[11.5px] text-[var(--text-muted)]">管理器版本</div>
-            <div className="mt-1 font-mono text-[13.5px] font-medium text-[var(--text-primary)]">
-              {managerVersion} · Windows x64
+            <div className="text-[11.5px] text-[var(--text-muted)] flex items-center gap-1.5">
+              <AppWindow className="h-3.5 w-3.5" />
+              管理器版本
             </div>
+            <div className="mt-1 font-mono text-[14px] font-semibold text-[var(--text-primary)] tabular-nums">
+              {managerVersion}
+            </div>
+            <div className="mt-0.5 text-[11.5px] text-[var(--text-secondary)]">Windows x64</div>
           </div>
           <div className="rounded-lg bg-[var(--surface-sunken)] border border-[var(--border)] px-3.5 py-2.5">
-            <div className="text-[11.5px] text-[var(--text-muted)]">内置汉化资源</div>
-            <div className="mt-1 font-mono text-[13.5px] font-medium text-[var(--text-primary)]">
+            <div className="text-[11.5px] text-[var(--text-muted)] flex items-center gap-1.5">
+              <Package className="h-3.5 w-3.5" />
+              内置汉化资源
+            </div>
+            <div className="mt-1 font-mono text-[14px] font-semibold text-[var(--text-primary)] tabular-nums">
               {resourceVersion}
+            </div>
+            <div className="mt-0.5 text-[11.5px] text-[var(--text-secondary)]">
+              含内置模组与专属译文清单
             </div>
           </div>
         </div>
@@ -105,6 +116,7 @@ export function UpdatePage({
 
         <div className="flex flex-wrap items-center gap-2.5">
           <Button
+            variant={release?.available ? 'default' : 'primary'}
             disabled={busy}
             loading={busyTask === 'check-update'}
             onClick={onCheckUpdate}
@@ -113,13 +125,13 @@ export function UpdatePage({
             检查 GitHub 更新
           </Button>
           {busyTask === 'check-update' && (
-            <Button variant="ghost" size="sm" onClick={onCancelNetwork}>
+            <Button variant="ghost" onClick={onCancelNetwork}>
               <X className="h-3.5 w-3.5" />
               取消
             </Button>
           )}
           <Button
-            variant="primary"
+            variant={release?.available ? 'primary' : 'default'}
             disabled={busy || !release?.available}
             loading={busyTask === 'apply-update'}
             onClick={onApplyUpdate}
@@ -135,7 +147,7 @@ export function UpdatePage({
           <div className="mt-3 rounded-lg bg-[var(--surface-sunken)] border border-[var(--border)] p-3 space-y-2">
             <div className="flex items-center justify-between text-[12px] text-[var(--text-secondary)]">
               <span>{updateProgress.message}</span>
-              <span className="font-mono text-[var(--text-muted)]">
+              <span className="font-mono text-[var(--text-muted)] tabular-nums">
                 {percent !== null
                   ? `${percent}% · ${formatBytes(updateProgress.downloaded)} / ${formatBytes(updateProgress.total!)}`
                   : updateProgress.downloaded > 0
@@ -143,26 +155,16 @@ export function UpdatePage({
                     : ''}
               </span>
             </div>
-            <div className="h-1.5 w-full overflow-hidden rounded-full bg-[var(--border-strong)]">
-              {percent !== null ? (
-                <div
-                  className="h-full rounded-full bg-[var(--accent)] transition-[width] duration-150"
-                  style={{ width: `${percent}%` }}
-                />
-              ) : (
-                <div className="h-full w-1/3 rounded-full bg-[var(--accent)] animate-indeterminate" />
-              )}
-            </div>
+            <ProgressBar percent={percent} />
           </div>
         )}
 
         {showNotes && release && (
-          <div className="mt-4 max-h-[320px] overflow-y-auto rounded-xl bg-[var(--surface-sunken)] border border-[var(--border)] p-4 selectable release-markdown">
+          <div className="mt-4 max-h-[340px] overflow-y-auto rounded-xl bg-[var(--surface-sunken)] border border-[var(--border)] p-4 selectable release-markdown">
             <Markdown
               remarkPlugins={[remarkGfm]}
               rehypePlugins={[rehypeReleaseNoteGroups]}
               components={{
-                summary: ({ children }) => <summary className="cursor-pointer font-semibold">{children}</summary>,
                 a: ({ href, children }) => (
                   <a
                     href={href}

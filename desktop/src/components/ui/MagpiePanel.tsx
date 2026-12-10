@@ -1,9 +1,9 @@
 import * as React from 'react';
 import { openUrl } from '@tauri-apps/plugin-opener';
-import { ExternalLink, RefreshCw } from 'lucide-react';
+import { AlertTriangle, Download, ExternalLink, RefreshCw } from 'lucide-react';
 import { api, errorMessage } from '@/lib/api';
 import type { MagpieInstallProgress, MagpieStatus } from '@/lib/types';
-import { Badge, Button, Card, Hint, SectionTitle } from './primitives';
+import { Badge, Button, Card, Hint, ProgressBar, SectionTitle } from './primitives';
 
 const DOWNLOAD_URL = 'https://github.com/yetone/magpie/releases/latest';
 
@@ -73,7 +73,7 @@ export function MagpiePanel({
     <Card>
       <div className="flex items-center justify-between gap-2 mb-3">
         <SectionTitle className="mb-0">Magpie 网关</SectionTitle>
-        <Badge tone={status?.version ? 'success' : 'neutral'}>
+        <Badge tone={status?.version ? 'success' : checking ? 'accent' : 'neutral'}>
           {checking ? '检测中' : status?.version ? '已连接' : '未就绪'}
         </Badge>
       </div>
@@ -88,18 +88,29 @@ export function MagpiePanel({
       </Hint>
       <div className="flex flex-wrap items-center gap-2">
         {detectedAddress && (
-          <Button variant="primary" size="sm" disabled={busy} onClick={() => onAddressChange(detectedAddress)}>
+          <Button
+            variant="primary"
+            size="sm"
+            disabled={busy}
+            onClick={() => onAddressChange(detectedAddress)}
+          >
             使用检测到的地址
           </Button>
         )}
         {(status?.cli_available || status?.web_available) && (
-          <Button variant="primary" size="sm" disabled={busy} onClick={onOpenConfig}>
+          <Button
+            variant={detectedAddress ? 'default' : 'primary'}
+            size="sm"
+            disabled={busy}
+            onClick={onOpenConfig}
+          >
             <ExternalLink className="h-3.5 w-3.5" />
             在软件内配置 Magpie
           </Button>
         )}
         {showInstallCliButton && (
           <Button
+            variant={detectedAddress ? 'default' : 'primary'}
             size="sm"
             disabled={busy}
             loading={installing}
@@ -108,6 +119,7 @@ export function MagpiePanel({
               onInstallCli();
             }}
           >
+            <Download className="h-3.5 w-3.5" />
             {installing ? '正在通过 WinGet 安装 CLI…' : '通过 WinGet 安装 CLI'}
           </Button>
         )}
@@ -127,6 +139,7 @@ export function MagpiePanel({
             disabled={busy}
             onClick={() => void openUrl(DOWNLOAD_URL).catch((err) => setOpenError(errorMessage(err)))}
           >
+            <ExternalLink className="h-3.5 w-3.5" />
             官网下载
           </Button>
         )}
@@ -144,22 +157,23 @@ export function MagpiePanel({
                 : installProgress?.detail || ''}
             </span>
           </div>
-          <div className="h-1.5 w-full overflow-hidden rounded-full bg-[var(--border-strong)]">
-            {percent !== null ? (
-              <div
-                className="h-full rounded-full bg-[var(--accent)] transition-[width] duration-150"
-                style={{ width: `${percent}%` }}
-              />
-            ) : (
-              <div className="h-full w-1/3 rounded-full bg-[var(--accent)] animate-indeterminate" />
-            )}
-          </div>
+          <ProgressBar percent={percent} />
         </div>
       )}
 
-      <Hint className="mt-2.5">
-        {openError || installMessage || '供应商账号在 Magpie 中配置。使用实时翻译时，请保持 Magpie 网关运行。'}
-      </Hint>
+      {openError ? (
+        <div
+          role="alert"
+          className="mt-3 flex items-start gap-2 rounded-lg bg-[var(--danger-subtle)] border border-[var(--danger-border)] px-3 py-2 text-[12px] text-[var(--danger)]"
+        >
+          <AlertTriangle className="h-3.5 w-3.5 shrink-0 mt-0.5" />
+          <span className="leading-relaxed break-words">{openError}</span>
+        </div>
+      ) : (
+        <Hint className="mt-2.5">
+          {installMessage || '供应商账号在 Magpie 中配置。使用实时翻译时，请保持 Magpie 网关运行。'}
+        </Hint>
+      )}
     </Card>
   );
 }

@@ -1,4 +1,4 @@
-import { RotateCcw, Save } from 'lucide-react';
+import { AlertTriangle, RotateCcw, Save } from 'lucide-react';
 import {
   GameContextBar,
   PatternListInput,
@@ -87,19 +87,27 @@ export function AdvancedPage({
     key: keyof ParamsView;
     label: string;
     rangeNote: string;
+    rangeTitle?: string;
   }[] = [
     { id: 'param-batch-size', key: 'batch_size', label: '每批条数', rangeNote: '建议 4 ~ 16' },
     { id: 'param-batch-wait', key: 'batch_wait_ms', label: '批量等待（毫秒）', rangeNote: '建议 100 ~ 500' },
-    { id: 'param-timeout', key: 'request_timeout_seconds', label: '请求超时（秒）', rangeNote: '在线接口建议 30 ~ 120，本机托管至少 630' },
+    {
+      id: 'param-timeout',
+      key: 'request_timeout_seconds',
+      label: '请求超时（秒）',
+      rangeNote: '在线 30~120 · 本机 ≥630',
+      rangeTitle: '在线接口建议 30 ~ 120 秒，本机托管建议至少 630 秒',
+    },
     { id: 'param-cooldown', key: 'retry_cooldown_seconds', label: '重试冷却（秒）', rangeNote: '建议 15 ~ 60' },
     { id: 'param-max-tokens', key: 'max_output_tokens', label: '最大输出 token', rangeNote: '建议 1200 ~ 8192' },
   ];
 
   const tempInvalid = !isValidTemperature(params.temperature);
+  const hotkeyConflict = params.toggle_key === params.hud_key;
 
   return (
     <div className="min-h-full flex flex-col">
-      <div className="max-w-[820px] w-full px-8 pt-7 pb-6 space-y-5 flex-1">
+      <div className="max-w-[820px] w-full mx-auto px-8 pt-7 pb-6 space-y-5 flex-1 animate-page-in">
         <PageHeader
           title="高级设置"
           subtitle="翻译调优参数，改动后点击保存写入游戏目录"
@@ -122,12 +130,17 @@ export function AdvancedPage({
             const val = String(params[f.key]);
             const invalid = !isValidIntRange(val);
             return (
-              <div key={f.key}>
-                <div className="flex items-center justify-between gap-2 mb-1.5">
-                  <FieldLabel htmlFor={f.id} className="mb-0">
+              <div key={f.key} className="min-w-0">
+                <div className="flex items-center justify-between gap-2 mb-1.5 min-h-[20px]">
+                  <FieldLabel htmlFor={f.id} className="mb-0 shrink-0 whitespace-nowrap">
                     {f.label}
                   </FieldLabel>
-                  <span className="text-[11.5px] text-[var(--text-muted)]">{f.rangeNote}</span>
+                  <span
+                    className="text-[11.5px] text-[var(--text-muted)] truncate"
+                    title={f.rangeTitle ?? f.rangeNote}
+                  >
+                    {f.rangeNote}
+                  </span>
                 </div>
                 <Input
                   id={f.id}
@@ -146,15 +159,15 @@ export function AdvancedPage({
             );
           })}
 
-          <div>
-            <div className="flex items-center justify-between gap-2 mb-1.5">
-              <FieldLabel htmlFor="param-temperature" className="mb-0">
+          <div className="min-w-0">
+            <div className="flex items-center justify-between gap-2 mb-1.5 min-h-[20px]">
+              <FieldLabel htmlFor="param-temperature" className="mb-0 shrink-0 whitespace-nowrap">
                 温度（0 ~ 2）
               </FieldLabel>
               {providerRules.ignoresTemperature ? (
-                <Badge tone="neutral">当前服务商自动忽略</Badge>
+                <Badge tone="neutral">服务商忽略</Badge>
               ) : (
-                <span className="text-[11.5px] text-[var(--text-muted)]">建议 0.1 ~ 0.3</span>
+                <span className="text-[11.5px] text-[var(--text-muted)] truncate">建议 0.1 ~ 0.3</span>
               )}
             </div>
             <Input
@@ -184,12 +197,14 @@ export function AdvancedPage({
             const val = String(params[f.key]);
             const invalid = !isValidIntRange(val);
             return (
-              <div>
-                <div className="flex items-center justify-between gap-2 mb-1.5">
-                  <FieldLabel htmlFor={f.id} className="mb-0">
+              <div className="min-w-0">
+                <div className="flex items-center justify-between gap-2 mb-1.5 min-h-[20px]">
+                  <FieldLabel htmlFor={f.id} className="mb-0 shrink-0 whitespace-nowrap">
                     {f.label}
                   </FieldLabel>
-                  <span className="text-[11.5px] text-[var(--text-muted)]">{f.rangeNote}</span>
+                  <span className="text-[11.5px] text-[var(--text-muted)] truncate">
+                    {f.rangeNote}
+                  </span>
                 </div>
                 <Input
                   id={f.id}
@@ -228,13 +243,29 @@ export function AdvancedPage({
 
       <Card>
         <SectionTitle>运行开关</SectionTitle>
-        <div className="mb-4 grid grid-cols-2 gap-4">
-          {(['toggle_key', 'hud_key'] as const).map((key) => <div key={key}>
-            <FieldLabel>{key === 'toggle_key' ? '切换实时翻译' : '显示或收起状态面板'}</FieldLabel>
-            <SelectDropdown value={params[key]} disabled={busy}
-              options={Array.from({length: 12}, (_, i) => ({value: 'K_F' + (i + 1), label: 'F' + (i + 1)}))}
-              onChange={value => onChange(key, value)} />
-          </div>)}
+        <div className="pb-4 mb-2 border-b border-[var(--border)] space-y-2.5">
+          <div className="grid grid-cols-2 gap-4">
+            {(['toggle_key', 'hud_key'] as const).map((key) => (
+              <div key={key}>
+                <FieldLabel>{key === 'toggle_key' ? '切换实时翻译快捷键' : '显示 / 收起状态面板快捷键'}</FieldLabel>
+                <SelectDropdown
+                  value={params[key]}
+                  disabled={busy}
+                  options={Array.from({ length: 12 }, (_, i) => ({
+                    value: 'K_F' + (i + 1),
+                    label: 'F' + (i + 1),
+                  }))}
+                  onChange={(value) => onChange(key, value)}
+                />
+              </div>
+            ))}
+          </div>
+          {hotkeyConflict && (
+            <div className="flex items-center gap-2 rounded-lg bg-[var(--warning-subtle)] border border-[var(--warning-border)] px-3 py-2 text-[12px] text-[var(--text-primary)]">
+              <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-[var(--warning)]" />
+              <span>两个快捷键当前相同，建议分别设置为不同的功能键以避免冲突。</span>
+            </div>
+          )}
         </div>
         <div className="divide-y divide-[var(--border)]">
           <SwitchRow
@@ -319,8 +350,11 @@ export function AdvancedPage({
       </div>
 
       {/* 底部悬浮操作栏：随滚动视口常驻底部，无需翻到最下方即可保存或恢复默认设置 */}
-      <div className="sticky bottom-0 z-20 w-full bg-[var(--canvas)]/92 backdrop-blur-md border-t border-[var(--border)] shadow-[0_-6px_18px_-10px_rgba(0,0,0,0.35)]">
-        <div className="max-w-[820px] w-full px-8 py-3 flex flex-wrap items-center justify-between gap-2.5">
+      <div
+        style={{ boxShadow: 'var(--shadow-sticky)' }}
+        className="sticky bottom-0 z-20 w-full bg-[var(--canvas)]/92 backdrop-blur-md border-t border-[var(--border)]"
+      >
+        <div className="max-w-[820px] w-full mx-auto px-8 py-3 flex flex-wrap items-center justify-between gap-2.5">
           <div className="flex flex-wrap items-center gap-2.5">
             <Button
               variant="primary"

@@ -2,11 +2,13 @@ import * as React from 'react';
 import {
   AlertTriangle,
   CheckCircle2,
+  ChevronDown,
   Cpu,
   Download,
   FlaskConical,
   FolderOpen,
   HardDrive,
+  MemoryStick,
   Play,
   RefreshCw,
   Save,
@@ -24,6 +26,7 @@ import {
   Hint,
   Input,
   PageHeader,
+  ProgressBar,
   SectionTitle,
   SelectDropdown,
   SwitchRow,
@@ -281,6 +284,14 @@ export function LocalModelPage({
   const [strataPathDraft, setStrataPathDraft] = React.useState(settings.strata_server_path);
   const [strataPythonDraft, setStrataPythonDraft] = React.useState(settings.strata_python_path);
   const [pendingDownloadModelId, setPendingDownloadModelId] = React.useState<string | null>(null);
+  const [showHardware, setShowHardware] = React.useState(true);
+  const [showLogs, setShowLogs] = React.useState(() => engine.phase === 'error' || logs.length > 0);
+
+  React.useEffect(() => {
+    if (engine.phase === 'error') {
+      setShowLogs(true);
+    }
+  }, [engine.phase]);
 
   // 拆分各草稿同步依赖，避免外部路径或某一字段更新时冲掉用户正在编辑的其他输入框。
   React.useEffect(() => {
@@ -519,7 +530,7 @@ export function LocalModelPage({
         )}
 
         {lastLocalTest && (
-          <div className="mt-3 flex items-center justify-between gap-3 rounded-lg bg-[var(--success-subtle)] px-3.5 py-2.5 text-[12.5px] text-[var(--success)]">
+          <div className="mt-3 flex items-center justify-between gap-3 rounded-lg bg-[var(--success-subtle)] border border-[var(--success-border)] px-3.5 py-2.5 text-[12.5px] text-[var(--success)]">
             <div className="flex items-center gap-2 min-w-0">
               <CheckCircle2 className="h-4 w-4 shrink-0" />
               <span className="truncate selectable">
@@ -564,7 +575,12 @@ export function LocalModelPage({
 
           {loadedRoot && (
             <Button
-              variant={gameUsesLocal ? 'default' : 'primary'}
+              variant={
+                !gameUsesLocal &&
+                (isRunning || isStarting || !settings.enabled || !runtimeReadyForStart || !hasCompatibleActiveModel)
+                  ? 'primary'
+                  : 'default'
+              }
               disabled={busy}
               loading={busyTask === 'save-config'}
               onClick={onApplyToCurrentGame}
@@ -578,8 +594,23 @@ export function LocalModelPage({
 
       {/* 2. 硬件检测与智能推荐 */}
       <Card>
-        <div className="flex items-center justify-between gap-2 mb-3">
-          <SectionTitle className="mb-0">本机配置与推荐模型（英译中 · 无审查）</SectionTitle>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <button
+            type="button"
+            onClick={() => setShowHardware((v) => !v)}
+            aria-expanded={showHardware}
+            className="inline-flex items-center gap-2 text-left cursor-pointer group focus:outline-none"
+          >
+            <SectionTitle className="mb-0 group-hover:text-[var(--accent)] transition-colors">
+              本机配置与推荐模型（英译中 · 无审查）
+            </SectionTitle>
+            <ChevronDown
+              className={cn(
+                'h-4 w-4 text-[var(--text-muted)] transition-transform duration-150',
+                showHardware && 'rotate-180'
+              )}
+            />
+          </button>
           <Button
             size="sm"
             disabled={busy}
@@ -591,49 +622,56 @@ export function LocalModelPage({
           </Button>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-[12.5px]">
-          <div className="rounded-lg bg-[var(--surface-sunken)] border border-[var(--border)] px-3 py-2.5">
-            <div className="text-[11.5px] text-[var(--text-muted)] flex items-center gap-1.5">
-              <HardDrive className="h-3.5 w-3.5" />
-              主力显卡（DXGI 实测）
+        {showHardware && (
+          <div className="mt-3">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-[12.5px]">
+              <div className="rounded-lg bg-[var(--surface-sunken)] border border-[var(--border)] px-3 py-2.5">
+                <div className="text-[11.5px] text-[var(--text-muted)] flex items-center gap-1.5">
+                  <HardDrive className="h-3.5 w-3.5" />
+                  主力显卡（DXGI 实测）
+                </div>
+                <div className="mt-1 font-medium text-[var(--text-primary)] truncate" title={hardware.primary_gpu?.name}>
+                  {hardware.primary_gpu ? hardware.primary_gpu.name : '未检测到独立显卡'}
+                </div>
+                <div className="text-[11.5px] text-[var(--text-secondary)] mt-0.5 tabular-nums">
+                  {hardware.primary_gpu
+                    ? `独立显存 ${(hardware.primary_gpu.vram_mb / 1024).toFixed(1)} GB · ${hardware.primary_gpu.vendor}`
+                    : '将使用 CPU 模式运行'}
+                </div>
+              </div>
+
+              <div className="rounded-lg bg-[var(--surface-sunken)] border border-[var(--border)] px-3 py-2.5">
+                <div className="text-[11.5px] text-[var(--text-muted)] flex items-center gap-1.5">
+                  <MemoryStick className="h-3.5 w-3.5" />
+                  系统内存
+                </div>
+                <div className="mt-1 font-medium text-[var(--text-primary)] tabular-nums">
+                  {(hardware.total_ram_mb / 1024).toFixed(1)} GB
+                </div>
+                <div className="text-[11.5px] text-[var(--text-secondary)] mt-0.5 tabular-nums">
+                  当前可用 {(hardware.avail_ram_mb / 1024).toFixed(1)} GB
+                </div>
+              </div>
+
+              <div className="rounded-lg bg-[var(--surface-sunken)] border border-[var(--border)] px-3 py-2.5">
+                <div className="text-[11.5px] text-[var(--text-muted)] flex items-center gap-1.5">
+                  <Cpu className="h-3.5 w-3.5" />
+                  处理器
+                </div>
+                <div className="mt-1 font-medium text-[var(--text-primary)] truncate" title={hardware.cpu_name}>
+                  {hardware.cpu_name}
+                </div>
+                <div className="text-[11.5px] text-[var(--text-secondary)] mt-0.5 tabular-nums">
+                  {hardware.cpu_threads} 逻辑线程
+                </div>
+              </div>
             </div>
-            <div className="mt-1 font-medium text-[var(--text-primary)] truncate" title={hardware.primary_gpu?.name}>
-              {hardware.primary_gpu ? hardware.primary_gpu.name : '未检测到独立显卡'}
-            </div>
-            <div className="text-[11.5px] text-[var(--text-secondary)] mt-0.5">
-              {hardware.primary_gpu
-                ? `独立显存 ${(hardware.primary_gpu.vram_mb / 1024).toFixed(1)} GB · ${hardware.primary_gpu.vendor}`
-                : '将使用 CPU 模式运行'}
+
+            <div className="mt-3 rounded-lg bg-[var(--accent-subtle)] border border-[var(--accent-border)] px-3.5 py-2.5 text-[12.5px] text-[var(--text-primary)] leading-relaxed">
+              {recommendation.summary}
             </div>
           </div>
-
-          <div className="rounded-lg bg-[var(--surface-sunken)] border border-[var(--border)] px-3 py-2.5">
-            <div className="text-[11.5px] text-[var(--text-muted)]">系统内存</div>
-            <div className="mt-1 font-medium text-[var(--text-primary)]">
-              {(hardware.total_ram_mb / 1024).toFixed(1)} GB
-            </div>
-            <div className="text-[11.5px] text-[var(--text-secondary)] mt-0.5">
-              当前可用 {(hardware.avail_ram_mb / 1024).toFixed(1)} GB
-            </div>
-          </div>
-
-          <div className="rounded-lg bg-[var(--surface-sunken)] border border-[var(--border)] px-3 py-2.5">
-            <div className="text-[11.5px] text-[var(--text-muted)] flex items-center gap-1.5">
-              <Cpu className="h-3.5 w-3.5" />
-              处理器
-            </div>
-            <div className="mt-1 font-medium text-[var(--text-primary)] truncate" title={hardware.cpu_name}>
-              {hardware.cpu_name}
-            </div>
-            <div className="text-[11.5px] text-[var(--text-secondary)] mt-0.5">
-              {hardware.cpu_threads} 逻辑线程
-            </div>
-          </div>
-        </div>
-
-        <div className="mt-3 rounded-lg bg-[var(--accent-subtle)] border border-[var(--accent-border)] px-3.5 py-2.5 text-[12.5px] text-[var(--text-primary)] leading-relaxed">
-          {recommendation.summary}
-        </div>
+        )}
       </Card>
 
       {/* 3. 推理引擎（llama.cpp / Basalt / Strata） */}
@@ -673,10 +711,11 @@ export function LocalModelPage({
                   }
                 }}
                 className={cn(
-                  'rounded-lg border px-3 py-2 text-left transition-colors disabled:opacity-50',
+                  'rounded-lg border px-3 py-2 text-left transition-colors cursor-pointer disabled:opacity-50 disabled:pointer-events-none',
+                  'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]/40',
                   selected
                     ? 'bg-[var(--accent-subtle)] border-[var(--accent-border)] text-[var(--text-primary)]'
-                    : 'bg-[var(--surface-sunken)] border-[var(--border)] text-[var(--text-secondary)] hover:border-[var(--border-strong)]'
+                    : 'bg-[var(--surface-sunken)] border-[var(--border)] text-[var(--text-secondary)] hover:bg-[var(--hover)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]'
                 )}
               >
                 <div className="text-[13px] font-medium flex items-center justify-between gap-1.5">
@@ -736,15 +775,18 @@ export function LocalModelPage({
                       : '下载引擎'}
                 </Button>
                 {isDownloadingRuntime && (
-                  <Button variant="ghost" size="sm" onClick={onCancelDownload}>
+                  <Button variant="ghost" onClick={onCancelDownload}>
                     <X className="h-3.5 w-3.5" />
                     取消
                   </Button>
                 )}
                 <Button
                   variant="ghost"
-                  size="sm"
+                  size="icon"
                   disabled={busy}
+                  title="打开推理引擎目录"
+                  aria-label="打开推理引擎目录"
+                  className="h-[34px] w-[34px]"
                   onClick={() => onOpenDir('runtime')}
                 >
                   <FolderOpen className="h-3.5 w-3.5" />
@@ -823,9 +865,9 @@ export function LocalModelPage({
         {activeEngine === 'basalt' && (
           <div className="space-y-3">
             {!snapshot.has_blackwell_gpu && (
-              <div className="flex items-start gap-2 rounded-lg bg-[var(--warning-subtle,var(--surface-sunken))] border border-[var(--border-strong)] px-3.5 py-2.5 text-[12px] text-[var(--warning)]">
-                <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5" />
-                <span>
+              <div className="flex items-start gap-2 rounded-lg bg-[var(--warning-subtle)] border border-[var(--warning-border)] px-3.5 py-2.5 text-[12px] text-[var(--text-primary)]">
+                <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5 text-[var(--warning)]" />
+                <span className="leading-relaxed">
                   未检测到 NVIDIA Blackwell 架构显卡（如 RTX 50 系列）：Basalt 原生内核需要
                   sm_120+ 与 CUDA 13，旧架构显卡建议使用 llama.cpp 或 Strata。
                 </span>
@@ -908,9 +950,10 @@ export function LocalModelPage({
                     </Button>
                     <Button
                       variant="ghost"
-                      size="sm"
+                      size="icon"
                       disabled={busy}
                       title="打开 Basalt 目录"
+                      aria-label="打开 Basalt 目录"
                       onClick={() => onOpenDir('runtime')}
                     >
                       <FolderOpen className="h-3.5 w-3.5" />
@@ -945,7 +988,7 @@ export function LocalModelPage({
                     placeholder={
                       runtime.python_path || '留空自动查找 .venv\\Scripts\\python.exe 或系统 Python 3.12+'
                     }
-                    className="font-mono text-[12px] h-[28px]"
+                    className="font-mono text-[12px] h-[30px]"
                   />
                   <Button size="sm" disabled={busy} onClick={() => onBrowseEnginePython('basalt')}>
                     选择 python.exe
@@ -1036,9 +1079,10 @@ export function LocalModelPage({
                     </Button>
                     <Button
                       variant="ghost"
-                      size="sm"
+                      size="icon"
                       disabled={busy}
                       title="打开 Strata 目录"
+                      aria-label="打开 Strata 目录"
                       onClick={() => onOpenDir('runtime')}
                     >
                       <FolderOpen className="h-3.5 w-3.5" />
@@ -1072,7 +1116,7 @@ export function LocalModelPage({
                     placeholder={
                       runtime.python_path || '留空自动查找 terminal\\.venv\\Scripts\\python.exe 或系统 Python'
                     }
-                    className="font-mono text-[12px] h-[28px]"
+                    className="font-mono text-[12px] h-[30px]"
                   />
                   <Button size="sm" disabled={busy} onClick={() => onBrowseEnginePython('strata')}>
                     选择 python.exe
@@ -1105,12 +1149,7 @@ export function LocalModelPage({
                   : ''}
               </span>
             </div>
-            <div className="h-1.5 w-full rounded-full bg-[var(--border)] overflow-hidden">
-              <div
-                className="h-full bg-[var(--accent)] transition-[width] duration-150"
-                style={{ width: `${downloadPct ?? 35}%` }}
-              />
-            </div>
+            <ProgressBar percent={downloadPct} />
           </div>
         )}
       </Card>
@@ -1153,14 +1192,16 @@ export function LocalModelPage({
                     title={settings.models_dir}
                     className="font-mono text-[12px]"
                   />
-                  <Button size="sm" disabled={busy} onClick={onBrowseModelsDir}>
+                  <Button disabled={busy} onClick={onBrowseModelsDir}>
                     更改
                   </Button>
                   <Button
-                    size="sm"
+                    size="icon"
                     variant="ghost"
                     disabled={busy}
                     title="打开模型目录"
+                    aria-label="打开模型目录"
+                    className="h-[34px] w-[34px] shrink-0"
                     onClick={() => onOpenDir('models')}
                   >
                     <FolderOpen className="h-3.5 w-3.5" />
@@ -1252,9 +1293,11 @@ export function LocalModelPage({
                                 variant="ghost"
                                 disabled={busy}
                                 title="删除已下载的模型文件"
+                                aria-label={`删除模型 ${item.name}`}
+                                className="hover:bg-[var(--danger-subtle)] hover:text-[var(--danger)]"
                                 onClick={() => onRemoveModel(item.id, item.name, true, true)}
                               >
-                                <Trash2 className="h-3.5 w-3.5 text-[var(--danger)]" />
+                                <Trash2 className="h-3.5 w-3.5" />
                               </Button>
                             ) : (
                               <Badge tone="neutral">引用已有文件</Badge>
@@ -1297,12 +1340,7 @@ export function LocalModelPage({
                               : ''}
                           </span>
                         </div>
-                        <div className="h-1.5 w-full rounded-full bg-[var(--border)] overflow-hidden">
-                          <div
-                            className="h-full bg-[var(--accent)] transition-[width] duration-150"
-                            style={{ width: `${itemPct ?? 20}%` }}
-                          />
-                        </div>
+                        <ProgressBar percent={itemPct} />
                       </div>
                     )}
                   </div>
@@ -1397,11 +1435,13 @@ export function LocalModelPage({
                             variant="ghost"
                             disabled={busy}
                             title={item.can_delete_file ? '移除或删除模型' : '仅从列表移除（不删外部文件）'}
+                            aria-label={`移除模型 ${item.name}`}
+                            className="hover:bg-[var(--danger-subtle)] hover:text-[var(--danger)]"
                             onClick={() =>
                               onRemoveModel(item.id, item.name, item.can_delete_file, false)
                             }
                           >
-                            <Trash2 className="h-3.5 w-3.5 text-[var(--danger)]" />
+                            <Trash2 className="h-3.5 w-3.5" />
                           </Button>
                         </div>
                       </div>
@@ -1509,9 +1549,11 @@ export function LocalModelPage({
                           variant="ghost"
                           disabled={busy}
                           title="仅从列表移除（不删外部文件）"
+                          aria-label={`移除模型 ${item.name}`}
+                          className="hover:bg-[var(--danger-subtle)] hover:text-[var(--danger)]"
                           onClick={() => onRemoveModel(item.id, item.name, false, false)}
                         >
-                          <Trash2 className="h-3.5 w-3.5 text-[var(--danger)]" />
+                          <Trash2 className="h-3.5 w-3.5" />
                         </Button>
                       </div>
                     </div>
@@ -1609,9 +1651,11 @@ export function LocalModelPage({
                           variant="ghost"
                           disabled={busy}
                           title="仅从列表移除（不删外部文件）"
+                          aria-label={`移除模型 ${item.name}`}
+                          className="hover:bg-[var(--danger-subtle)] hover:text-[var(--danger)]"
                           onClick={() => onRemoveModel(item.id, item.name, false, false)}
                         >
-                          <Trash2 className="h-3.5 w-3.5 text-[var(--danger)]" />
+                          <Trash2 className="h-3.5 w-3.5" />
                         </Button>
                       </div>
                     </div>
@@ -1647,9 +1691,7 @@ export function LocalModelPage({
               <FieldLabel htmlFor="local-exit-secs">退出游戏后等待释放（秒）</FieldLabel>
               <Input
                 id="local-exit-secs"
-                type="number"
-                min={10}
-                max={3600}
+                inputMode="numeric"
                 value={exitSecsText}
                 disabled={busy}
                 onChange={(e) => setExitSecsText(e.target.value)}
@@ -1673,9 +1715,7 @@ export function LocalModelPage({
                 <FieldLabel htmlFor="local-idle-mins">空闲休眠时间（分钟）</FieldLabel>
                 <Input
                   id="local-idle-mins"
-                  type="number"
-                  min={1}
-                  max={720}
+                  inputMode="numeric"
                   value={idleMinsText}
                   disabled={busy}
                   onChange={(e) => setIdleMinsText(e.target.value)}
@@ -1701,9 +1741,7 @@ export function LocalModelPage({
               <FieldLabel htmlFor="local-port">本地网关端口</FieldLabel>
               <Input
                 id="local-port"
-                type="number"
-                min={1024}
-                max={65535}
+                inputMode="numeric"
                 value={portText}
                 disabled={busy}
                 onChange={(e) => setPortText(e.target.value)}
@@ -1715,10 +1753,7 @@ export function LocalModelPage({
                 <FieldLabel htmlFor="local-ctx">上下文长度（Token）</FieldLabel>
                 <Input
                   id="local-ctx"
-                  type="number"
-                  min={1024}
-                  max={262144}
-                  step={512}
+                  inputMode="numeric"
                   value={ctxText}
                   disabled={busy}
                   onChange={(e) => setCtxText(e.target.value)}
@@ -1731,9 +1766,7 @@ export function LocalModelPage({
                 <FieldLabel htmlFor="local-ngl">GPU 卸载层数（-1=全部）</FieldLabel>
                 <Input
                   id="local-ngl"
-                  type="number"
-                  min={-1}
-                  max={200}
+                  inputMode="numeric"
                   value={gpuLayersText}
                   disabled={busy || settings.backend === 'cpu'}
                   onChange={(e) => setGpuLayersText(e.target.value)}
@@ -1806,10 +1839,34 @@ export function LocalModelPage({
 
       {/* 6. 引擎与网关实时日志 */}
       <Card>
-        <div className="flex items-center justify-between gap-2 mb-3">
-          <SectionTitle className="mb-0">引擎日志与错误诊断</SectionTitle>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <button
+            type="button"
+            onClick={() => setShowLogs((v) => !v)}
+            aria-expanded={showLogs}
+            className="inline-flex items-center gap-2 text-left cursor-pointer group focus:outline-none"
+          >
+            <SectionTitle className="mb-0 group-hover:text-[var(--accent)] transition-colors">
+              引擎日志与错误诊断
+            </SectionTitle>
+            {logs.length > 0 && <Badge tone="neutral">{logs.length} 条</Badge>}
+            <ChevronDown
+              className={cn(
+                'h-4 w-4 text-[var(--text-muted)] transition-transform duration-150',
+                showLogs && 'rotate-180'
+              )}
+            />
+          </button>
           <div className="flex items-center gap-1.5">
-            <Button size="sm" variant="ghost" disabled={busy} onClick={onRefreshSnapshot}>
+            <Button
+              size="sm"
+              variant="ghost"
+              disabled={busy}
+              onClick={() => {
+                setShowLogs(true);
+                onRefreshSnapshot();
+              }}
+            >
               <RefreshCw className="h-3.5 w-3.5" />
               刷新
             </Button>
@@ -1824,32 +1881,34 @@ export function LocalModelPage({
           </div>
         </div>
 
-        <div className="max-h-[220px] overflow-y-auto rounded-lg bg-[var(--surface-sunken)] border border-[var(--border)] p-3 font-mono text-[11.5px] space-y-1 selectable">
-          {logs.length === 0 ? (
-            <div className="text-[var(--text-muted)] text-center py-4">
-              暂无本地模型运行日志。开启本机模型托管或测试翻译后，状态、速度和报错会实时显示在这里。
-            </div>
-          ) : (
-            logs.map((entry) => (
-              <div
-                key={entry.id}
-                className={cn(
-                  'leading-relaxed break-all',
-                  entry.level === 'error'
-                    ? 'text-[var(--danger)]'
-                    : entry.level === 'warning'
-                      ? 'text-[var(--warning)]'
-                      : entry.level === 'success'
-                        ? 'text-[var(--success)]'
-                        : 'text-[var(--text-secondary)]'
-                )}
-              >
-                <span className="text-[var(--text-muted)] mr-2">[{entry.time}]</span>
-                {entry.message}
+        {showLogs && (
+          <div className="mt-3 max-h-[220px] overflow-y-auto rounded-lg bg-[var(--surface-sunken)] border border-[var(--border)] p-3 font-mono text-[11.5px] space-y-1 selectable">
+            {logs.length === 0 ? (
+              <div className="text-[var(--text-muted)] text-center py-4">
+                暂无本地模型运行日志。开启本机模型托管或测试翻译后，状态、速度和报错会实时显示在这里。
               </div>
-            ))
-          )}
-        </div>
+            ) : (
+              logs.map((entry) => (
+                <div
+                  key={entry.id}
+                  className={cn(
+                    'leading-relaxed break-all',
+                    entry.level === 'error'
+                      ? 'text-[var(--danger)]'
+                      : entry.level === 'warning'
+                        ? 'text-[var(--warning)]'
+                        : entry.level === 'success'
+                          ? 'text-[var(--success)]'
+                          : 'text-[var(--text-secondary)]'
+                  )}
+                >
+                  <span className="text-[var(--text-muted)] mr-2">[{entry.time}]</span>
+                  {entry.message}
+                </div>
+              ))
+            )}
+          </div>
+        )}
       </Card>
     </div>
   );

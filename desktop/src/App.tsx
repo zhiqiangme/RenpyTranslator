@@ -192,6 +192,12 @@ function paramsEqual(a: ParamsView, b: ParamsView): boolean {
 export function App() {
   const [activePage, setActivePage] = React.useState<PageId>('games');
   const [sidebarCollapsed, setSidebarCollapsed] = React.useState(false);
+  const [themeMenuOpen, setThemeMenuOpen] = React.useState(false);
+  const mainScrollRef = React.useRef<HTMLElement>(null);
+
+  React.useEffect(() => {
+    mainScrollRef.current?.scrollTo({ top: 0 });
+  }, [activePage]);
 
   const [managerVersion, setManagerVersion] = React.useState('—');
   const [resourceVersion, setResourceVersion] = React.useState('—');
@@ -2591,6 +2597,7 @@ export function App() {
         onToggleSidebar={() => setSidebarCollapsed((c) => !c)}
         theme={theme}
         onChangeTheme={handleChangeTheme}
+        onThemeMenuOpenChange={setThemeMenuOpen}
       />
 
       <div className="flex-1 min-h-0 flex">
@@ -2601,14 +2608,18 @@ export function App() {
           hasUpdate={Boolean(release?.available)}
           localPhase={localSnapshot?.engine.phase}
           dirtyPages={{ api: apiDirty, advanced: advancedDirty }}
+          managerVersion={managerVersion}
           disabled={busyTask === 'apply-update'}
         />
 
         {/* 右侧 DSH 风格左上圆角独立工作区；scroll-pb-20 防止高级页粘性底栏遮挡 Tab 聚焦控件 */}
-        <main className="flex-1 min-w-0 bg-[var(--canvas)] rounded-tl-xl border-t border-l border-[var(--border)] overflow-y-auto scroll-pb-20">
+        <main
+          ref={mainScrollRef}
+          className="flex-1 min-w-0 bg-[var(--canvas)] rounded-tl-xl border-t border-l border-[var(--border)] overflow-y-auto scroll-pb-20"
+        >
           {activePage === 'magpie' ? (
             <MagpiePage
-              paused={modal !== null}
+              paused={modal !== null || restoreDialogOpen || isDraggingFile || themeMenuOpen}
               baseUrl={baseUrl}
               installing={magpieInstalling}
               installProgress={magpieInstallProgress}
@@ -2643,7 +2654,7 @@ export function App() {
               onClearLogs={handleClearLogs}
             />
           ) : (
-            <div className="max-w-[820px] px-8 py-7">
+            <div key={activePage} className="max-w-[820px] w-full mx-auto px-8 py-7 animate-page-in">
             {activePage === 'games' && (<div className="space-y-5">
               <GamesPage
                 gameTitle={pretranslateSession?.game_root === loadedRoot ? pretranslateSession.game_name : undefined}
@@ -2684,16 +2695,24 @@ export function App() {
                 onInstall={handleInstall}
                 onUninstall={handleUninstall}
               />
-              <GameLibrary root={loadedRoot} history={gamesHistory} busy={busy} dirty={anyConfigDirty}
-                run={work => void runTask('load-game', work)} log={message => appendLog(message)}
-                confirm={async (title, body) => (await showNotice({mode:'confirm', tone:'info', title, body})).confirmed}
+              <GameLibrary
+                root={loadedRoot}
+                history={gamesHistory}
+                bundledPacks={bundledPacks}
+                busy={busy}
+                dirty={anyConfigDirty}
+                run={(work) => void runTask('load-game', work)}
+                log={(message) => appendLog(message)}
+                confirm={async (title, body) => (await showNotice({ mode: 'confirm', tone: 'info', title, body })).confirmed}
                 select={handleReloadOrSelectGame}
-                refreshCurrent={async () => { if (loadedRoot && !anyConfigDirty) {
-                  applyLoadedGame(await api.loadGame(loadedRoot));
-                  const session = await api.pretranslateGetSession(loadedRoot);
-                  setPretranslateSession(session);
-                  if (session.chunks.length) await refreshPretranslateChunkDetail(loadedRoot, 0, session);
-                } }}
+                refreshCurrent={async () => {
+                  if (loadedRoot && !anyConfigDirty) {
+                    applyLoadedGame(await api.loadGame(loadedRoot));
+                    const session = await api.pretranslateGetSession(loadedRoot);
+                    setPretranslateSession(session);
+                    if (session.chunks.length) await refreshPretranslateChunkDetail(loadedRoot, 0, session);
+                  }
+                }}
               /></div>
             )}
 
@@ -2912,7 +2931,8 @@ export function App() {
       </div>
 
       <StatusBar
-        hotkeyHint={(savedConfig?.params.toggle_key ?? 'K_F9').slice(2) + ' 开关翻译 · ' + (savedConfig?.params.hud_key ?? 'K_F10').slice(2) + ' 查看状态'}
+        toggleKeyLabel={(savedConfig?.params.toggle_key ?? 'K_F9').slice(2)}
+        hudKeyLabel={(savedConfig?.params.hud_key ?? 'K_F10').slice(2)}
         busy={busy}
         statusText={statusText}
         statusLevel={statusLevel}

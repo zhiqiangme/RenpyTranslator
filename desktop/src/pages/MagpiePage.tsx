@@ -1,13 +1,21 @@
 import * as React from 'react';
 import { openUrl } from '@tauri-apps/plugin-opener';
-import { Download, ExternalLink, RefreshCw } from 'lucide-react';
+import {
+  AlertTriangle,
+  ArrowLeft,
+  Download,
+  ExternalLink,
+  Loader2,
+  Network,
+  RefreshCw,
+} from 'lucide-react';
 import { api, errorMessage } from '@/lib/api';
 import {
   MAGPIE_BASE_URL,
   type MagpieInstallProgress,
   type MagpieStatus,
 } from '@/lib/types';
-import { Badge, Button, Card, Hint, SectionTitle } from '@/components/ui/primitives';
+import { Badge, Button, Card, Hint, ProgressBar, SectionTitle } from '@/components/ui/primitives';
 
 const DOWNLOAD_URL = 'https://github.com/yetone/magpie/releases/latest';
 
@@ -126,23 +134,51 @@ export function MagpiePage({
       ? Math.max(0, Math.min(100, Math.round(installProgress.percent)))
       : null;
 
+  const headerBadge = ready ? (
+    <Badge tone="success">已连接</Badge>
+  ) : installing ? (
+    <Badge tone="accent">正在安装</Badge>
+  ) : notInstalled ? (
+    <Badge tone="neutral">未安装</Badge>
+  ) : error ? (
+    <Badge tone="danger">连接失败</Badge>
+  ) : (
+    <Badge tone="accent">连接中</Badge>
+  );
+
   return (
     <div className="h-full min-h-0 flex flex-col overflow-hidden">
-      <div className="shrink-0 flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 border-b border-[var(--border)]">
-        <h1 className="font-semibold text-sm">Magpie 配置</h1>
-        <Button size="sm" onClick={onBack}>返回模型 API</Button>
+      <div className="shrink-0 flex flex-wrap items-center justify-between gap-3 px-6 py-3 bg-[var(--surface)]/75 border-b border-[var(--border)]">
+        <div className="flex items-center gap-2.5 min-w-0">
+          <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-[var(--accent-subtle)] text-[var(--accent)]">
+            <Network className="h-4 w-4" />
+          </div>
+          <div className="flex items-center gap-2 min-w-0">
+            <h1 className="text-[15px] font-semibold tracking-tight text-[var(--text-primary)] truncate">
+              Magpie 配置
+            </h1>
+            {headerBadge}
+          </div>
+        </div>
+        <Button size="sm" onClick={onBack}>
+          <ArrowLeft className="h-3.5 w-3.5" />
+          返回模型 API
+        </Button>
       </div>
+
       <div ref={area} className="flex-1 min-h-0 overflow-y-auto">
         {!ready && (
-          <div className="p-6 max-w-[640px]">
+          <div className="max-w-[820px] mx-auto px-8 py-7 animate-page-in">
             {showInstallGuide ? (
               <Card>
                 <div className="flex items-center justify-between gap-2 mb-3">
                   <SectionTitle className="mb-0">尚未安装 Magpie</SectionTitle>
-                  <Badge tone="neutral">{installing ? '正在安装' : '未安装'}</Badge>
+                  <Badge tone={installing ? 'accent' : 'neutral'}>
+                    {installing ? '正在安装' : '未安装'}
+                  </Badge>
                 </div>
                 <div role={error ? 'alert' : 'status'}>
-                  <Hint className="mb-3">
+                  <Hint className="mb-4">
                     未检测到本机 Magpie CLI 或已开启浏览器访问的 Magpie 应用。请先安装 Magpie
                     CLI 以在软件内管理供应商、API Key 与路由组，或前往官网下载 Magpie 桌面版。
                   </Hint>
@@ -185,7 +221,7 @@ export function MagpiePage({
                 </div>
 
                 {installing && (
-                  <div className="mt-3 rounded-lg bg-[var(--surface-sunken)] border border-[var(--border)] px-3.5 py-2.5 space-y-2">
+                  <div className="mt-3.5 rounded-lg bg-[var(--surface-sunken)] border border-[var(--border)] px-3.5 py-2.5 space-y-2">
                     <div className="flex items-center justify-between gap-2 text-[12px]">
                       <span className="text-[var(--text-primary)] truncate">
                         {installProgress?.message || '正在通过 WinGet 安装 Magpie CLI…'}
@@ -196,35 +232,45 @@ export function MagpiePage({
                           : installProgress?.detail || ''}
                       </span>
                     </div>
-                    <div className="h-1.5 w-full overflow-hidden rounded-full bg-[var(--border-strong)]">
-                      {percent !== null ? (
-                        <div
-                          className="h-full rounded-full bg-[var(--accent)] transition-[width] duration-150"
-                          style={{ width: `${percent}%` }}
-                        />
-                      ) : (
-                        <div className="h-full w-1/3 rounded-full bg-[var(--accent)] animate-indeterminate" />
-                      )}
-                    </div>
+                    <ProgressBar percent={percent} />
                   </div>
                 )}
 
-                <Hint className="mt-2.5">
-                  {openError ||
-                    installMessage ||
-                    '安装完成后将自动连接并打开 Magpie 配置页。'}
-                </Hint>
+                {openError ? (
+                  <div
+                    role="alert"
+                    className="mt-3 flex items-start gap-2 rounded-lg bg-[var(--danger-subtle)] border border-[var(--danger-border)] px-3 py-2 text-[12px] text-[var(--danger)]"
+                  >
+                    <AlertTriangle className="h-3.5 w-3.5 shrink-0 mt-0.5" />
+                    <span className="leading-relaxed break-words">{openError}</span>
+                  </div>
+                ) : (
+                  <Hint className="mt-3">
+                    {installMessage || '安装完成后将自动连接并打开 Magpie 配置页。'}
+                  </Hint>
+                )}
               </Card>
             ) : error ? (
               <Card>
-                <SectionTitle>无法连接 Magpie 配置页</SectionTitle>
-                <div role="alert">
-                  <Hint className="mb-3">{error}</Hint>
+                <div className="flex items-center justify-between gap-2 mb-3">
+                  <SectionTitle className="mb-0">无法连接 Magpie 配置页</SectionTitle>
+                  <Badge tone="danger">连接失败</Badge>
+                </div>
+                <div
+                  role="alert"
+                  className="mb-4 flex items-start gap-2 rounded-lg bg-[var(--danger-subtle)] border border-[var(--danger-border)] px-3.5 py-2.5 text-[12.5px] text-[var(--danger)]"
+                >
+                  <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5" />
+                  <span className="leading-relaxed break-words selectable">{error}</span>
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
-                  <Button size="sm" onClick={() => setAttempt((value) => value + 1)}>
+                  <Button
+                    variant="primary"
+                    size="sm"
+                    onClick={() => setAttempt((value) => value + 1)}
+                  >
                     <RefreshCw className="h-3.5 w-3.5" />
-                    重试
+                    重试连接
                   </Button>
                   <Button
                     size="sm"
@@ -237,12 +283,31 @@ export function MagpiePage({
                     官网下载
                   </Button>
                 </div>
-                {openError && <Hint className="mt-2.5">{openError}</Hint>}
+                {openError && (
+                  <div
+                    role="alert"
+                    className="mt-3 flex items-start gap-2 rounded-lg bg-[var(--danger-subtle)] border border-[var(--danger-border)] px-3 py-2 text-[12px] text-[var(--danger)]"
+                  >
+                    <AlertTriangle className="h-3.5 w-3.5 shrink-0 mt-0.5" />
+                    <span className="leading-relaxed break-words">{openError}</span>
+                  </div>
+                )}
               </Card>
             ) : (
-              <div role="status">
-                <Hint>正在连接 Magpie 网页…</Hint>
-              </div>
+              <Card className="py-10">
+                <div
+                  role="status"
+                  className="flex flex-col items-center justify-center gap-2.5 text-center"
+                >
+                  <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-[var(--accent-subtle)] text-[var(--accent)]">
+                    <Loader2 className="h-5 w-5 animate-spin" />
+                  </div>
+                  <div className="text-[14px] font-medium text-[var(--text-primary)]">
+                    正在连接 Magpie 配置页…
+                  </div>
+                  <Hint>正在探测或启动本机 Magpie Web 服务，请稍候。</Hint>
+                </div>
+              </Card>
             )}
           </div>
         )}

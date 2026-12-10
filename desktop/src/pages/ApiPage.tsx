@@ -174,19 +174,15 @@ export function ApiPage({
       />
 
       <Card>
-        <FieldLabel htmlFor="api-provider-select">翻译渠道</FieldLabel>
-        <div className="flex items-center gap-2">
-          <div className="flex-1 min-w-0">
-            <SelectDropdown
-              id="api-provider-select"
-              value={selectedProviderId}
-              options={providerSelectOptions}
-              disabled={busy}
-              placeholder="选择翻译渠道"
-              onChange={onSelectProvider}
-            />
-          </div>
-        </div>
+        <SectionTitle>翻译渠道</SectionTitle>
+        <SelectDropdown
+          id="api-provider-select"
+          value={selectedProviderId}
+          options={providerSelectOptions}
+          disabled={busy}
+          placeholder="选择翻译渠道"
+          onChange={onSelectProvider}
+        />
         <Hint className="mt-2.5">
           供应商、API Key 和路由组在 Magpie 中配置。需要离线翻译时可使用本机模型。
         </Hint>
@@ -279,7 +275,7 @@ export function ApiPage({
                 获取可用模型
               </Button>
               {busyTask === 'fetch-models' && (
-                <Button variant="ghost" size="sm" onClick={onCancelNetwork}>
+                <Button variant="ghost" onClick={onCancelNetwork}>
                   <X className="h-3.5 w-3.5" />
                   取消
                 </Button>
@@ -335,7 +331,7 @@ export function ApiPage({
           </div>}
 
           {lastTestResult && (
-            <div className="flex items-center justify-between gap-3 rounded-lg bg-[var(--success-subtle)] px-3.5 py-2.5 text-[12.5px] text-[var(--success)]">
+            <div className="flex items-center justify-between gap-3 rounded-lg bg-[var(--success-subtle)] border border-[var(--success-border)] px-3.5 py-2.5 text-[12.5px] text-[var(--success)]">
               <div className="flex items-center gap-2 min-w-0">
                 <CheckCircle2 className="h-4 w-4 shrink-0" />
                 <span className="truncate selectable">
@@ -350,7 +346,7 @@ export function ApiPage({
         </div>
       </Card>
 
-      <div className="space-y-3 pt-0.5">
+      <Card className="bg-[var(--surface-alt)]">
         <div className="flex flex-wrap items-center justify-between gap-2.5">
           <div className="flex flex-wrap items-center gap-2.5">
             <Button
@@ -373,7 +369,7 @@ export function ApiPage({
               测试连接 / 翻译
             </Button>
             {busyTask === 'test-api' && (
-              <Button variant="ghost" size="sm" onClick={onCancelNetwork}>
+              <Button variant="ghost" onClick={onCancelNetwork}>
                 <X className="h-3.5 w-3.5" />
                 取消测试
               </Button>
@@ -381,10 +377,14 @@ export function ApiPage({
           </div>
           <UnsavedChangesHint dirty={dirty} disabled={busy} onDiscard={onDiscard} />
         </div>
-        <Hint>
-          测试会向所填地址发送一条 Hello 翻译请求，可能产生少量费用。密钥使用当前 Windows 用户的 DPAPI 加密存储，解密仅在本地后端完成。
+        <Hint className="mt-3">
+          {isLocalSelected
+            ? '测试会向本机托管网关发送一条 Hello 翻译请求（完全本地运行，不产生云端费用）。保存后请重新启动游戏生效。'
+            : selectedProviderId === 'custom'
+              ? '测试会向所填地址发送一条 Hello 翻译请求，可能产生少量费用。密钥使用当前 Windows 用户的 DPAPI 加密存储，解密仅在本地后端完成。'
+              : '测试会通过 Magpie 网关向所选模型发送一条 Hello 翻译请求，可能产生少量费用。供应商与密钥由 Magpie 统一管理。'}
         </Hint>
-      </div>
+      </Card>
     </div>
   );
 }

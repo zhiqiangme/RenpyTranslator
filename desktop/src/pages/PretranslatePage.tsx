@@ -6,6 +6,8 @@ import {
   Check,
   CheckCircle2,
   ChevronDown,
+  ChevronLeft,
+  ChevronRight,
   ChevronUp,
   ClipboardCopy,
   Download,
@@ -158,6 +160,7 @@ export function PretranslatePage({
   const [includeAlreadyTranslated, setIncludeAlreadyTranslated] = React.useState(false);
   const [chunkSize, setChunkSize] = React.useState(120);
   const [showChunkItems, setShowChunkItems] = React.useState(false);
+  const [chunkFilter, setChunkFilter] = React.useState<'all' | 'todo' | 'warning'>('all');
   const [previewFilter, setPreviewFilter] = React.useState<'all' | 'issues'>('all');
   const [editingDraftSource, setEditingDraftSource] = React.useState<string | null>(null);
   const [editingDraftValue, setEditingDraftValue] = React.useState('');
@@ -172,6 +175,7 @@ export function PretranslatePage({
     setIncludeAlreadyTranslated(false);
     setChunkSize(120);
     setShowChunkItems(false);
+    setChunkFilter('all');
     setPreviewFilter('all');
     setEditingDraftSource(null);
     setEditingDraftValue('');
@@ -188,6 +192,21 @@ export function PretranslatePage({
     session && session.chunks.length > 0
       ? session.chunks[Math.min(selectedChunkIndex, session.chunks.length - 1)]
       : null;
+
+  const todoChunkCount = React.useMemo(
+    () => (session ? session.chunks.filter((c) => c.status !== 'done').length : 0),
+    [session]
+  );
+  const warningChunkCount = React.useMemo(
+    () => (session ? session.chunks.filter((c) => c.warning_count > 0).length : 0),
+    [session]
+  );
+  const visibleChunks = React.useMemo(() => {
+    if (!session) return [];
+    if (chunkFilter === 'todo') return session.chunks.filter((c) => c.status !== 'done');
+    if (chunkFilter === 'warning') return session.chunks.filter((c) => c.warning_count > 0);
+    return session.chunks;
+  }, [chunkFilter, session]);
 
   const progressPct =
     session && session.total_items > 0
@@ -349,43 +368,49 @@ export function PretranslatePage({
         {session?.exists && (
           <div className="mt-4 pt-4 border-t border-[var(--border)] space-y-3">
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-              <div className="rounded-lg bg-[var(--surface-sunken)] border border-[var(--border)] px-3 py-2">
+              <div className="rounded-lg bg-[var(--surface-sunken)] border border-[var(--border)] px-3 py-2.5">
                 <div className="text-[11.5px] text-[var(--text-muted)]">扫描源码</div>
-                <div className="mt-0.5 text-[13.5px] font-semibold text-[var(--text-primary)]">
-                  {session.stats.disk_rpy_files + session.stats.rpa_rpy_files} 个 .rpy
+                <div className="mt-1 text-[15px] font-semibold text-[var(--text-primary)] tabular-nums">
+                  {session.stats.disk_rpy_files + session.stats.rpa_rpy_files}
+                  <span className="ml-1 text-[12px] font-normal text-[var(--text-secondary)]">个 .rpy</span>
                 </div>
-                <div className="text-[11px] text-[var(--text-muted)]">
-                  磁盘 {session.stats.disk_rpy_files} · RPA 封包 {session.stats.rpa_rpy_files}
+                <div className="mt-0.5 text-[11px] text-[var(--text-muted)] tabular-nums">
+                  磁盘 {session.stats.disk_rpy_files} · RPA {session.stats.rpa_rpy_files}
                 </div>
               </div>
 
-              <div className="rounded-lg bg-[var(--surface-sunken)] border border-[var(--border)] px-3 py-2">
+              <div className="rounded-lg bg-[var(--surface-sunken)] border border-[var(--border)] px-3 py-2.5">
                 <div className="text-[11.5px] text-[var(--text-muted)]">本次待译队列</div>
-                <div className="mt-0.5 text-[13.5px] font-semibold text-[var(--text-primary)]">
-                  {session.total_items} 条
+                <div className="mt-1 text-[15px] font-semibold text-[var(--text-primary)] tabular-nums">
+                  {session.total_items.toLocaleString()}
+                  <span className="ml-1 text-[12px] font-normal text-[var(--text-secondary)]">条</span>
                 </div>
-                <div className="text-[11px] text-[var(--text-muted)]">
-                  已跳过已译 {session.stats.skipped_existing} 条
+                <div className="mt-0.5 text-[11px] text-[var(--text-muted)] tabular-nums">
+                  已跳过已译 {session.stats.skipped_existing.toLocaleString()} 条
                 </div>
               </div>
 
-              <div className="rounded-lg bg-[var(--surface-sunken)] border border-[var(--border)] px-3 py-2">
+              <div className="rounded-lg bg-[var(--surface-sunken)] border border-[var(--border)] px-3 py-2.5">
                 <div className="text-[11.5px] text-[var(--text-muted)]">队列完成进度</div>
-                <div className="mt-0.5 text-[13.5px] font-semibold text-[var(--accent)]">
-                  {session.translated_count} / {session.total_items}（{progressPct}%）
+                <div className="mt-1 text-[15px] font-semibold text-[var(--accent)] tabular-nums">
+                  {progressPct}%
+                  <span className="ml-1.5 text-[11.5px] font-normal text-[var(--text-secondary)]">
+                    {session.translated_count}/{session.total_items}
+                  </span>
                 </div>
-                <div className="text-[11px] text-[var(--text-muted)]">
-                  共 {session.chunks.length} 片 · 草稿库 {session.draft_total_count} 条
+                <div className="mt-0.5 text-[11px] text-[var(--text-muted)] tabular-nums">
+                  共 {session.chunks.length} 片 · 草稿 {session.draft_total_count} 条
                 </div>
               </div>
 
-              <div className="rounded-lg bg-[var(--surface-sunken)] border border-[var(--border)] px-3 py-2">
+              <div className="rounded-lg bg-[var(--surface-sunken)] border border-[var(--border)] px-3 py-2.5">
                 <div className="text-[11.5px] text-[var(--text-muted)]">角色与人名保护</div>
-                <div className="mt-0.5 text-[13.5px] font-semibold text-[var(--text-primary)]">
-                  {session.protected_names.length} 个保护人名
+                <div className="mt-1 text-[15px] font-semibold text-[var(--text-primary)] tabular-nums">
+                  {session.protected_names.length}
+                  <span className="ml-1 text-[12px] font-normal text-[var(--text-secondary)]">个人名</span>
                 </div>
-                <div className="text-[11px] text-[var(--text-muted)]">
-                  已识别 {session.stats.characters_found} 位角色说话人
+                <div className="mt-0.5 text-[11px] text-[var(--text-muted)] tabular-nums">
+                  识别 {session.stats.characters_found} 位角色说话人
                 </div>
               </div>
             </div>
@@ -406,7 +431,7 @@ export function PretranslatePage({
             )}
 
             {session.stats.warnings.length > 0 && (
-              <div className="rounded-lg bg-[var(--warning-subtle)] border border-[var(--warning)]/30 px-3.5 py-2.5 text-[12px] text-[var(--text-primary)] space-y-1">
+              <div className="rounded-lg bg-[var(--warning-subtle)] border border-[var(--warning-border)] px-3.5 py-2.5 text-[12px] text-[var(--text-primary)] space-y-1">
                 {session.stats.warnings.map((w, i) => (
                   <div key={i} className="flex items-start gap-2">
                     <AlertTriangle className="h-3.5 w-3.5 shrink-0 mt-0.5 text-[var(--warning)]" />
@@ -418,7 +443,7 @@ export function PretranslatePage({
 
             {/* 纯 .rpyc 游戏专属兜底引导 */}
             {session.stats.rpyc_only && (
-              <div className="rounded-xl bg-[var(--warning-subtle)] border border-[var(--warning)]/35 p-4 space-y-3">
+              <div className="rounded-xl bg-[var(--warning-subtle)] border border-[var(--warning-border)] p-4 space-y-3">
                 <div className="flex items-start gap-2.5">
                   <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5 text-[var(--warning)]" />
                   <div className="space-y-1 text-[12.5px]">
@@ -457,7 +482,7 @@ export function PretranslatePage({
             )}
 
             {!session.stats.rpyc_only && session.total_items === 0 && (
-              <div className="rounded-xl bg-[var(--success-subtle)] px-4 py-3 flex items-center gap-2.5 text-[12.5px] text-[var(--success)]">
+              <div className="rounded-xl bg-[var(--success-subtle)] border border-[var(--success-border)] px-4 py-3 flex items-center gap-2.5 text-[12.5px] text-[var(--success)]">
                 <CheckCircle2 className="h-4 w-4 shrink-0" />
                 <span>
                   {session.stats.skipped_existing > 0
@@ -480,57 +505,128 @@ export function PretranslatePage({
               </span>
               <SectionTitle className="mb-0">分片协作与导回校验</SectionTitle>
             </div>
-            <div className="flex items-center gap-2 text-[12px] text-[var(--text-secondary)]">
-              <span>
+            <div className="flex flex-wrap items-center gap-2 text-[12px] text-[var(--text-secondary)]">
+              <span className="tabular-nums">
                 当前：第 {activeChunk.chunk_index + 1} / {session.chunks.length} 片（#
                 {activeChunk.start_index} ~ #{activeChunk.end_index}）
               </span>
               {chunkStatusBadge(activeChunk)}
+              {session.chunks.length > 1 && (
+                <div className="inline-flex items-center gap-1 ml-1">
+                  <Button
+                    size="icon"
+                    variant="ghost"
+                    disabled={busy || activeChunk.chunk_index <= 0}
+                    title="上一片"
+                    aria-label="上一片"
+                    className="h-7 w-7"
+                    onClick={() => onSelectChunk(activeChunk.chunk_index - 1)}
+                  >
+                    <ChevronLeft className="h-3.5 w-3.5" />
+                  </Button>
+                  <Button
+                    size="icon"
+                    variant="ghost"
+                    disabled={busy || activeChunk.chunk_index >= session.chunks.length - 1}
+                    title="下一片"
+                    aria-label="下一片"
+                    className="h-7 w-7"
+                    onClick={() => onSelectChunk(activeChunk.chunk_index + 1)}
+                  >
+                    <ChevronRight className="h-3.5 w-3.5" />
+                  </Button>
+                </div>
+              )}
             </div>
           </div>
 
           {/* 分片导航网格 */}
-          <div className="rounded-xl bg-[var(--surface-sunken)] border border-[var(--border)] p-2.5">
-            <div className="max-h-[144px] overflow-y-auto grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-1.5 pr-0.5">
-              {session.chunks.map((chunk) => {
-                const selected = chunk.chunk_index === activeChunk.chunk_index;
-                const dotColor =
-                  chunk.status === 'done'
-                    ? 'bg-[var(--success)]'
-                    : chunk.status === 'warning'
-                      ? 'bg-[var(--warning)]'
-                      : chunk.status === 'partial'
-                        ? 'bg-[var(--accent)]'
-                        : 'bg-[var(--text-disabled)]';
-                return (
-                  <button
-                    key={chunk.chunk_index}
-                    type="button"
-                    disabled={busy}
-                    onClick={() => onSelectChunk(chunk.chunk_index)}
-                    title={chunk.file_hint}
-                    className={cn(
-                      'flex flex-col items-start rounded-lg border px-2.5 py-1.5 text-left transition-colors cursor-pointer disabled:opacity-50',
-                      selected
-                        ? 'bg-[var(--accent-subtle)] border-[var(--accent-border)] text-[var(--accent)]'
-                        : 'bg-[var(--surface)] border-[var(--border)] text-[var(--text-primary)] hover:bg-[var(--hover)]'
-                    )}
+          <div className="rounded-xl bg-[var(--surface-sunken)] border border-[var(--border)] p-2.5 space-y-2">
+            {session.chunks.length > 4 && (
+              <div className="flex flex-wrap items-center justify-between gap-2 px-0.5">
+                <div className="flex items-center gap-1">
+                  <Button
+                    size="sm"
+                    variant={chunkFilter === 'all' ? 'default' : 'ghost'}
+                    className="h-[26px] px-2 text-[11.5px]"
+                    onClick={() => setChunkFilter('all')}
                   >
-                    <div className="w-full flex items-center justify-between gap-1 text-[12px] font-medium">
-                      <span className="flex items-center gap-1.5">
-                        <span className={cn('h-1.5 w-1.5 rounded-full shrink-0', dotColor)} />
-                        第 {chunk.chunk_index + 1} 片
-                      </span>
-                      <span className="text-[11px] opacity-80">
-                        {chunk.translated}/{chunk.total}
-                      </span>
-                    </div>
-                    <div className="w-full truncate text-[11px] text-[var(--text-muted)] mt-0.5">
-                      #{chunk.start_index}~{chunk.end_index} · {chunk.file_hint}
-                    </div>
+                    全部（{session.chunks.length}）
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant={chunkFilter === 'todo' ? 'default' : 'ghost'}
+                    className="h-[26px] px-2 text-[11.5px]"
+                    onClick={() => setChunkFilter('todo')}
+                  >
+                    未完成（{todoChunkCount}）
+                  </Button>
+                  {warningChunkCount > 0 && (
+                    <Button
+                      size="sm"
+                      variant={chunkFilter === 'warning' ? 'default' : 'ghost'}
+                      className="h-[26px] px-2 text-[11.5px]"
+                      onClick={() => setChunkFilter('warning')}
+                    >
+                      含告警（{warningChunkCount}）
+                    </Button>
+                  )}
+                </div>
+              </div>
+            )}
+            <div className="max-h-[176px] overflow-y-auto grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-1.5 pr-0.5">
+              {visibleChunks.length === 0 ? (
+                <div className="col-span-full py-5 text-center text-[12px] text-[var(--text-muted)] space-x-2">
+                  <span>当前筛选下无分片。</span>
+                  <button
+                    type="button"
+                    onClick={() => setChunkFilter('all')}
+                    className="text-[var(--accent)] hover:underline cursor-pointer"
+                  >
+                    显示全部
                   </button>
-                );
-              })}
+                </div>
+              ) : (
+                visibleChunks.map((chunk) => {
+                  const selected = chunk.chunk_index === activeChunk.chunk_index;
+                  const dotColor =
+                    chunk.status === 'done'
+                      ? 'bg-[var(--success)]'
+                      : chunk.status === 'warning'
+                        ? 'bg-[var(--warning)]'
+                        : chunk.status === 'partial'
+                          ? 'bg-[var(--accent)]'
+                          : 'bg-[var(--text-disabled)]';
+                  return (
+                    <button
+                      key={chunk.chunk_index}
+                      type="button"
+                      disabled={busy}
+                      onClick={() => onSelectChunk(chunk.chunk_index)}
+                      title={chunk.file_hint}
+                      className={cn(
+                        'flex flex-col items-start rounded-lg border px-2.5 py-1.5 text-left transition-colors cursor-pointer disabled:opacity-50',
+                        selected
+                          ? 'bg-[var(--accent-subtle)] border-[var(--accent-border)] text-[var(--accent)]'
+                          : 'bg-[var(--surface)] border-[var(--border)] text-[var(--text-primary)] hover:bg-[var(--hover)]'
+                      )}
+                    >
+                      <div className="w-full flex items-center justify-between gap-1 text-[12px] font-medium">
+                        <span className="flex items-center gap-1.5">
+                          <span className={cn('h-1.5 w-1.5 rounded-full shrink-0', dotColor)} />
+                          第 {chunk.chunk_index + 1} 片
+                        </span>
+                        <span className="text-[11px] opacity-80 tabular-nums">
+                          {chunk.translated}/{chunk.total}
+                        </span>
+                      </div>
+                      <div className="w-full truncate text-[11px] text-[var(--text-muted)] mt-0.5">
+                        #{chunk.start_index}~{chunk.end_index} · {chunk.file_hint}
+                      </div>
+                    </button>
+                  );
+                })
+              )}
             </div>
           </div>
 
@@ -563,6 +659,7 @@ export function PretranslatePage({
             {/* 路径 A：复制提示词 / 导出分片给网页版强 AI */}
             <div className="flex flex-wrap items-center gap-2">
               <Button
+                size="sm"
                 variant="primary"
                 disabled={busy}
                 onClick={() => onCopyPrompt(null, false)}
@@ -573,6 +670,7 @@ export function PretranslatePage({
 
               {activeChunk.translated > 0 && activeChunk.translated < activeChunk.total && (
                 <Button
+                  size="sm"
                   disabled={busy}
                   onClick={() => onCopyPrompt(null, true)}
                 >
@@ -728,7 +826,7 @@ export function PretranslatePage({
                             value={editingDraftValue}
                             disabled={busy}
                             onChange={(e) => setEditingDraftValue(e.target.value)}
-                            className="h-[28px] text-[12px]"
+                            className="h-[30px] text-[12px]"
                             placeholder="输入简体中文译文…"
                           />
                           <Button
@@ -815,7 +913,7 @@ export function PretranslatePage({
                 从文件导入（.json / .txt / .jsonl）
               </Button>
               {(importText || parsePreview) && (
-                <Button size="sm" variant="ghost" disabled={busy} onClick={onClearPreview}>
+                <Button variant="ghost" disabled={busy} onClick={onClearPreview}>
                   清空
                 </Button>
               )}
@@ -865,7 +963,7 @@ export function PretranslatePage({
               )}
 
               {parsePreview.missing_indices.length > 0 && (
-                <div className="rounded-lg bg-[var(--warning-subtle)] border border-[var(--warning)]/35 px-3 py-2.5 flex flex-wrap items-center justify-between gap-2">
+                <div className="rounded-lg bg-[var(--warning-subtle)] border border-[var(--warning-border)] px-3 py-2.5 flex flex-wrap items-center justify-between gap-2">
                   <div className="text-[12px] text-[var(--text-primary)]">
                     <strong className="font-medium">本片缺失编号：</strong>
                     {parsePreview.missing_indices.slice(0, 20).map((n) => `#${n}`).join('、')}
@@ -1023,11 +1121,11 @@ export function PretranslatePage({
                 disabled={busy || !hasGame}
                 onClick={() => onBrowseExportDir(customOutputDir, setCustomOutputDir)}
               >
+                <FolderOpen className="h-3.5 w-3.5" />
                 浏览…
               </Button>
               {customOutputDir && (
                 <Button
-                  size="sm"
                   variant="ghost"
                   disabled={busy}
                   onClick={() => setCustomOutputDir('')}
@@ -1060,7 +1158,7 @@ export function PretranslatePage({
           </div>
 
           {lastExportResult && (
-            <div className="rounded-xl bg-[var(--success-subtle)] border border-[var(--success)]/30 p-4 space-y-3">
+            <div className="rounded-xl bg-[var(--success-subtle)] border border-[var(--success-border)] p-4 space-y-3">
               <div className="flex items-start gap-2.5">
                 <CheckCircle2 className="h-4 w-4 shrink-0 mt-0.5 text-[var(--success)]" />
                 <div className="min-w-0 flex-1 space-y-1">

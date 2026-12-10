@@ -73,6 +73,7 @@ export function Card({
 }) {
   return (
     <section
+      style={{ boxShadow: 'var(--shadow-card)' }}
       className={cn(
         'rounded-xl bg-[var(--surface)] border border-[var(--border)] p-5 transition-colors duration-150',
         className
@@ -80,6 +81,37 @@ export function Card({
     >
       {children}
     </section>
+  );
+}
+
+/** 统一进度条：有明确百分比时平滑推进，未知总量时展示流动不确定动画。 */
+export function ProgressBar({
+  percent,
+  className,
+}: {
+  percent: number | null;
+  className?: string;
+}) {
+  const clamped =
+    percent !== null && Number.isFinite(percent)
+      ? Math.max(0, Math.min(100, Math.round(percent)))
+      : null;
+  return (
+    <div
+      className={cn(
+        'h-1.5 w-full overflow-hidden rounded-full bg-[var(--border-strong)]',
+        className
+      )}
+    >
+      {clamped !== null ? (
+        <div
+          className="h-full rounded-full bg-[var(--accent)] transition-[width] duration-150"
+          style={{ width: `${clamped}%` }}
+        />
+      ) : (
+        <div className="h-full w-1/3 rounded-full bg-[var(--accent)] animate-indeterminate" />
+      )}
+    </div>
   );
 }
 
@@ -319,8 +351,8 @@ export function Badge({
   const styles = {
     neutral: 'bg-[var(--surface-sunken)] text-[var(--text-secondary)] border-[var(--border)]',
     accent: 'bg-[var(--accent-subtle)] text-[var(--accent)] border-[var(--accent-border)]',
-    success: 'bg-[var(--success-subtle)] text-[var(--success)] border-transparent',
-    warning: 'bg-[var(--warning-subtle)] text-[var(--warning)] border-transparent',
+    success: 'bg-[var(--success-subtle)] text-[var(--success)] border-[var(--success-border)]',
+    warning: 'bg-[var(--warning-subtle)] text-[var(--warning)] border-[var(--warning-border)]',
     danger: 'bg-[var(--danger-subtle)] text-[var(--danger)] border-[var(--danger-border)]',
   };
   return (
@@ -476,7 +508,7 @@ export function SelectDropdown({
             width: 'var(--radix-popover-trigger-width)',
             boxShadow: 'var(--shadow-popover)',
           }}
-          className="z-50 rounded-xl bg-[var(--surface)] border border-[var(--border-strong)] p-1.5 text-[var(--text-primary)] focus:outline-none"
+          className="animate-popover-in z-50 rounded-xl bg-[var(--surface)] border border-[var(--border-strong)] p-1.5 text-[var(--text-primary)] focus:outline-none"
         >
           {searchable && (
             <div className="relative mb-1.5 px-1 pt-0.5">
@@ -616,7 +648,8 @@ export function EditableCombobox({
       (o) =>
         o.value.toLowerCase().includes(q) ||
         o.label.toLowerCase().includes(q) ||
-        (o.badge && o.badge.toLowerCase().includes(q))
+        (o.badge && o.badge.toLowerCase().includes(q)) ||
+        (o.description && o.description.toLowerCase().includes(q))
     );
   }, [options, value, filterByInput]);
 
@@ -751,7 +784,7 @@ export function EditableCombobox({
             minWidth: '240px',
             boxShadow: 'var(--shadow-popover)',
           }}
-          className="z-50 rounded-xl bg-[var(--surface)] border border-[var(--border-strong)] p-1.5 text-[var(--text-primary)]"
+          className="animate-popover-in z-50 rounded-xl bg-[var(--surface)] border border-[var(--border-strong)] p-1.5 text-[var(--text-primary)]"
         >
           <div ref={listRef} className="max-h-[260px] overflow-y-auto space-y-0.5">
             {filtered.length === 0 ? (
@@ -783,11 +816,21 @@ export function EditableCombobox({
                       onClick={() => commitOption(opt.value)}
                       className="min-w-0 flex-1 flex items-center justify-between gap-2 px-0.5 py-1 text-left cursor-pointer"
                     >
-                      <div className="min-w-0 flex items-center gap-2 flex-1">
-                        <span className="truncate" title={opt.value}>
-                          {opt.label}
-                        </span>
-                        {opt.badge && <Badge tone="accent">{opt.badge}</Badge>}
+                      <div className="min-w-0 flex-1">
+                        <div className="min-w-0 flex items-center gap-2">
+                          <span className="truncate" title={opt.value}>
+                            {opt.label}
+                          </span>
+                          {opt.badge && <Badge tone="accent">{opt.badge}</Badge>}
+                        </div>
+                        {opt.description && (
+                          <div
+                            className="mt-0.5 font-mono text-[11px] font-normal text-[var(--text-muted)] truncate"
+                            title={opt.description}
+                          >
+                            {opt.description}
+                          </div>
+                        )}
                       </div>
                       {active && <Check className="h-3.5 w-3.5 shrink-0" />}
                     </button>

@@ -67,10 +67,10 @@ export function BackupRestoreDialog({
       }}
     >
       <DialogPrimitive.Portal>
-        <DialogPrimitive.Overlay className="fixed inset-0 z-50 bg-black/50 backdrop-blur-[2px]" />
+        <DialogPrimitive.Overlay className="animate-dialog-overlay fixed inset-0 z-50 bg-black/50 backdrop-blur-[2px]" />
         <DialogPrimitive.Content
           style={{ boxShadow: 'var(--shadow-dialog)' }}
-          className="fixed left-1/2 top-1/2 z-50 w-[560px] max-w-[calc(100vw-32px)] -translate-x-1/2 -translate-y-1/2 rounded-2xl bg-[var(--surface)] border border-[var(--border-strong)] p-5 focus:outline-none"
+          className="animate-dialog-content fixed left-1/2 top-1/2 z-50 w-[560px] max-w-[calc(100vw-32px)] -translate-x-1/2 -translate-y-1/2 rounded-2xl bg-[var(--surface)] border border-[var(--border-strong)] p-5 focus:outline-none"
         >
           <div className="flex items-start justify-between gap-3">
             <div className="min-w-0">

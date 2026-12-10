@@ -1,4 +1,14 @@
-import { FolderOpen, RefreshCw, ShieldCheck, Sparkles, Trash2, Type, Wrench } from 'lucide-react';
+import {
+  AlertTriangle,
+  ArrowUpCircle,
+  FolderOpen,
+  RefreshCw,
+  ShieldCheck,
+  Sparkles,
+  Trash2,
+  Type,
+  Wrench,
+} from 'lucide-react';
 import {
   Badge,
   Button,
@@ -20,7 +30,7 @@ import {
   type BundledPackInfo,
   type BusyTask,
 } from '@/lib/types';
-import { samePathIgnoreCase } from '@/lib/utils';
+import { extractGameName, samePathIgnoreCase } from '@/lib/utils';
 
 export interface GamesPageProps {
   busy: boolean;
@@ -97,7 +107,9 @@ export function GamesPage({
     : null;
   const historyOptions: SelectOption[] = gamesHistory.map((p) => ({
     value: p,
-    label: p,
+    label: extractGameName(p),
+    description: p,
+    badge: loadedRoot && samePathIgnoreCase(p, loadedRoot) ? '当前' : undefined,
   }));
 
   const fontOptions: SelectOption[] = [
@@ -116,13 +128,15 @@ export function GamesPage({
   const isRootLoaded = Boolean(loadedRoot) && samePathIgnoreCase(gameRoot, loadedRoot);
   const hasUnloadedInput = Boolean(gameRoot.trim()) && !isRootLoaded;
 
-  const statusTone = hasUnloadedInput
-    ? 'warning'
-    : gameStatus.includes('可升级') ? 'warning' : gameStatus.includes('文件完整')
-      ? 'success'
-      : gameStatus.includes('需要修复') || gameStatus.includes('损坏') || gameStatus.includes('旧版')
-        ? 'warning'
-        : 'neutral';
+  const statusKind: 'pending' | 'repair' | 'upgradable' | 'ok' | 'neutral' = hasUnloadedInput
+    ? 'pending'
+    : gameStatus.includes('需要修复') || gameStatus.includes('损坏') || gameStatus.includes('不完整')
+      ? 'repair'
+      : gameStatus.includes('可升级') || gameStatus.includes('可直接升级')
+        ? 'upgradable'
+        : gameStatus.includes('文件完整')
+          ? 'ok'
+          : 'neutral';
 
   const canUninstall =
     isRootLoaded &&
@@ -136,7 +150,13 @@ export function GamesPage({
       />
 
       <Card>
-        <FieldLabel htmlFor="game-root-input">游戏目录</FieldLabel>
+        <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+          <SectionTitle className="mb-0">游戏目录</SectionTitle>
+          <span className="text-[11.5px] text-[var(--text-muted)]">
+            支持拖入游戏目录 / .exe / 字体 / 汉化包
+          </span>
+        </div>
+
         <div className="flex items-center gap-2">
           <div className="flex-1 min-w-0">
             <EditableCombobox
@@ -179,28 +199,46 @@ export function GamesPage({
             disabled={busy || !gameRoot.trim()}
             onClick={onOpenGameDir}
           >
+            <FolderOpen className="h-3.5 w-3.5" />
             打开游戏目录
           </Button>
-          <span className="text-[12px] text-[var(--text-muted)] ml-auto hidden sm:inline">
-            支持将游戏目录 / .exe / 字体 / 汉化包直接拖入窗口
-          </span>
         </div>
 
-        <div className="mt-3.5 flex items-center gap-2.5 rounded-lg bg-[var(--surface-sunken)] border border-[var(--border)] px-3.5 py-2.5">
-          {statusTone === 'success' && (
-            <Badge tone="success">
-              <ShieldCheck className="h-3 w-3" />
-              正常
-            </Badge>
-          )}
-          {statusTone === 'warning' && (
-            <Badge tone="warning">{hasUnloadedInput ? '待读取' : '需处理'}</Badge>
-          )}
-          <span
-            className="text-[12.5px] text-[var(--text-secondary)] truncate"
-            title={gameStatus}
-          >
-            {isRootLoaded && gameTitle ? gameTitle + ' · ' : ''}{gameStatus}
+        <div className="mt-3.5 flex items-start gap-2.5 rounded-lg bg-[var(--surface-sunken)] border border-[var(--border)] px-3.5 py-2.5">
+          <div className="shrink-0 pt-px">
+            {statusKind === 'ok' && (
+              <Badge tone="success">
+                <ShieldCheck className="h-3 w-3" />
+                正常
+              </Badge>
+            )}
+            {statusKind === 'upgradable' && (
+              <Badge tone="accent">
+                <ArrowUpCircle className="h-3 w-3" />
+                可升级
+              </Badge>
+            )}
+            {statusKind === 'repair' && (
+              <Badge tone="warning">
+                <AlertTriangle className="h-3 w-3" />
+                需修复
+              </Badge>
+            )}
+            {statusKind === 'pending' && (
+              <Badge tone="warning">待读取</Badge>
+            )}
+            {statusKind === 'neutral' && (
+              <Badge tone="neutral">{isRootLoaded ? '未安装' : '未选择'}</Badge>
+            )}
+          </div>
+          <span className="text-[12.5px] text-[var(--text-secondary)] leading-relaxed break-words min-w-0">
+            {isRootLoaded && gameTitle ? (
+              <>
+                <strong className="font-medium text-[var(--text-primary)]">{gameTitle}</strong>
+                <span className="mx-1.5 text-[var(--text-muted)]">·</span>
+              </>
+            ) : null}
+            {gameStatus}
           </span>
         </div>
       </Card>
@@ -241,6 +279,7 @@ export function GamesPage({
                 loading={busyTask === 'browse-pack'}
                 onClick={onBrowseCustomPack}
               >
+                <FolderOpen className="h-3.5 w-3.5" />
                 选择文件夹…
               </Button>
             </div>
@@ -298,34 +337,39 @@ export function GamesPage({
         </Hint>
       </Card>
 
-      <div className="space-y-3 pt-0.5">
-        <div className="flex flex-wrap items-center gap-2.5">
-          <Button
-            variant="primary"
-            disabled={busy || !isRootLoaded}
-            loading={busyTask === 'install'}
-            title={!isRootLoaded ? '请先选择并读取游戏目录' : undefined}
-            onClick={onInstall}
-          >
-            <Wrench className="h-3.5 w-3.5" />
-            安装 / 升级 / 修复汉化
-          </Button>
-          <Button
-            variant="danger"
-            disabled={busy || !canUninstall}
-            loading={busyTask === 'uninstall'}
-            title={!canUninstall ? '当前所选目录尚未安装汉化' : undefined}
-            onClick={onUninstall}
-          >
-            <Trash2 className="h-3.5 w-3.5" />
-            卸载汉化…
-          </Button>
+      <Card className="bg-[var(--surface-alt)]">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-2.5">
+            <Button
+              variant="primary"
+              disabled={busy || !isRootLoaded}
+              loading={busyTask === 'install'}
+              title={!isRootLoaded ? '请先选择并读取游戏目录' : undefined}
+              onClick={onInstall}
+            >
+              <Wrench className="h-3.5 w-3.5" />
+              安装 / 升级 / 修复汉化
+            </Button>
+            <Button
+              variant="danger"
+              disabled={busy || !canUninstall}
+              loading={busyTask === 'uninstall'}
+              title={!canUninstall ? '当前所选目录尚未安装汉化' : undefined}
+              onClick={onUninstall}
+            >
+              <Trash2 className="h-3.5 w-3.5" />
+              卸载汉化…
+            </Button>
+          </div>
+          {statusKind === 'upgradable' && isRootLoaded && (
+            <Badge tone="accent">检测到新版本资源</Badge>
+          )}
         </div>
 
-        <Hint>
+        <Hint className="mt-3">
           安装完成后可关闭管理器。默认按 F9 开关翻译、F10 查看状态，可在高级设置更改。修改配置后请重新启动游戏。
         </Hint>
-      </div>
+      </Card>
     </div>
   );
 }

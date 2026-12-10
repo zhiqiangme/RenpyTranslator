@@ -335,7 +335,7 @@ export function GameContextBar({
 
   if (!loadedRoot) {
     return (
-      <div className="flex items-center justify-between gap-3 rounded-xl bg-[var(--warning-subtle)] border border-[var(--warning)]/30 px-4 py-2.5">
+      <div className="flex items-center justify-between gap-3 rounded-xl bg-[var(--warning-subtle)] border border-[var(--warning-border)] px-4 py-2.5">
         <div className="flex items-center gap-2.5 min-w-0">
           <AlertTriangle className="h-4 w-4 shrink-0 text-[var(--warning)]" />
           <div className="min-w-0 text-[12.5px] text-[var(--text-primary)]">
@@ -369,16 +369,22 @@ export function GameContextBar({
   }
 
   const gameName = extractGameName(loadedRoot);
-  const statusBadge = gameStatus.includes('文件完整') ? (
-    <Badge tone="success">已安装</Badge>
-  ) : gameStatus.includes('需要修复') || gameStatus.includes('损坏') ? (
-    <Badge tone="warning">需修复</Badge>
-  ) : (
-    <Badge tone="neutral">未安装模组</Badge>
-  );
+  const statusBadge =
+    gameStatus.includes('需要修复') || gameStatus.includes('损坏') || gameStatus.includes('不完整') ? (
+      <Badge tone="warning">需修复</Badge>
+    ) : gameStatus.includes('可升级') || gameStatus.includes('可直接升级') ? (
+      <Badge tone="accent">可升级</Badge>
+    ) : gameStatus.includes('文件完整') ? (
+      <Badge tone="success">已安装</Badge>
+    ) : (
+      <Badge tone="neutral">未安装模组</Badge>
+    );
 
   return (
-    <div className="flex items-center justify-between gap-3 rounded-xl bg-[var(--surface)] border border-[var(--border)] px-3.5 py-2">
+    <div
+      style={{ boxShadow: 'var(--shadow-card)' }}
+      className="flex items-center justify-between gap-3 rounded-xl bg-[var(--surface)] border border-[var(--border)] px-3.5 py-2"
+    >
       <div className="flex items-center gap-2 min-w-0">
         <FolderCog className="h-4 w-4 shrink-0 text-[var(--accent)]" />
         <span className="text-[12px] text-[var(--text-muted)] shrink-0">当前游戏：</span>
@@ -393,9 +399,23 @@ export function GameContextBar({
           <Badge tone="warning">新选目录未读取</Badge>
         )}
       </div>
-      <Button variant="ghost" size="sm" disabled={busy} onClick={onNavigateGames}>
-        切换游戏
-      </Button>
+      <div className="flex items-center gap-1.5 shrink-0">
+        {hasPendingUnloaded && (
+          <Button
+            size="sm"
+            variant="primary"
+            disabled={busy}
+            loading={loadingGame}
+            onClick={onLoadPendingRoot}
+          >
+            <RefreshCw className="h-3.5 w-3.5" />
+            立即读取
+          </Button>
+        )}
+        <Button variant="ghost" size="sm" disabled={busy} onClick={onNavigateGames}>
+          切换游戏
+        </Button>
+      </div>
     </div>
   );
 }

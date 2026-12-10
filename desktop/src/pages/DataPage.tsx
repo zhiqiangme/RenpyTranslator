@@ -95,35 +95,56 @@ export function DataPage({
       <Card>
         <SectionTitle>缓存与备份维护</SectionTitle>
         <div className="space-y-4">
-          {hasGame && cacheStats && (
-            <div className="grid grid-cols-3 gap-3">
+          {hasGame && cacheStats ? (
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               <div className="rounded-lg bg-[var(--surface-sunken)] border border-[var(--border)] px-3.5 py-2.5">
-                <div className="text-[11.5px] text-[var(--text-muted)]">运行时缓存（cache.jsonl）</div>
-                <div className="mt-1 font-mono text-[13.5px] font-medium text-[var(--text-primary)]">
-                  {cacheStats.runtime_entries.toLocaleString()} 条
-                  <span className="ml-2 text-[12px] font-normal text-[var(--text-secondary)]">
-                    · {cacheStats.runtime_exists ? formatBytes(cacheStats.runtime_bytes) : '尚未生成'}
+                <div className="text-[11.5px] text-[var(--text-muted)] truncate">
+                  运行时缓存（cache.jsonl）
+                </div>
+                <div className="mt-1 font-mono text-[15px] font-semibold text-[var(--text-primary)] tabular-nums">
+                  {cacheStats.runtime_entries.toLocaleString()}
+                  <span className="ml-1 font-sans text-[12px] font-normal text-[var(--text-secondary)]">
+                    条
                   </span>
+                </div>
+                <div className="mt-0.5 text-[11.5px] text-[var(--text-secondary)] tabular-nums">
+                  {cacheStats.runtime_exists ? formatBytes(cacheStats.runtime_bytes) : '尚未生成'}
                 </div>
               </div>
               <div className="rounded-lg bg-[var(--surface-sunken)] border border-[var(--border)] px-3.5 py-2.5">
-                <div className="text-[11.5px] text-[var(--text-muted)]">预翻译词库（pretranslated）</div>
-                <div className="mt-1 font-mono text-[13.5px] font-medium text-[var(--text-primary)]">
-                  {cacheStats.pretranslated_entries.toLocaleString()} 条
-                  <span className="ml-2 text-[12px] font-normal text-[var(--text-secondary)]">
-                    · {cacheStats.pretranslated_exists ? formatBytes(cacheStats.pretranslated_bytes) : '未导入'}
+                <div className="text-[11.5px] text-[var(--text-muted)] truncate">
+                  预翻译词库（pretranslated）
+                </div>
+                <div className="mt-1 font-mono text-[15px] font-semibold text-[var(--text-primary)] tabular-nums">
+                  {cacheStats.pretranslated_entries.toLocaleString()}
+                  <span className="ml-1 font-sans text-[12px] font-normal text-[var(--text-secondary)]">
+                    条
                   </span>
+                </div>
+                <div className="mt-0.5 text-[11.5px] text-[var(--text-secondary)] tabular-nums">
+                  {cacheStats.pretranslated_exists
+                    ? formatBytes(cacheStats.pretranslated_bytes)
+                    : '未导入'}
                 </div>
               </div>
               <div className="rounded-lg bg-[var(--surface-sunken)] border border-[var(--border)] px-3.5 py-2.5">
-                <div className="text-[11.5px] text-[var(--text-muted)]">当前游戏备份快照</div>
-                <div className="mt-1 font-mono text-[13.5px] font-medium text-[var(--text-primary)]">
-                  {cacheStats.backup_count} 份
-                  <span className="ml-2 text-[12px] font-normal text-[var(--text-secondary)]">
-                    · {cacheStats.backup_count > 0 ? '可一键恢复' : '修改时自动创建'}
+                <div className="text-[11.5px] text-[var(--text-muted)] truncate">
+                  当前游戏备份快照
+                </div>
+                <div className="mt-1 font-mono text-[15px] font-semibold text-[var(--text-primary)] tabular-nums">
+                  {cacheStats.backup_count}
+                  <span className="ml-1 font-sans text-[12px] font-normal text-[var(--text-secondary)]">
+                    份
                   </span>
                 </div>
+                <div className="mt-0.5 text-[11.5px] text-[var(--text-secondary)]">
+                  {cacheStats.backup_count > 0 ? '可一键恢复' : '修改时自动创建'}
+                </div>
               </div>
+            </div>
+          ) : (
+            <div className="rounded-lg border border-dashed border-[var(--border-strong)] px-4 py-3.5 text-center text-[12.5px] text-[var(--text-muted)]">
+              在「游戏管理」选择并读取游戏目录后，将在此显示该游戏的缓存条数、预译文体量与备份快照统计。
             </div>
           )}
 
