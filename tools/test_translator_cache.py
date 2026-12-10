@@ -42,6 +42,7 @@ def load_functions():
         "_live_translator_is_echo", "_live_translator_is_protected_name_text", "_live_translator_should_translate",
         "_LiveTranslatorRefusal", "_LiveTranslatorEcho", "_LiveTranslatorTemporaryError",
         "_live_translator_replace_text", "_live_translator_refresh", "_live_translator_lookup",
+        "_live_translator_missing_names", "_live_translator_lookup_pretranslated", "_live_translator_schedule_refresh",
         "_live_translator_font_path", "_live_translator_hud_font_path",
         "_live_translator_should_replace_font", "_live_translator_discover_game_fonts",
         "_live_translator_local_save_slot_translation", "_live_translator_is_save_metadata",
@@ -80,6 +81,9 @@ def load_functions():
         "_live_translator_plain_dict": dict,
         "_live_translator_plain_set": set,
         "_live_translator_protected_names": {"yoshinorinagira"},
+        "_live_translator_name_matchers": [],
+        "_live_translator_legacy_dispatch": False,
+        "_live_translator_game_rules": {},
         "_live_translator_skip_patterns": [],
     }
     exec(compile(selected, "zz_live_translator.rpy", "exec"), scope)
@@ -137,7 +141,7 @@ class CacheTests(unittest.TestCase):
 
 def load_camp_buddy_functions():
     source = (Path(__file__).resolve().parents[1] / "game/zz_live_translator_camp_buddy.rpy").read_text(encoding="utf-8")
-    block = source.split("init 1000 python:\n", 1)[1].split("\n# 游戏原确认屏幕", 1)[0]
+    block = source.split("init 999 python:\n", 1)[1].split("\n# 游戏原确认屏幕", 1)[0]
     tree = ast.parse(textwrap.dedent(block))
     names = {
         "_live_translator_accepts_end_animation",
@@ -288,6 +292,24 @@ class RuntimeTests(unittest.TestCase):
         self.requests.post.return_value.json.return_value = {
             "choices": [{"message": {"content": json.dumps(payload)}}]
         }
+
+    def test_hand_translation_precedes_code_filter_and_disallows_renamed_cache(self):
+        self.scope["_live_translator_pretranslated_cache"]["OK"] = "确定"
+        self.scope["_live_translator_skip_patterns"] = [re.compile("^[A-Z]+$")]
+        self.assertEqual(self.scope["_live_translator_replace_text"]("OK"), "确定")
+        with patch.dict(self.scope, {"_live_translator_is_save_metadata": lambda source: True}):
+            self.assertEqual(self.scope["_live_translator_replace_text"]("OK"), "OK")
+        self.scope["_live_translator_name_matchers"] = [("Max", re.compile(r"(?<![A-Za-z0-9])Max(?![A-Za-z0-9])", re.I))]
+        self.response({"translations": ["他来了。"]})
+        self.scope["_live_translator_process_batch"](["Max arrived."], 0)
+        self.assertIn("Max", self.sent_payload()["messages"][0]["content"])
+        self.scope["_live_translator_append_cache"].assert_not_called()
+        self.assertNotIn("Max arrived.", self.scope["_live_translator_runtime_cache"])
+        self.assertEqual(self.scope["_live_translator_missing_names"]("Maximum", "最大"), [])
+
+    def test_union_font_and_existing_mapping(self):
+        self.scope["_live_translator_game_rules"] = {"keep_fonts": ["Paraluman_baybayin_font-Rg-edit.ttf"]}
+        self.assertFalse(self.scope["_live_translator_should_replace_font"]("fonts/Paraluman_baybayin_font-Rg-edit.ttf"))
 
     def test_invalid_translations_are_rejected(self):
         for payload in ({"translations": [None]}, {"translations": [123]},

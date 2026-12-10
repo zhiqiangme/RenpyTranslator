@@ -1,7 +1,7 @@
 # 仅由管理器在 Camp Buddy Scoutmaster Season 专属模式安装。
 # 收拢该游戏专属的字体/样式、存档元数据钩子、旧版聊天记录滚动补丁与确认屏幕。
 
-init 1000 python:
+init 999 python:
     # 1. 注册 Camp Buddy 专属字体替换与自定义界面样式（确保大小写路径与独立样式可靠命中）。
     if "_live_translator_register_font_replacements" in globals():
         _live_translator_register_font_replacements([

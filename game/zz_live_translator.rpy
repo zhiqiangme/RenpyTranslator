@@ -234,6 +234,8 @@ init 999 python:
                         translation = _live_translator_to_text(
                             record["translation"]
                         )
+                        if _live_translator_missing_names(source, translation):
+                            continue
                         if runtime and _live_translator_is_echo(source, translation):
                             continue
                         target_cache[source] = translation
@@ -329,15 +331,27 @@ init 999 python:
         )
     )
     _live_translator_protected_names = set()
-    for configured_name in _live_translator_config.get(
-        "protected_names", []
-    ):
+    _live_translator_all_names = sorted(set(_live_translator_config.get("protected_names", []) + _live_translator_config.get("pack_protected_names", [])))
+    for configured_name in _live_translator_all_names:
         normalized_name = _live_translator_name_punctuation_pattern.sub(
             u"",
             _live_translator_to_text(configured_name)
         ).lower()
         if normalized_name:
             _live_translator_protected_names.add(normalized_name)
+    # 名单来自游戏包。ASCII 单词边界也能匹配夹在中文之间的原名。
+    _live_translator_name_matchers = []
+    for _lt_name in _live_translator_all_names:
+        _lt_name = _live_translator_to_text(_lt_name).strip()
+        if _lt_name:
+            _live_translator_name_matchers.append((_lt_name, _live_translator_re_module.compile(
+                u"(?<![A-Za-z0-9])" + _live_translator_re_module.escape(_lt_name)
+                + u"(?![A-Za-z0-9])", _live_translator_re_module.IGNORECASE)))
+
+    def _live_translator_missing_names(source, translation):
+        return [name for name, pattern in _live_translator_name_matchers
+                if pattern.search(source) and not pattern.search(translation)]
+
     _live_translator_skip_patterns = []
     for configured_pattern in _live_translator_config.get(
         "skip_patterns", []
@@ -444,9 +458,11 @@ init 999 python:
     ))
 
     # 通用输入屏幕集合与存档元数据判断钩子；默认涵盖 Ren'Py 标准 input 屏幕，
-    # 各游戏专属脚本可在 init 1000 python 中按需注册额外屏幕或检查函数。
+    # 各游戏专属脚本可在 init 999 python 中按需注册额外屏幕或检查函数。
     _live_translator_input_screen_names = _live_translator_plain_set([u"input"])
     _live_translator_save_metadata_checkers = []
+    _live_translator_game_rules = _live_translator_config.get("game_compatibility") or {}
+    _live_translator_input_screen_names.update(_live_translator_game_rules.get("input_screens", ()))
 
     def _live_translator_is_save_metadata(source):
         stripped = source.strip()
@@ -464,6 +480,11 @@ init 999 python:
                 return True
         except Exception:
             pass
+
+        for field in _live_translator_game_rules.get("persistent_name_lists", ()):
+            values = getattr(persistent, field, None)
+            if isinstance(values, (_live_translator_builtins_module.list, _live_translator_builtins_module.tuple, _live_translator_plain_set)) and stripped in values:
+                return True
 
         # 游戏专属脚本注册的存档元数据判定（如自定义 persistent 存档名列表）。
         for checker in _live_translator_save_metadata_checkers:
@@ -680,6 +701,42 @@ init 999 python:
         return host in (u"127.0.0.1", u"localhost", u"::1", u"[::1]")
 
     def _live_translator_post(requests, url, is_loopback, **kwargs):
+        if requests is None:
+            # 部分 Ren'Py 7 游戏只分发 Python 2 的标准库。
+            try:
+                import urllib.request as http
+                from urllib.error import HTTPError, URLError
+            except ImportError:
+                import urllib2 as http
+                from urllib2 import HTTPError, URLError
+            import socket
+            class NoRedirect(http.HTTPRedirectHandler):
+                def redirect_request(self, *args):
+                    return None
+            handlers = [NoRedirect()]
+            if is_loopback:
+                handlers.append(http.ProxyHandler({}))
+            request = http.Request(url, data=kwargs["data"], headers=kwargs["headers"])
+            try:
+                stream = http.build_opener(*handlers).open(request, timeout=kwargs["timeout"])
+            except HTTPError as error:
+                stream = error
+            except (URLError, socket.timeout) as error:
+                raise _LiveTranslatorTemporaryError(_live_translator_error_text(error))
+            try:
+                body = stream.read().decode("utf-8", "replace")
+                status = stream.getcode()
+            finally:
+                stream.close()
+            class Reply(object):
+                status_code = status
+                text = body
+                def json(self):
+                    return _live_translator_json_module.loads(self.text)
+                def raise_for_status(self):
+                    if self.status_code >= 400:
+                        raise RuntimeError("HTTP %s" % self.status_code)
+            return Reply()
         if not is_loopback:
             return requests.post(url, **kwargs)
         # proxies 中的 http/https 空值仍可能回退到 ALL_PROXY。
@@ -715,7 +772,10 @@ init 999 python:
         if not url:
             return
         try:
-            import requests
+            try:
+                import requests
+            except ImportError:
+                requests = None
             pid = _live_translator_os_module.getpid()
             _live_translator_post(
                 requests,
@@ -956,7 +1016,7 @@ init 999 python:
         try:
             import requests
         except ImportError:
-            raise RuntimeError(u"游戏环境缺少 requests 模块")
+            requests = None
 
         model = _live_translator_config.get("model", "")
         api_key = _live_translator_api_key()
@@ -985,6 +1045,11 @@ init 999 python:
             system_prompt = (
                 system_prompt + u" " + _live_translator_name_prompt_rule
             ).strip()
+
+        mentioned = [name for name, pattern in _live_translator_name_matchers
+                     if any(pattern.search(source) for source in sources)]
+        if mentioned:
+            system_prompt += u"\n本批原文中必须保留的人名：" + u"、".join(mentioned)
 
         thinking_enabled = bool(
             _live_translator_config.get("thinking_enabled", False)
@@ -1059,8 +1124,10 @@ init 999 python:
                 is_loopback,
                 **post_kwargs
             )
-        except (requests.exceptions.Timeout, requests.exceptions.ConnectionError) as error:
-            raise _LiveTranslatorTemporaryError(_live_translator_error_text(error))
+        except Exception as error:
+            if requests is not None and isinstance(error, (requests.exceptions.Timeout, requests.exceptions.ConnectionError)):
+                raise _LiveTranslatorTemporaryError(_live_translator_error_text(error))
+            raise
         status_code = getattr(response, "status_code", None)
         if (
             isinstance(status_code, int)
@@ -1101,8 +1168,37 @@ init 999 python:
             normalized.append(normalized_translation)
         return normalized
 
+    # 旧引擎没有主线程调度接口，交给 overlay 定时器在 UI 线程合并刷新。
+    _live_translator_legacy_dispatch = not callable(getattr(renpy, "invoke_in_main_thread", None))
+    _live_translator_deferred_sources = _live_translator_plain_set()
+    _live_translator_refresh_pending = False
+
+    def _live_translator_schedule_refresh(sources=None):
+        global _live_translator_refresh_pending
+        if getattr(renpy, "is_init_phase", lambda: False)():
+            return
+        if not _live_translator_legacy_dispatch:
+            if sources is None:
+                renpy.invoke_in_main_thread(renpy.restart_interaction)
+            else:
+                renpy.invoke_in_main_thread(_live_translator_refresh, sources)
+            return
+        with _live_translator_lock:
+            _live_translator_refresh_pending = True
+            _live_translator_deferred_sources.update(sources or ())
+
+    def _live_translator_drain_refresh():
+        global _live_translator_refresh_pending
+        with _live_translator_lock:
+            if not _live_translator_refresh_pending:
+                return
+            parts = tuple(_live_translator_deferred_sources)
+            _live_translator_deferred_sources.clear()
+            _live_translator_refresh_pending = False
+        _live_translator_refresh(parts or None)
+
     def _live_translator_refresh(sources=None):
-        if renpy.is_init_phase():
+        if getattr(renpy, "is_init_phase", lambda: False)():
             return
 
         def invalidate(widget):
@@ -1127,6 +1223,10 @@ init 999 python:
     def _live_translator_finish_batch(sources, translations):
         with _live_translator_lock:
             for source, translation in zip(sources, translations):
+                if _live_translator_missing_names(source, translation):
+                    _live_translator_isolated.add(source)
+                    _live_translator_fail_batch([source], _LiveTranslatorContentError(u"译文未保留原文中的角色姓名"))
+                    continue
                 if _live_translator_is_echo(source, translation):
                     # translations 已按位置校验，其他成功句可以直接交付。
                     _live_translator_isolated.add(source)
@@ -1275,8 +1375,8 @@ init 999 python:
                     or _live_translator_state.get("hud_visible", False)
                 )
             if still_waiting:
-                if need_hud_refresh and not renpy.is_init_phase():
-                    renpy.invoke_in_main_thread(renpy.restart_interaction)
+                if need_hud_refresh:
+                    _live_translator_schedule_refresh()
                 return
         else:
             with _live_translator_lock:
@@ -1286,8 +1386,7 @@ init 999 python:
                     _live_translator_pending.difference_update(batch)
                     return
                 _live_translator_finish_batch(batch, translations)
-        if not renpy.is_init_phase():
-            renpy.invoke_in_main_thread(_live_translator_refresh, batch)
+        _live_translator_schedule_refresh(batch)
 
     def _live_translator_enqueue(source):
         with _live_translator_lock:
@@ -1390,6 +1489,10 @@ init 999 python:
                 translated_parts.append(part)
                 continue
 
+            manual = _live_translator_lookup_pretranslated(part)
+            if manual is not None:
+                translated_parts.append(manual)
+                continue
             if not _live_translator_should_translate(part):
                 translated_parts.append(part)
                 continue
@@ -1425,6 +1528,9 @@ init 999 python:
         if not _live_translator_config.get("enabled", True):
             return original_value
         source = _live_translator_to_text(original_value)
+        manual = _live_translator_lookup_pretranslated(source)
+        if manual is not None:
+            return manual
         local_weekday = _live_translator_local_weekday_translation(source)
         if local_weekday is not None:
             return local_weekday
@@ -1463,6 +1569,12 @@ init 999 python:
             return original_value
 
         source = _live_translator_to_text(original_value)
+        # 存档描述或输入片段即使碰巧等于某条预译文，也应保持玩家输入。
+        if _live_translator_is_save_metadata(source):
+            return original_value
+        manual = _live_translator_lookup_pretranslated(source)
+        if manual is not None:
+            return manual
         local_weekday = _live_translator_local_weekday_translation(source)
         if local_weekday is not None:
             return local_weekday
@@ -1479,13 +1591,6 @@ init 999 python:
         if not _live_translator_should_translate(source):
             return original_value
 
-        if _live_translator_is_save_metadata(source):
-            pretranslated_text = (
-                _live_translator_lookup_pretranslated(source)
-            )
-            if pretranslated_text is not None:
-                return pretranslated_text
-            return original_value
 
         cached_translation = _live_translator_lookup(source)
         if cached_translation is not None:
@@ -1642,6 +1747,9 @@ init 999 python:
             return False
         if _live_translator_cjk_font_pattern.search(norm):
             return False
+        for keep in _live_translator_game_rules.get("keep_fonts", ()):
+            if lower == keep.lower() or lower.rsplit(u"/", 1)[-1] == keep.lower():
+                return False
         for keep_pattern in _live_translator_config.get("font_keep_patterns", []):
             try:
                 if _live_translator_re_module.search(keep_pattern, norm):
@@ -1659,9 +1767,8 @@ init 999 python:
                 continue
             for bold in (False, True):
                 for italics in (False, True):
-                    config.font_replacement_map[
-                        (source_font, bold, italics)
-                    ] = (resolved, bold, italics)
+                    config.font_replacement_map.setdefault(
+                        (source_font, bold, italics), (resolved, bold, italics))
 
     def _live_translator_register_style_fonts(style_names, target_font=None):
         resolved = target_font or _live_translator_font_path("")
@@ -1807,9 +1914,13 @@ init 999 python:
 screen live_translator_hotkeys():
     zorder 200
     style_prefix "empty"
-    key "K_F9" action Function(_live_translator_toggle)
-    key "K_F10" action Function(_live_translator_toggle_hud)
+    if _live_translator_legacy_dispatch:
+        timer 0.25 repeat True action _live_translator_drain_refresh
+    key _live_translator_config.get("toggle_key", "K_F9") action Function(_live_translator_toggle)
+    key _live_translator_config.get("hud_key", "K_F10") action Function(_live_translator_toggle_hud)
 
+    $ _lt_toggle_label = _live_translator_config.get("toggle_key", "K_F9").replace("K_", "")
+    $ _lt_hud_label = _live_translator_config.get("hud_key", "K_F10").replace("K_", "")
     $ _lt_hud_open = _live_translator_state.get("hud_visible", False)
     $ _lt_hud_font = _live_translator_hud_font_path()
 
@@ -1842,14 +1953,14 @@ screen live_translator_hotkeys():
                             xpadding 8
                             ypadding 3
                             action Function(_live_translator_toggle)
-                            text (u"关闭 F9" if _lt_snap["enabled"] else u"开启 F9") font _lt_hud_font size 12 color "#d1d5db"
+                            text ((u"关闭 " if _lt_snap["enabled"] else u"开启 ") + _lt_toggle_label) font _lt_hud_font size 12 color "#d1d5db"
                         button:
                             background Solid("#262b38")
                             hover_background Solid("#343b4d")
                             xpadding 8
                             ypadding 3
                             action Function(_live_translator_toggle_hud)
-                            text u"收起 F10" font _lt_hud_font size 12 color "#d1d5db"
+                            text (u"收起 " + _lt_hud_label) font _lt_hud_font size 12 color "#d1d5db"
 
                 text (u"模型：" + _lt_snap["model"]) font _lt_hud_font size 13 color "#cbd5e1"
                 text (u"预翻译 %d 条 · 缓存 %d 条 · 请求 %d 次" % (_lt_snap["pretranslated"], _lt_snap["cached"], _lt_snap["requests"])) font _lt_hud_font size 13 color "#e2e8f0"
@@ -1865,7 +1976,7 @@ screen live_translator_hotkeys():
                         ypadding 8
                         text (u"最近诊断：" + _lt_snap["detail"]) font _lt_hud_font size 12 color "#fca5a5"
 
-                text u"提示：F9 切换实时翻译 · F10 显示或隐藏此面板" font _lt_hud_font size 11 color "#94a3b8"
+                text (u"%s 切换实时翻译 · %s 显示或隐藏此面板" % (_lt_toggle_label, _lt_hud_label)) font _lt_hud_font size 11 color "#94a3b8"
     elif _live_translator_config.get("enabled", True) and len(_live_translator_pending) > 0:
         button:
             xalign 0.985

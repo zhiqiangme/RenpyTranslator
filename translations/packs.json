@@ -25,6 +25,28 @@
           "Camp Buddy SM",
           "Scoutmaster Season"
         ]
+      },
+      "extraction": {
+        "text_lists": [
+          "details_info",
+          "success_msg"
+        ],
+        "text_screens": [
+          "yoshi_says",
+          "hyunjin_says"
+        ],
+        "reaction_prefixes": [
+          "text_reactions_"
+        ],
+        "priority_prefixes": ["day"],
+        "priority_scripts": [
+          "day1.rpy",
+          "day2.rpy",
+          "day3.rpy",
+          "day4.rpy",
+          "day5.rpy",
+          "day6.rpy"
+        ]
       }
     },
     {
@@ -45,6 +67,20 @@
         ],
         "name_phrases": [
           "Union Max"
+        ]
+      },
+      "runtime": {
+        "keep_fonts": [
+          "Paraluman_baybayin_font-Rg-edit.ttf",
+          "ParalumanBaybayinFontRegular-3zEPz.ttf",
+          "NotoSansTagalog-Regular.ttf",
+          "SansSerifCollection.ttf"
+        ],
+        "input_screens": [
+          "rename"
+        ],
+        "persistent_name_lists": [
+          "save_names"
         ]
       }
     }
