@@ -34,7 +34,7 @@ def load_functions():
         "_live_translator_toggle", "_live_translator_escape_renpy_text", "_live_translator_status_snapshot",
         "_live_translator_show_status", "_live_translator_toggle_hud", "_live_translator_process_batch",
         "_live_translator_finish_batch", "_LiveTranslatorContentError",
-        "_live_translator_accepts_end_animation", "_live_translator_uses_anthropic",
+        "_live_translator_uses_anthropic",
         "_live_translator_anthropic_payload", "_live_translator_anthropic_text",
         "_live_translator_endpoint", "_live_translator_sanitize_error_detail",
         "_live_translator_is_content_block", "_live_translator_extract_api_error",
@@ -43,14 +43,21 @@ def load_functions():
         "_LiveTranslatorRefusal", "_LiveTranslatorEcho", "_LiveTranslatorTemporaryError",
         "_live_translator_replace_text", "_live_translator_refresh", "_live_translator_lookup",
         "_live_translator_font_path", "_live_translator_hud_font_path",
+        "_live_translator_should_replace_font", "_live_translator_discover_game_fonts",
+        "_live_translator_local_save_slot_translation", "_live_translator_is_save_metadata",
     }
     constants = {
+        "_live_translator_default_config",
         "_live_translator_thinking_hosts", "_live_translator_thinking_host_suffixes",
         "_live_translator_host_pattern", "_live_translator_english_pattern", "_live_translator_chinese_pattern",
         "_live_translator_name_punctuation_pattern", "_live_translator_text_tag_pattern",
         "_live_translator_anthropic_host", "_live_translator_anthropic_version",
         "_live_translator_translation_schema", "_live_translator_content_block_markers",
         "_live_translator_exit_notified",
+        "_live_translator_weekday_re", "_live_translator_month_re",
+        "_live_translator_save_date_pattern", "_live_translator_save_slot_pattern",
+        "_live_translator_icon_font_pattern", "_live_translator_cjk_font_pattern",
+        "_live_translator_input_screen_names", "_live_translator_save_metadata_checkers",
     }
 
     def wanted(node):
@@ -128,9 +135,28 @@ class CacheTests(unittest.TestCase):
         self.assertEqual(cache, {"Hello!": ("Hello!", "您好")})
 
 
+def load_camp_buddy_functions():
+    source = (Path(__file__).resolve().parents[1] / "game/zz_live_translator_camp_buddy.rpy").read_text(encoding="utf-8")
+    block = source.split("init 1000 python:\n", 1)[1].split("\n# 游戏原确认屏幕", 1)[0]
+    tree = ast.parse(textwrap.dedent(block))
+    names = {
+        "_live_translator_accepts_end_animation",
+        "_live_translator_cb_is_saved_custom_name",
+    }
+    selected = ast.Module(
+        body=[node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name in names],
+        type_ignores=[],
+    )
+    scope = {
+        "_live_translator_to_text": lambda v: v if isinstance(v, str) else str(v),
+    }
+    exec(compile(selected, "zz_live_translator_camp_buddy.rpy", "exec"), scope)
+    return scope
+
+
 class ReadbackPatchTests(unittest.TestCase):
     def test_signature_check_only_flags_incompatible_change(self):
-        accepts = load_functions()["_live_translator_accepts_end_animation"]
+        accepts = load_camp_buddy_functions()["_live_translator_accepts_end_animation"]
         def legacy(self, value):
             pass
         def modern(self, value, end_animation=True):
@@ -140,6 +166,79 @@ class ReadbackPatchTests(unittest.TestCase):
         self.assertFalse(accepts(legacy))
         self.assertTrue(accepts(modern))
         self.assertTrue(accepts(flexible))
+
+    def test_generic_mod_defaults_font_discovery_and_save_metadata(self):
+        scope = load_functions()
+        self.assertEqual(scope["_live_translator_default_config"]["protected_names"], [])
+
+        scope["_live_translator_config"] = {"font_keep_patterns": [r"custom_symbol"]}
+        should_replace = scope["_live_translator_should_replace_font"]
+        for english_font in (
+            "Fonts/EnterCommand.ttf",
+            "fonts/Montserrat-Regular.ttf",
+            "fonts/ScriptFont.ttf",
+            "fonts/Sketch.otf",
+            "gui/font/ArchitectsDaughter.ttf",
+        ):
+            with self.subTest(replace=english_font):
+                self.assertTrue(should_replace(english_font, "C:/Windows/Fonts/msyh.ttc"))
+
+        for kept_font in (
+            "DejaVuSans.ttf",
+            "live_translator/fonts/myfont.ttf",
+            "fonts/controller_icons.ttf",
+            "fonts/fontawesome-webfont.ttf",
+            "gui/gamepad_prompts.otf",
+            "fonts/NotoSansSC-Regular.otf",
+            "fonts/SourceHanSansCN-Bold.otf",
+            "fonts/HarmonyOS_Sans_SC.ttf",
+            "fonts/custom_symbol_pack.ttf",
+            "fonts/Target.ttf",
+        ):
+            with self.subTest(keep=kept_font):
+                self.assertFalse(should_replace(kept_font, "fonts/Target.ttf"))
+
+        scope["renpy"] = SimpleNamespace(
+            list_files=lambda: [
+                "fonts/Body.ttf",
+                "fonts/controller_icons.ttf",
+                "images/bg.png",
+            ],
+            style=SimpleNamespace(
+                styles={
+                    "custom_box": SimpleNamespace(font="Fonts/Body.ttf"),
+                    "icon_btn": SimpleNamespace(font="fonts/gamepad_icons.ttf"),
+                }
+            ),
+            get_screen=lambda name: object() if name == "input" else None,
+        )
+        scope["_live_translator_config"]["font_replacements"] = ["fonts/Forced.ttf"]
+        discovered = scope["_live_translator_discover_game_fonts"]("C:/Windows/Fonts/msyh.ttc")
+        self.assertEqual(discovered, ["fonts/Body.ttf", "Fonts/Body.ttf", "fonts/Forced.ttf"])
+
+        slot_tr = scope["_live_translator_local_save_slot_translation"]
+        self.assertEqual(slot_tr("Save Slot 12"), "存档位 12")
+        self.assertEqual(slot_tr("Slot 3"), "存档位 3")
+        self.assertEqual(slot_tr("Save Slot"), "存档位")
+        self.assertIsNone(slot_tr("Slot Machine"))
+
+        is_meta = scope["_live_translator_is_save_metadata"]
+        self.assertTrue(is_meta("Monday, January 05 2026, 14:30"))
+        self.assertTrue(is_meta("Mon, Jan 5, 2026 2:30 PM"))
+        self.assertTrue(is_meta("05 Jan 2026, 14:30:09"))
+        self.assertTrue(is_meta("Typing fragment"))
+
+        scope["renpy"].get_screen = lambda name: None
+        scope["save_name"] = "Chapter 2 - Beach"
+        self.assertTrue(is_meta("Chapter 2 - Beach"))
+        self.assertFalse(is_meta("Normal dialogue line."))
+
+        cb_scope = load_camp_buddy_functions()
+        cb_scope["persistent"] = SimpleNamespace(save_name=["My Custom Save"])
+        scope["_live_translator_save_metadata_checkers"].append(
+            cb_scope["_live_translator_cb_is_saved_custom_name"]
+        )
+        self.assertTrue(is_meta("My Custom Save"))
 
 
 class RuntimeTests(unittest.TestCase):

@@ -1,4 +1,4 @@
-# Ren'Py 7.8 / Python 2.7 实时翻译模组。
+# Ren'Py 7 / 8 通用实时翻译模组（兼容 Python 2.7 / 3.x）。
 # 所有网络请求都在后台线程执行，避免阻塞游戏渲染。
 
 init 999 python:
@@ -71,14 +71,7 @@ init 999 python:
             "只返回严格 JSON 对象，格式为 {\"translations\":[\"译文1\",\"译文2\"]}，"
             "数组长度和顺序必须与输入一致。"
         ),
-        "protected_names": [
-            "Aiden", "Andre", "Darius", "Emilia", "Emillia", "Goro", "Hiro",
-            "Hunter", "Hyunjin", "Justin", "Keitaro", "Lloyd", "Naoto",
-            "Natsumi", "Reimond", "Taiga", "Vera", "William", "Yoichi",
-            "Yoshinori", "Yuri", "Yoshi", "Jin", "Dar", "Sirius",
-            "Najjar", "Nagira", "Nomoru", "Yoshinori Nagira",
-            "Yuri Nomoru"
-        ],
+        "protected_names": [],
         "skip_patterns": [
             "^https?://",
             "^[A-Za-z]:[\\\\/]",
@@ -285,14 +278,25 @@ init 999 python:
     _live_translator_chinese_pattern = _live_translator_re_module.compile(
         u"[\u3400-\u9fff]"
     )
+    _live_translator_weekday_re = (
+        r"(?:Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday|"
+        r"Mon|Tue|Wed|Thu|Fri|Sat|Sun)"
+    )
+    _live_translator_month_re = (
+        r"(?:January|February|March|April|May|June|July|August|"
+        r"September|October|November|December|"
+        r"Jan|Feb|Mar|Apr|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec)"
+    )
+    # 覆盖 Ren'Py 常见英文存档时间戳（完整/缩写星期与月份、月在前或在后、可选秒与 AM/PM）。
     _live_translator_save_date_pattern = _live_translator_re_module.compile(
-        r"^(?:(?:Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday),"
-        r"\s+)?(?:January|February|March|April|May|June|July|August|"
-        r"September|October|November|December)\s+\d{1,2}\s+\d{4},?"
-        r"\s+\d{1,2}:\d{2}$"
+        r"^(?:" + _live_translator_weekday_re + r",?\s+)?"
+        r"(?:" + _live_translator_month_re + r"\.?\s+\d{1,2},?\s+\d{4}"
+        r"|\d{1,2}\s+" + _live_translator_month_re + r"\.?,?\s+\d{4})"
+        r",?\s+\d{1,2}:\d{2}(?::\d{2})?(?:\s*[AP]M)?$",
+        _live_translator_re_module.IGNORECASE
     )
     _live_translator_save_slot_pattern = _live_translator_re_module.compile(
-        r"^Save Slot(?:\s+([1-9]\d{0,2}))?\s*$"
+        r"^(?:Save\s+Slot(?:\s+([1-9]\d{0,2}))?|Slot\s+([1-9]\d{0,2}))\s*$"
     )
     _live_translator_weekday_pattern = _live_translator_re_module.compile(
         r"^(Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday)"
@@ -360,7 +364,7 @@ init 999 python:
         slot_match = _live_translator_save_slot_pattern.match(source)
         if slot_match is None:
             return None
-        slot_number = slot_match.group(1)
+        slot_number = slot_match.group(1) or slot_match.group(2)
         if slot_number:
             return u"存档位 %s" % slot_number
         return u"存档位"
@@ -439,31 +443,43 @@ init 999 python:
         _live_translator_pretranslated_count, _live_translator_runtime_cache_count
     ))
 
+    # 通用输入屏幕集合与存档元数据判断钩子；默认涵盖 Ren'Py 标准 input 屏幕，
+    # 各游戏专属脚本可在 init 1000 python 中按需注册额外屏幕或检查函数。
+    _live_translator_input_screen_names = _live_translator_plain_set([u"input"])
+    _live_translator_save_metadata_checkers = []
+
     def _live_translator_is_save_metadata(source):
         stripped = source.strip()
         if _live_translator_save_date_pattern.match(stripped):
             return True
-        # 已保存的自定义名称只用于辨识存档，不属于待翻译文案。
-        try:
-            for save_name in getattr(persistent, "save_name", []):
-                if (
-                    save_name
-                    and stripped
-                    == _live_translator_to_text(save_name).strip()
-                ):
-                    return True
-        except Exception:
-            pass
 
-        # 重命名时 Input 会把光标两侧文本片段送入 replace_text。
+        # 标准 Ren'Py 通过 store.save_name 保存当前存档描述；该动态名称不送往实时 API。
         try:
+            current_save_name = globals().get("save_name")
             if (
-                renpy.get_screen("save_name") is not None
-                or renpy.get_screen("load_name") is not None
+                isinstance(current_save_name, (_live_translator_text_type, str))
+                and current_save_name
+                and stripped == _live_translator_to_text(current_save_name).strip()
             ):
                 return True
         except Exception:
             pass
+
+        # 游戏专属脚本注册的存档元数据判定（如自定义 persistent 存档名列表）。
+        for checker in _live_translator_save_metadata_checkers:
+            try:
+                if checker(stripped):
+                    return True
+            except Exception:
+                continue
+
+        # 文本输入屏幕打开时 Input 控件会把光标两侧片段送入 replace_text，避免触发实时请求。
+        for screen_name in _live_translator_input_screen_names:
+            try:
+                if renpy.get_screen(screen_name) is not None:
+                    return True
+            except Exception:
+                continue
         return False
 
     def _live_translator_decrypt_api_key(encrypted_text):
@@ -1591,6 +1607,114 @@ init 999 python:
             _live_translator_state["hud_visible"] = not _live_translator_state.get("hud_visible", False)
         # 所有入口都使用 Function，动作完成后引擎会刷新屏幕。
 
+    # 排除图标/手柄按键/表情字体，避免替换后把 UI 符号或手柄提示渲染成方块。
+    _live_translator_icon_font_pattern = _live_translator_re_module.compile(
+        r"(?:icon|glyph|symbol|emoji|awesome|icomoon|controller|gamepad|"
+        r"prompt|dingbat|wingding|webding|keycap|marlett|feather|"
+        r"bootstrap|remixicon|lucide|codicon|octicons|entypo|foundation)",
+        _live_translator_re_module.IGNORECASE
+    )
+    # 排除游戏自带的中/日/韩字体；两字母后缀（sc/tc/cn）严格要求分隔符边界，避免误伤 Script/Sketch 等英文字体。
+    _live_translator_cjk_font_pattern = _live_translator_re_module.compile(
+        r"(?:^|[/\\._\-\s])(?:cjk|hans|hant|sc|tc|cn)(?:[/\\._\-\s]|$)|"
+        r"(?:notosans(?:cjk|sc|tc|jp|kr)|notoserif(?:cjk|sc|tc|jp|kr)|"
+        r"sourcehan|harmonyos|pingfang|yahei|simsun|simhei|simkai|msyh|msjh|"
+        r"wenquanyi|wqy|sarasa|kaiti|fangsong|dengxian|alibaba|meiryo|"
+        r"yugothic|yumincho)",
+        _live_translator_re_module.IGNORECASE
+    )
+
+    def _live_translator_should_replace_font(font_ref, target_font=u""):
+        if not isinstance(font_ref, (_live_translator_text_type, str)):
+            return False
+        norm = _live_translator_to_text(font_ref).strip().replace(u"\\", u"/")
+        if not norm:
+            return False
+        lower = norm.lower()
+        if not (lower.endswith(u".ttf") or lower.endswith(u".otf") or lower.endswith(u".ttc")):
+            return False
+        if lower == u"dejavusans.ttf" or lower.startswith(u"live_translator/"):
+            return False
+        target_norm = _live_translator_to_text(target_font or u"").strip().replace(u"\\", u"/").lower()
+        if target_norm and lower == target_norm:
+            return False
+        if _live_translator_icon_font_pattern.search(norm):
+            return False
+        if _live_translator_cjk_font_pattern.search(norm):
+            return False
+        for keep_pattern in _live_translator_config.get("font_keep_patterns", []):
+            try:
+                if _live_translator_re_module.search(keep_pattern, norm):
+                    return False
+            except Exception:
+                continue
+        return True
+
+    def _live_translator_register_font_replacements(font_names, target_font=None):
+        resolved = target_font or _live_translator_font_path("")
+        if not resolved:
+            return
+        for source_font in font_names:
+            if not source_font:
+                continue
+            for bold in (False, True):
+                for italics in (False, True):
+                    config.font_replacement_map[
+                        (source_font, bold, italics)
+                    ] = (resolved, bold, italics)
+
+    def _live_translator_register_style_fonts(style_names, target_font=None):
+        resolved = target_font or _live_translator_font_path("")
+        if not resolved:
+            return
+        for style_name in style_names:
+            try:
+                getattr(style, style_name).font = resolved
+            except Exception:
+                continue
+
+    def _live_translator_discover_game_fonts(target_font):
+        discovered = []
+        seen = _live_translator_plain_set()
+
+        def add_candidate(raw_font):
+            if not _live_translator_should_replace_font(raw_font, target_font):
+                return
+            key = _live_translator_to_text(raw_font).strip()
+            if key and key not in seen:
+                seen.add(key)
+                discovered.append(key)
+
+        # 1. 自动发现游戏内（含 RPA 封包内）的所有非图标/非 CJK 字体文件。
+        try:
+            for rel_path in renpy.list_files():
+                add_candidate(rel_path)
+        except Exception:
+            pass
+
+        # 2. 扫描游戏已定义样式上的字体引用，补齐大小写差异或直接引用的英文字体名。
+        try:
+            style_map = getattr(renpy.style, "styles", None)
+            if hasattr(style_map, "values"):
+                for style_obj in style_map.values():
+                    try:
+                        font_val = getattr(style_obj, "font", None)
+                    except Exception:
+                        continue
+                    add_candidate(font_val)
+        except Exception:
+            pass
+
+        # 3. 支持用户在 config.json 的 font_replacements 中显式补充待替换字体路径。
+        for configured_font in _live_translator_config.get("font_replacements", []):
+            if isinstance(configured_font, (_live_translator_text_type, str)):
+                key = _live_translator_to_text(configured_font).strip()
+                if key and key not in seen:
+                    seen.add(key)
+                    discovered.append(key)
+
+        return discovered
+
     def _live_translator_apply_font():
         font_path = _live_translator_config.get("font", "")
         if (
@@ -1602,39 +1726,32 @@ init 999 python:
             )
             return
 
-        # 同时覆盖常见 GUI 变量和样式，兼容默认及多数定制界面。
-        try:
-            gui.text_font = font_path
-            gui.name_text_font = font_path
-            gui.interface_text_font = font_path
-        except Exception:
-            pass
+        # 同时覆盖常见 GUI 变量和通用样式，兼容 Ren'Py 默认及多数定制界面。
+        for gui_attr in (
+            "text_font",
+            "name_text_font",
+            "interface_text_font",
+            "system_font",
+        ):
+            try:
+                setattr(gui, gui_attr, font_path)
+            except Exception:
+                pass
 
-        # 字体替换在字形加载阶段生效，可覆盖屏幕中硬编码的英文字体，
+        # 字体替换在字形加载阶段生效，可覆盖任意游戏屏幕中硬编码的英文字体，
         # 不会像动态文本标签那样污染对话、存档名和截图正文。
-        replacement_fonts = [
-            "Fonts/EnterCommand.ttf",
-            "Fonts/Overspray.ttf",
-            "fonts/TT2020StyleE-Regular.ttf"
-        ]
-        for source_font in replacement_fonts:
-            for bold in (False, True):
-                for italics in (False, True):
-                    config.font_replacement_map[
-                        (source_font, bold, italics)
-                    ] = (font_path, bold, italics)
+        _live_translator_register_font_replacements(
+            _live_translator_discover_game_fonts(font_path),
+            font_path
+        )
 
         common_style_names = [
             "default",
             "say_dialogue",
             "say_label",
+            "say_thought",
             "input",
             "choice_button_text",
-            # Camp Buddy 的四块木牌选项使用独立样式和 Overspray 字体。
-            "choice_button_text1",
-            "choice_button_text2",
-            "choice_button_text3",
-            "choice_button_text4",
             "button_text",
             "label_text",
             "interface_text",
@@ -1645,68 +1762,23 @@ init 999 python:
             "help_button_text",
             "quick_button_text",
             "slot_button_text",
+            "slot_time_text",
+            "slot_name_text",
             "notify_text",
-            # Camp Buddy 的确认框正文使用独立字体样式。
-            "text_confirm",
-            # Camp Buddy 的聊天记录使用独立样式，默认 Halogen 字体不含中文字形。
-            "readback_text",
-            "readback_button_text"
+            "confirm_prompt_text",
+            "history_text",
+            "history_name_text",
+            "nvl_dialogue",
+            "nvl_label",
+            "nvl_button_text",
+            "check_button_text",
+            "radio_button_text",
+            "about_text",
+            "help_text",
         ]
-        for style_name in common_style_names:
-            try:
-                getattr(style, style_name).font = font_path
-            except Exception:
-                continue
-
-    def _live_translator_readback_adjustment_change(
-        self, value, *args, **kwargs
-    ):
-        # 游戏旧版聊天记录没有接收 Ren'Py 7.8 惯性滚动新增的 end_animation 参数。
-        return renpy.display.behavior.Adjustment.change(
-            self, value, *args, **kwargs
-        )
-
-    def _live_translator_accepts_end_animation(function):
-        import inspect
-        try:
-            get_spec = inspect.getfullargspec
-        except AttributeError:
-            get_spec = inspect.getargspec
-        spec = get_spec(function)
-        # 下标 2 在两种实现中都是 **kwargs 参数名。
-        return "end_animation" in spec[0] or spec[2] is not None
-
-    def _live_translator_patch_readback_adjustment():
-        # 通用模组对所有游戏生效：只在游戏自定义的 change 不兼容新参数、必然报错时
-        # 才替换；无该类、非 Adjustment 子类或已兼容的游戏保持原样。
-        readback_adjustment_class = globals().get("NewAdj")
-        if readback_adjustment_class is None:
-            return
-        try:
-            if not issubclass(
-                readback_adjustment_class,
-                renpy.display.behavior.Adjustment
-            ):
-                return
-        except TypeError:
-            return
-        try:
-            if _live_translator_accepts_end_animation(
-                getattr(readback_adjustment_class, "change")
-            ):
-                return
-        except Exception:
-            # 无法检查签名时沿用原补丁行为，保证 Camp Buddy 聊天记录不会因此崩溃。
-            pass
-        readback_adjustment_class.change = (
-            _live_translator_readback_adjustment_change
-        )
-        _live_translator_log(
-            "LiveTranslator: patched readback adjustment for Ren'Py 7.8"
-        )
+        _live_translator_register_style_fonts(common_style_names, font_path)
 
     _live_translator_apply_font()
-    _live_translator_patch_readback_adjustment()
     config.say_menu_text_filter = _live_translator_replace_say_menu_text
     config.replace_text = _live_translator_replace_text
 
