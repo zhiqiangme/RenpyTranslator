@@ -1,87 +1,21 @@
-param(
-    [string]$SourceDirectory = (Join-Path $PSScriptRoot "..\translations\camp-buddy-scoutmaster")
+﻿param(
+    [string]$Pack = "",
+    [string]$SourceDirectory = ""
 )
 
 $ErrorActionPreference = "Stop"
+$repo = Split-Path -Parent $PSScriptRoot
 
-# 仅在同一条原文出现对应英文名时检查，避免把普通中文词误判为人名。
-$nameRules = @(
-    [pscustomobject]@{ Source = "Andre"; ChineseForms = @("安德烈") },
-    [pscustomobject]@{ Source = "Aiden"; ChineseForms = @("艾登") },
-    [pscustomobject]@{ Source = "Goro"; ChineseForms = @("五郎", "吾郎") },
-    [pscustomobject]@{ Source = "Yoshinori"; ChineseForms = @("吉野") },
-    [pscustomobject]@{ Source = "Yoshi"; SourceVariants = @("Yoshiii"); ChineseForms = @("吉野") },
-    [pscustomobject]@{ Source = "Yuri"; ChineseForms = @("尤里") },
-    [pscustomobject]@{ Source = "Lloyd"; ChineseForms = @("劳埃德", "勞埃德") },
-    [pscustomobject]@{ Source = "Darius"; ChineseForms = @("达里乌斯", "達里烏斯") },
-    [pscustomobject]@{ Source = "Dar"; ChineseForms = @("达尔", "達爾", "达里", "達里") },
-    [pscustomobject]@{ Source = "Hyunjin"; ChineseForms = @("贤真", "玄真", "賢真", "玄眞") },
-    [pscustomobject]@{ Source = "Jin"; ChineseForms = @("贤真", "玄真", "賢真", "玄眞") },
-    [pscustomobject]@{ Source = "Emilia"; ChineseForms = @("埃米莉亚", "埃米莉婭", "艾米莉亚", "艾米莉婭") },
-    [pscustomobject]@{ Source = "Yoichi"; ChineseForms = @("洋一") },
-    [pscustomobject]@{ Source = "Taiga"; ChineseForms = @("大河") },
-    [pscustomobject]@{ Source = "Keitaro"; ChineseForms = @("启太郎", "啟太郎", "圭太郎", "启太朗", "啟太朗", "圭太朗") },
-    [pscustomobject]@{ Source = "Hunter"; ChineseForms = @("亨特") },
-    [pscustomobject]@{ Source = "Hiro"; ChineseForms = @("弘", "浩") },
-    [pscustomobject]@{ Source = "Natsumi"; ChineseForms = @("夏美") },
-    [pscustomobject]@{ Source = "Naoto"; ChineseForms = @("直人") },
-    [pscustomobject]@{ Source = "Reimond"; ChineseForms = @("雷蒙德") },
-    [pscustomobject]@{ Source = "Justin"; ChineseForms = @("贾斯汀", "賈斯汀") },
-    [pscustomobject]@{ Source = "Vera"; ChineseForms = @("维拉", "維拉") },
-    [pscustomobject]@{ Source = "William"; ChineseForms = @("威廉") },
-    [pscustomobject]@{ Source = "Clermont"; ChineseForms = @("克莱蒙", "克萊蒙") },
-    [pscustomobject]@{ Source = "Nomoru"; ChineseForms = @("野室", "野村", "野邨") },
-    [pscustomobject]@{ Source = "Nagira"; ChineseForms = @("名良", "名罗", "名羅") },
-    [pscustomobject]@{ Source = "Sirius"; ChineseForms = @("西里乌斯", "西里厄斯", "西里烏斯", "西里厄斯") },
-    [pscustomobject]@{ Source = "Najjar"; ChineseForms = @("纳贾尔", "納賈爾") },
-    [pscustomobject]@{ Source = "Flynn"; ChineseForms = @("弗林") },
-    [pscustomobject]@{ Source = "Komarova"; ChineseForms = @("科马洛娃", "科馬洛娃") },
-    [pscustomobject]@{ Source = "Choi"; ChineseForms = @("崔") },
-    [pscustomobject]@{ Source = "Nagame"; ChineseForms = @("长目", "長目", "长雨", "長雨") },
-    [pscustomobject]@{ Source = "Akatora"; ChineseForms = @("赤虎") },
-    [pscustomobject]@{ Source = "Eduard"; ChineseForms = @("爱德华", "愛德華") },
-    [pscustomobject]@{ Source = "Lee"; ChineseForms = @("李") },
-    [pscustomobject]@{ Source = "Felix"; ChineseForms = @("菲利克斯", "費利克斯") },
-    [pscustomobject]@{ Source = "Seto"; ChineseForms = @("濑户", "瀨戶") },
-    [pscustomobject]@{ Source = "Dynamite"; ChineseForms = @("炸药", "炸藥") },
-    [pscustomobject]@{ Source = "Mr. Perfect"; ChineseForms = @("完美先生") },
-    [pscustomobject]@{ Source = "Twinkerbell"; ChineseForms = @("小仙男", "闪亮仙子", "閃亮仙子") },
-    [pscustomobject]@{ Source = "Torch-head"; SourceVariants = @("TORCH-HEAD"); ChineseForms = @("火炬头", "火炬頭") },
-    [pscustomobject]@{ Source = "Sourpuss"; ChineseForms = @("苦瓜脸", "苦瓜臉") },
-    [pscustomobject]@{ Source = "Smooth-Talker"; ChineseForms = @("花言巧语", "花言巧語") },
-    [pscustomobject]@{ Source = "Wolfboy"; ChineseForms = @("狼小子") },
-    [pscustomobject]@{ Source = "Pipsqueak"; ChineseForms = @("小不点", "小不點") },
-    [pscustomobject]@{ Source = "Willy Wanker"; ChineseForms = @("威利自慰家") },
-    [pscustomobject]@{ Source = "Sheriff Brokeback"; ChineseForms = @("断背山警长", "斷背山警長", "断背警长", "斷背警長") },
-    [pscustomobject]@{ Source = "Frogboy"; ChineseForms = @("青蛙小子") },
-    [pscustomobject]@{ Source = "Geezer"; ChineseForms = @("老头", "老頭") },
-    [pscustomobject]@{ Source = "Buttcheeks"; SourceVariants = @("BUTTCHEEKS"); ChineseForms = @("屁股蛋") },
-    [pscustomobject]@{ Source = "Mr. Future President"; ChineseForms = @("未来主席", "未來主席") },
-    [pscustomobject]@{ Source = "Gramps"; ChineseForms = @("老爷子", "老爺子", "爷爷", "爺爺", "老头", "老頭") }
-)
+function Test-SourceContainsName {
+    param(
+        [string]$Text,
+        [string[]]$Forms
+    )
 
-# 昵称不能擅自扩写为正式名字。
-$nameAliasRules = @(
-    [pscustomobject]@{ Source = "Yoshi"; SourceVariants = @("Yoshiii"); InvalidForms = @("Yoshinori") },
-    [pscustomobject]@{ Source = "Dar"; InvalidForms = @("Darius") }
-)
-
-# 原文出现全名时，译文必须保留完全相同的英文拼写、顺序和空格。
-$fullNameRules = @(
-    "Yoshinori Nagira",
-    "Goro Nomoru",
-    "Emilia Komarova",
-    "Lloyd Sirius",
-    "Darius Najjar",
-    "Hyunjin Choi",
-    "Yuri Nomoru"
-)
-
-function Test-SourceContainsName(
-    [string]$Text,
-    [string[]]$Forms
-) {
     foreach ($form in $Forms) {
+        if ([string]::IsNullOrWhiteSpace($form)) {
+            continue
+        }
         # 全大写台词中的名字也要检查，但不把普通的小写同形词当成人名。
         $candidateForms = @($form)
         $uppercaseForm = $form.ToUpperInvariant()
@@ -99,144 +33,251 @@ function Test-SourceContainsName(
     return $false
 }
 
-function Get-RenPyMarkers([string]$text) {
+function Get-RenPyMarkers {
+    param([string]$Text)
+
     return @(
-        [regex]::Matches($text, "\{[^{}]*\}|\[[^\[\]]+\]") |
+        [regex]::Matches($Text, "\{[^{}]*\}|\[[^\[\]]+\]") |
             ForEach-Object { $_.Value }
     )
 }
 
-if (-not (Test-Path -LiteralPath $SourceDirectory -PathType Container)) {
-    throw "未找到分卷目录：$SourceDirectory"
-}
+function Build-EnglishTitlePattern {
+    param([string[]]$Exceptions)
 
-$translationFiles = @(
-    Get-ChildItem -LiteralPath $SourceDirectory -Filter "*.jsonl" -File |
-        Sort-Object Name
-)
-if ($translationFiles.Count -eq 0) {
-    throw "未找到 JSONL 分卷：$SourceDirectory"
-}
-
-$seenSources = [System.Collections.Generic.HashSet[string]]::new(
-    [System.StringComparer]::Ordinal
-)
-$issues = [System.Collections.Generic.List[string]]::new()
-$recordCount = 0
-$jsonErrorCount = 0
-$duplicateCount = 0
-$markerErrorCount = 0
-$nameErrorCount = 0
-$nameAliasErrorCount = 0
-$fullNameErrorCount = 0
-$titleErrorCount = 0
-
-foreach ($translationFile in $translationFiles) {
-    $lineNumber = 0
-    foreach ($line in [System.IO.File]::ReadLines($translationFile.FullName)) {
-        $lineNumber++
-        if ([string]::IsNullOrWhiteSpace($line)) {
-            continue
-        }
-
-        try {
-            $record = $line | ConvertFrom-Json -ErrorAction Stop
-            $source = [string]$record.source
-            $translation = [string]$record.translation
-        } catch {
-            $jsonErrorCount++
-            $issues.Add("JSON：$($translationFile.Name):$lineNumber")
-            continue
-        }
-
-        $recordCount++
-        if ([string]::IsNullOrWhiteSpace($source) -or [string]::IsNullOrWhiteSpace($translation)) {
-            $issues.Add("空字段：$($translationFile.Name):$lineNumber")
-        }
-        if (-not $seenSources.Add($source)) {
-            $duplicateCount++
-            $issues.Add("重复原文：$($translationFile.Name):$lineNumber")
-        }
-
-        $sourceMarkers = Get-RenPyMarkers $source
-        $translationMarkers = Get-RenPyMarkers $translation
-        if (($sourceMarkers -join [char]0) -cne ($translationMarkers -join [char]0)) {
-            $markerErrorCount++
-            $issues.Add("Ren'Py 标记：$($translationFile.Name):$lineNumber")
-        }
-
-        foreach ($rule in $nameRules) {
-            $sourceForms = @($rule.Source)
-            $sourceVariantsProperty = $rule.PSObject.Properties["SourceVariants"]
-            if ($null -ne $sourceVariantsProperty) {
-                $sourceForms += @($sourceVariantsProperty.Value)
+    $escapedExceptions = @(
+        $Exceptions |
+            Where-Object { -not [string]::IsNullOrWhiteSpace($_) } |
+            ForEach-Object {
+                ([regex]::Escape($_.Trim()) -replace '\\ ', '\s+')
             }
-            if (-not (Test-SourceContainsName $source $sourceForms)) {
+    )
+    if ($escapedExceptions.Count -gt 0) {
+        $negativeLookahead = "(?!(?:" + ($escapedExceptions -join "|") + ")(?![A-Za-z]))"
+        return "(?i)(?<![A-Za-z])(?:sir|mr\.)\s+$negativeLookahead[A-Za-z][A-Za-z'-]*"
+    }
+    return "(?i)(?<![A-Za-z])(?:sir|mr\.)\s+[A-Za-z][A-Za-z'-]*"
+}
+
+function Test-PackDirectory {
+    param(
+        [string]$Label,
+        [string]$Directory
+    )
+
+    if (-not (Test-Path -LiteralPath $Directory -PathType Container)) {
+        throw "未找到分卷目录：$Directory"
+    }
+
+    # 递归收集全部 JSONL，兼容 union-max/backend/*.jsonl 这类子目录分卷。
+    $translationFiles = @(
+        Get-ChildItem -LiteralPath $Directory -Filter "*.jsonl" -File -Recurse |
+            Sort-Object FullName
+    )
+    if ($translationFiles.Count -eq 0) {
+        throw "未找到 JSONL 分卷：$Directory"
+    }
+
+    $protectedNamesPath = Join-Path $Directory "protected-names.json"
+    if (Test-Path -LiteralPath $protectedNamesPath -PathType Leaf) {
+        $protectedRaw = Get-Content -LiteralPath $protectedNamesPath -Raw -Encoding utf8
+        $protectedParsed = ConvertFrom-Json -InputObject $protectedRaw -NoEnumerate
+        if (-not ($protectedParsed -is [System.Array])) {
+            throw "protected-names.json 必须是 JSON 字符串数组：$protectedNamesPath"
+        }
+        foreach ($entry in $protectedParsed) {
+            if (-not ($entry -is [string]) -or [string]::IsNullOrWhiteSpace($entry)) {
+                throw "protected-names.json 包含非字符串或空项：$protectedNamesPath"
+            }
+        }
+    }
+
+    $nameRules = @()
+    $nameAliasRules = @()
+    $fullNameRules = @()
+    $checkEnglishTitles = $false
+    $titleExceptions = @()
+
+    $rulesPath = Join-Path $Directory "name-rules.json"
+    if (Test-Path -LiteralPath $rulesPath -PathType Leaf) {
+        $rulesData = Get-Content -LiteralPath $rulesPath -Raw -Encoding utf8 | ConvertFrom-Json
+        if ($rulesData.name_rules) { $nameRules = @($rulesData.name_rules) }
+        if ($rulesData.name_alias_rules) { $nameAliasRules = @($rulesData.name_alias_rules) }
+        if ($rulesData.full_name_rules) { $fullNameRules = @($rulesData.full_name_rules) }
+        if ($null -ne $rulesData.check_english_titles) {
+            $checkEnglishTitles = [bool]$rulesData.check_english_titles
+        }
+        if ($rulesData.title_exceptions) { $titleExceptions = @($rulesData.title_exceptions) }
+    }
+
+    $englishTitlePattern = if ($checkEnglishTitles) {
+        Build-EnglishTitlePattern -Exceptions $titleExceptions
+    } else {
+        ""
+    }
+
+    $seenSources = [System.Collections.Generic.HashSet[string]]::new(
+        [System.StringComparer]::Ordinal
+    )
+    $issues = [System.Collections.Generic.List[string]]::new()
+    $recordCount = 0
+    $jsonErrorCount = 0
+    $duplicateCount = 0
+    $markerErrorCount = 0
+    $nameErrorCount = 0
+    $nameAliasErrorCount = 0
+    $fullNameErrorCount = 0
+    $titleErrorCount = 0
+
+    foreach ($translationFile in $translationFiles) {
+        $relPath = [IO.Path]::GetRelativePath($Directory, $translationFile.FullName).Replace('\', '/')
+        $lineNumber = 0
+        foreach ($line in [System.IO.File]::ReadLines($translationFile.FullName)) {
+            $lineNumber++
+            if ([string]::IsNullOrWhiteSpace($line)) {
                 continue
             }
-            $remainingForms = @(
-                $rule.ChineseForms | Where-Object { $translation.Contains($_) }
-            )
-            if ($remainingForms.Count -gt 0) {
-                $nameErrorCount++
-                $issues.Add(
-                    "中文人名：$($translationFile.Name):$lineNumber [$($remainingForms -join ',')]"
+
+            try {
+                $record = $line | ConvertFrom-Json -ErrorAction Stop
+                $source = [string]$record.source
+                $translation = [string]$record.translation
+            } catch {
+                $jsonErrorCount++
+                $issues.Add("JSON：${relPath}:${lineNumber}")
+                continue
+            }
+
+            $recordCount++
+            if ([string]::IsNullOrWhiteSpace($source) -or [string]::IsNullOrWhiteSpace($translation)) {
+                $issues.Add("空字段：${relPath}:${lineNumber}")
+            }
+            if (-not $seenSources.Add($source)) {
+                $duplicateCount++
+                $issues.Add("重复原文：${relPath}:${lineNumber}")
+            }
+
+            $sourceMarkers = Get-RenPyMarkers $source
+            $translationMarkers = Get-RenPyMarkers $translation
+            if (($sourceMarkers -join [char]0) -cne ($translationMarkers -join [char]0)) {
+                $markerErrorCount++
+                $issues.Add("Ren'Py 标记：${relPath}:${lineNumber}")
+            }
+
+            foreach ($rule in $nameRules) {
+                $sourceForms = @([string]$rule.source)
+                if ($rule.source_variants) {
+                    $sourceForms += @($rule.source_variants | ForEach-Object { [string]$_ })
+                }
+                if (-not (Test-SourceContainsName -Text $source -Forms $sourceForms)) {
+                    continue
+                }
+                $remainingForms = @(
+                    @($rule.chinese_forms) | Where-Object { $translation.Contains([string]$_) }
                 )
-            }
-        }
-
-        foreach ($rule in $nameAliasRules) {
-            $sourceForms = @($rule.Source)
-            $sourceVariantsProperty = $rule.PSObject.Properties["SourceVariants"]
-            if ($null -ne $sourceVariantsProperty) {
-                $sourceForms += @($sourceVariantsProperty.Value)
-            }
-            if (-not (Test-SourceContainsName $source $sourceForms)) {
-                continue
-            }
-
-            foreach ($invalidForm in $rule.InvalidForms) {
-                # 同句原文确实出现正式名字时，不把它误判成昵称扩写。
-                if (
-                    -not (Test-SourceContainsName $source @($invalidForm)) -and
-                    (Test-SourceContainsName $translation @($invalidForm))
-                ) {
-                    $nameAliasErrorCount++
-                    $issues.Add("昵称扩写：$($translationFile.Name):$lineNumber [$invalidForm]")
+                if ($remainingForms.Count -gt 0) {
+                    $nameErrorCount++
+                    $issues.Add(
+                        "中文人名：${relPath}:${lineNumber} [$($remainingForms -join ',')]"
+                    )
                 }
             }
-        }
 
-        foreach ($fullName in $fullNameRules) {
-            if ($source.Contains($fullName) -and -not $translation.Contains($fullName)) {
-                $fullNameErrorCount++
-                $issues.Add("英文全名：$($translationFile.Name):$lineNumber [$fullName]")
+            foreach ($rule in $nameAliasRules) {
+                $sourceForms = @([string]$rule.source)
+                if ($rule.source_variants) {
+                    $sourceForms += @($rule.source_variants | ForEach-Object { [string]$_ })
+                }
+                if (-not (Test-SourceContainsName -Text $source -Forms $sourceForms)) {
+                    continue
+                }
+
+                foreach ($invalidForm in @($rule.invalid_forms)) {
+                    $invalidStr = [string]$invalidForm
+                    # 同句原文确实出现正式名字时，不把它误判成昵称扩写。
+                    if (
+                        -not (Test-SourceContainsName -Text $source -Forms @($invalidStr)) -and
+                        (Test-SourceContainsName -Text $translation -Forms @($invalidStr))
+                    ) {
+                        $nameAliasErrorCount++
+                        $issues.Add("昵称扩写：${relPath}:${lineNumber} [$invalidStr]")
+                    }
+                }
+            }
+
+            foreach ($fullName in $fullNameRules) {
+                $fullNameStr = [string]$fullName
+                if ($source.Contains($fullNameStr) -and -not $translation.Contains($fullNameStr)) {
+                    $fullNameErrorCount++
+                    $issues.Add("英文全名：${relPath}:${lineNumber} [$fullNameStr]")
+                }
+            }
+
+            if ($englishTitlePattern -and ($translation -match $englishTitlePattern)) {
+                $titleErrorCount++
+                $issues.Add("英文敬称：${relPath}:${lineNumber} [$($Matches[0])]")
             }
         }
+    }
 
-        # Mr. Perfect 和 Mr. Future President 是角色昵称，其余 Sir/Mr. 敬称应译为中文。
-        $englishTitlePattern = "(?i)(?<![A-Za-z])(?:sir|mr\.)\s+(?!(?:perfect|future\s+president)(?![A-Za-z]))[A-Za-z][A-Za-z'-]*"
-        if ($translation -match $englishTitlePattern) {
-            $titleErrorCount++
-            $issues.Add("英文敬称：$($translationFile.Name):$lineNumber [$($Matches[0])]")
+    $rulesNote = if ($nameRules.Count -gt 0 -or $nameAliasRules.Count -gt 0 -or $fullNameRules.Count -gt 0) {
+        "（含 name-rules.json）"
+    } else {
+        "（仅基础格式与标记校验）"
+    }
+    Write-Host (
+        "[{0}] 已校验 {1} 个分卷、{2} 条{3}：JSON={4}，重复={5}，标记={6}，中文人名={7}，昵称扩写={8}，英文全名={9}，英文敬称={10}" -f
+        $Label,
+        $translationFiles.Count,
+        $recordCount,
+        $rulesNote,
+        $jsonErrorCount,
+        $duplicateCount,
+        $markerErrorCount,
+        $nameErrorCount,
+        $nameAliasErrorCount,
+        $fullNameErrorCount,
+        $titleErrorCount
+    )
+
+    if ($issues.Count -gt 0) {
+        $issues | Select-Object -First 100 | Write-Host
+        throw "[$Label] 翻译人名校验失败：共 $($issues.Count) 项"
+    }
+}
+
+$targets = @()
+if (-not [string]::IsNullOrWhiteSpace($SourceDirectory)) {
+    $resolved = [IO.Path]::GetFullPath($SourceDirectory)
+    $targets += [pscustomobject]@{
+        Label = Split-Path -Leaf $resolved
+        Directory = $resolved
+    }
+} else {
+    $manifestPath = Join-Path $repo "translations/packs.json"
+    if (-not (Test-Path -LiteralPath $manifestPath -PathType Leaf)) {
+        throw "缺少内置译文清单：$manifestPath"
+    }
+    $manifest = Get-Content -LiteralPath $manifestPath -Raw -Encoding utf8 | ConvertFrom-Json
+    $packs = @($manifest.packs)
+    if ($packs.Count -eq 0) {
+        throw "内置译文清单为空：$manifestPath"
+    }
+    if (-not [string]::IsNullOrWhiteSpace($Pack)) {
+        $matched = @($packs | Where-Object { $_.id -eq $Pack.Trim() })
+        if ($matched.Count -eq 0) {
+            throw "未在 translations/packs.json 中找到指定包：$Pack"
+        }
+        $packs = $matched
+    }
+    foreach ($item in $packs) {
+        $targets += [pscustomobject]@{
+            Label = [string]$item.id
+            Directory = Join-Path $repo ("translations/" + [string]$item.id)
         }
     }
 }
 
-Write-Host (
-    "已校验 {0} 个分卷、{1} 条：JSON={2}，重复={3}，标记={4}，中文人名={5}，昵称扩写={6}，英文全名={7}，英文敬称={8}" -f
-    $translationFiles.Count,
-    $recordCount,
-    $jsonErrorCount,
-    $duplicateCount,
-    $markerErrorCount,
-    $nameErrorCount,
-    $nameAliasErrorCount,
-    $fullNameErrorCount,
-    $titleErrorCount
-)
-
-if ($issues.Count -gt 0) {
-    $issues | Select-Object -First 100 | Write-Host
-    throw "翻译人名校验失败：共 $($issues.Count) 项"
+foreach ($target in $targets) {
+    Test-PackDirectory -Label $target.Label -Directory $target.Directory
 }

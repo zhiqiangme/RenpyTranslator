@@ -1,0 +1,27 @@
+{
+  "schema_version": 1,
+  "check_english_titles": true,
+  "title_exceptions": [],
+  "name_rules": [
+    { "source": "Max", "chinese_forms": ["麦克斯", "麥克斯", "马克斯", "馬克斯"] },
+    { "source": "Anwu", "chinese_forms": ["安武", "安乌", "安烏", "安午"] },
+    { "source": "Aki", "chinese_forms": ["阿基", "亚纪", "亞紀"] },
+    { "source": "Makoa", "chinese_forms": ["马科阿", "馬科阿", "玛科阿", "瑪科阿", "马科亚", "馬科亞"] },
+    { "source": "Kano", "chinese_forms": ["卡诺", "卡諾", "加野"] },
+    { "source": "Raffael", "chinese_forms": ["拉斐尔", "拉斐爾", "拉菲尔", "拉菲爾"] },
+    { "source": "Raffy", "chinese_forms": ["拉菲", "拉斐"] },
+    { "source": "Xignis", "chinese_forms": ["西格尼斯", "齐格尼斯", "齊格尼斯", "克西格尼斯"] },
+    { "source": "Xig", "chinese_forms": ["西格", "齐格", "齊格"] },
+    { "source": "Lanciel", "chinese_forms": ["兰西尔", "蘭西爾", "兰谢尔", "蘭謝爾", "兰塞尔", "蘭塞爾"] },
+    { "source": "Sett", "chinese_forms": ["塞特", "瑟特"] },
+    { "source": "Habagat", "chinese_forms": ["哈巴加特", "哈巴盖特", "哈巴蓋特"] },
+    { "source": "Garrett", "chinese_forms": ["加勒特", "盖瑞特", "蓋瑞特", "加雷特"] },
+    { "source": "Ryan", "chinese_forms": ["瑞安", "莱恩", "萊恩", "莱安", "萊安"] },
+    { "source": "Kosmos", "chinese_forms": ["科斯莫斯", "考斯莫斯"] }
+  ],
+  "name_alias_rules": [
+    { "source": "Raffy", "invalid_forms": ["Raffael"] },
+    { "source": "Xig", "invalid_forms": ["Xignis"] }
+  ],
+  "full_name_rules": []
+}
