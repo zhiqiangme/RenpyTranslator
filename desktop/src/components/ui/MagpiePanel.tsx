@@ -2,27 +2,36 @@ import * as React from 'react';
 import { openUrl } from '@tauri-apps/plugin-opener';
 import { ExternalLink, RefreshCw } from 'lucide-react';
 import { api, errorMessage } from '@/lib/api';
-import type { MagpieStatus } from '@/lib/types';
-import { Button, Card, Hint, SectionTitle } from './primitives';
+import type { MagpieInstallProgress, MagpieStatus } from '@/lib/types';
+import { Badge, Button, Card, Hint, SectionTitle } from './primitives';
 
 const DOWNLOAD_URL = 'https://github.com/yetone/magpie/releases/latest';
 
 export function MagpiePanel({
   address,
   disabled,
+  installing,
+  installProgress,
+  installMessage,
+  probeToken,
+  onInstallCli,
   onAddressChange,
   onOpenConfig,
 }: {
   address: string;
   disabled: boolean;
+  installing: boolean;
+  installProgress: MagpieInstallProgress | null;
+  installMessage: string;
+  probeToken: number;
+  onInstallCli: () => void;
   onAddressChange: (address: string) => void;
   onOpenConfig: () => void;
 }) {
   const [status, setStatus] = React.useState<MagpieStatus | null>(null);
-  const [installing, setInstalling] = React.useState(false);
   const [probeCount, setProbeCount] = React.useState(0);
   const [checking, setChecking] = React.useState(true);
-  const [message, setMessage] = React.useState('');
+  const [openError, setOpenError] = React.useState('');
   const busy = disabled || installing;
 
   React.useEffect(() => {
@@ -43,27 +52,31 @@ export function MagpiePanel({
       current = false;
       window.clearTimeout(timer);
     };
-  }, [address, probeCount]);
-
-  async function install() {
-    setInstalling(true);
-    setMessage('');
-    try {
-      await api.magpieInstallCli();
-      setMessage('Magpie CLI 已安装，可以在软件内配置。');
-    } catch (err) {
-      setMessage(errorMessage(err));
-    } finally {
-      setInstalling(false);
-      setProbeCount((count) => count + 1);
-    }
-  }
+  }, [address, probeCount, probeToken]);
 
   const detectedAddress = status?.version && status.base_url !== address ? status.base_url : null;
+  const showInstallCliButton =
+    installing ||
+    Boolean(
+      status &&
+        !status.cli_available &&
+        !status.web_available &&
+        !status.version &&
+        status.winget_available
+    );
+  const percent =
+    installProgress?.percent !== null && installProgress?.percent !== undefined
+      ? Math.max(0, Math.min(100, Math.round(installProgress.percent)))
+      : null;
 
   return (
     <Card>
-      <SectionTitle>Magpie 网关</SectionTitle>
+      <div className="flex items-center justify-between gap-2 mb-3">
+        <SectionTitle className="mb-0">Magpie 网关</SectionTitle>
+        <Badge tone={status?.version ? 'success' : 'neutral'}>
+          {checking ? '检测中' : status?.version ? '已连接' : '未就绪'}
+        </Badge>
+      </div>
       <Hint className="mb-3">
         {checking
           ? '正在检测本机 Magpie 网关…'
@@ -85,9 +98,17 @@ export function MagpiePanel({
             在软件内配置 Magpie
           </Button>
         )}
-        {status && !status.cli_available && !status.web_available && !status.version && status.winget_available && (
-          <Button size="sm" disabled={busy} loading={installing} onClick={() => void install()}>
-            通过 WinGet 安装 CLI
+        {showInstallCliButton && (
+          <Button
+            size="sm"
+            disabled={busy}
+            loading={installing}
+            onClick={() => {
+              setOpenError('');
+              onInstallCli();
+            }}
+          >
+            {installing ? '正在通过 WinGet 安装 CLI…' : '通过 WinGet 安装 CLI'}
           </Button>
         )}
         <Button
@@ -99,19 +120,45 @@ export function MagpiePanel({
           <RefreshCw className="h-3.5 w-3.5" />
           重新检测
         </Button>
-        {status && !status.cli_available && !status.web_available && !status.version && (
+        {status && !status.cli_available && !status.web_available && !status.version && !installing && (
           <Button
             size="sm"
             variant="ghost"
             disabled={busy}
-            onClick={() => void openUrl(DOWNLOAD_URL).catch((err) => setMessage(errorMessage(err)))}
+            onClick={() => void openUrl(DOWNLOAD_URL).catch((err) => setOpenError(errorMessage(err)))}
           >
             官网下载
           </Button>
         )}
       </div>
-      <Hint className="mt-2">
-        {message || '供应商账号在 Magpie 中配置。使用实时翻译时，请保持 Magpie 网关运行。'}
+
+      {installing && (
+        <div className="mt-3 rounded-lg bg-[var(--surface-sunken)] border border-[var(--border)] px-3.5 py-2.5 space-y-2">
+          <div className="flex items-center justify-between gap-2 text-[12px]">
+            <span className="text-[var(--text-primary)] truncate">
+              {installProgress?.message || '正在通过 WinGet 安装 Magpie CLI…'}
+            </span>
+            <span className="font-mono text-[var(--text-secondary)] shrink-0">
+              {percent !== null
+                ? `${percent}%${installProgress?.detail ? ` · ${installProgress.detail}` : ''}`
+                : installProgress?.detail || ''}
+            </span>
+          </div>
+          <div className="h-1.5 w-full overflow-hidden rounded-full bg-[var(--border-strong)]">
+            {percent !== null ? (
+              <div
+                className="h-full rounded-full bg-[var(--accent)] transition-[width] duration-150"
+                style={{ width: `${percent}%` }}
+              />
+            ) : (
+              <div className="h-full w-1/3 rounded-full bg-[var(--accent)] animate-indeterminate" />
+            )}
+          </div>
+        </div>
+      )}
+
+      <Hint className="mt-2.5">
+        {openError || installMessage || '供应商账号在 Magpie 中配置。使用实时翻译时，请保持 Magpie 网关运行。'}
       </Hint>
     </Card>
   );

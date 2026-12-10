@@ -12,6 +12,7 @@ import {
 import { GameContextBar, UnsavedChangesHint } from '@/components/ui/editors';
 import { MagpiePanel } from '@/components/ui/MagpiePanel';
 import {
+  Badge,
   Button,
   Card,
   Checkbox,
@@ -30,6 +31,7 @@ import {
   MAGPIE_PROVIDER_ID,
   type ApiTestResult,
   type BusyTask,
+  type MagpieInstallProgress,
   type ModelOption,
 } from '@/lib/types';
 
@@ -54,6 +56,11 @@ export interface ApiPageProps {
   localPort: number;
   localEnabled: boolean;
   localActiveModelName: string;
+  magpieInstalling: boolean;
+  magpieInstallProgress: MagpieInstallProgress | null;
+  magpieInstallMessage: string;
+  magpieProbeToken: number;
+  onInstallMagpieCli: () => void;
   onNavigateGames: () => void;
   onNavigateLocal: () => void;
   onNavigateMagpie: () => void;
@@ -91,6 +98,11 @@ export function ApiPage({
   localPort,
   localEnabled,
   localActiveModelName,
+  magpieInstalling,
+  magpieInstallProgress,
+  magpieInstallMessage,
+  magpieProbeToken,
+  onInstallMagpieCli,
   onNavigateGames,
   onNavigateLocal,
   onNavigateMagpie,
@@ -136,6 +148,13 @@ export function ApiPage({
   }));
 
   const hasGame = Boolean(loadedRoot);
+  const canAutoFetchModels = React.useMemo(() => {
+    if (busy || isLocalSelected || !baseUrl.trim()) return false;
+    if (isMagpieSelected) return true;
+    const trimmed = baseUrl.trim();
+    const isLoopback = /^https?:\/\/(127\.0\.0\.1|localhost|\[::1\])(?::\d+)?(?:\/|$)/i.test(trimmed);
+    return isLoopback || newApiKey.trim().length > 0 || (hasEncryptedKey && !clearKey);
+  }, [baseUrl, busy, clearKey, hasEncryptedKey, isLocalSelected, isMagpieSelected, newApiKey]);
 
   return (
     <div className="space-y-5">
@@ -177,31 +196,39 @@ export function ApiPage({
         <MagpiePanel
           address={baseUrl}
           disabled={busy}
+          installing={magpieInstalling}
+          installProgress={magpieInstallProgress}
+          installMessage={magpieInstallMessage}
+          probeToken={magpieProbeToken}
+          onInstallCli={onInstallMagpieCli}
           onAddressChange={onBaseUrlChange}
           onOpenConfig={onNavigateMagpie}
         />
       )}
 
       {isLocalSelected && (
-        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-[var(--accent-subtle)] border border-[var(--accent-border)] px-4 py-3 text-[12.5px]">
-          <div className="flex items-start gap-2.5 min-w-0">
-            <HardDrive className="h-4 w-4 text-[var(--accent)] shrink-0 mt-0.5" />
-            <div className="min-w-0">
-              <div className="font-medium text-[var(--text-primary)]">
-                当前游戏已选择「使用本机模型」
-              </div>
-              <div className="text-[12px] text-[var(--text-secondary)] mt-0.5">
-                本机托管地址无需填写 API Key；
-                {localEnabled
-                  ? `网关监听于 127.0.0.1:${localPort}${localActiveModelName ? `（${localActiveModelName}）` : ''}。`
-                  : '本地托管总开关尚未开启，请前往「本地模型」页开启并选择模型。'}
-              </div>
-            </div>
+        <Card>
+          <div className="flex items-center justify-between gap-2 mb-3">
+            <SectionTitle className="mb-0">本机模型网关</SectionTitle>
+            <Badge tone={localEnabled ? 'success' : 'neutral'}>
+              {localEnabled ? '已启用' : '未开启'}
+            </Badge>
           </div>
-          <Button size="sm" variant="primary" onClick={onNavigateLocal}>
-            前往「本地模型」设置
-          </Button>
-        </div>
+          <Hint className="mb-3">
+            {localEnabled
+              ? `本地模型托管已启用 · http://127.0.0.1:${localPort}/v1${localActiveModelName ? ` · ${localActiveModelName}` : ''}`
+              : '本地托管总开关尚未开启。请打开本地模型设置开启并选择模型。'}
+          </Hint>
+          <div className="flex flex-wrap items-center gap-2">
+            <Button size="sm" disabled={busy} onClick={onNavigateLocal}>
+              <HardDrive className="h-3.5 w-3.5" />
+              在软件内配置本机模型
+            </Button>
+          </div>
+          <Hint className="mt-2.5">
+            本机托管地址无需填写 API Key。使用离线翻译时，请保持管理器在托盘运行，退出游戏后将自动释放显存。
+          </Hint>
+        </Card>
       )}
 
       <Card>
@@ -209,7 +236,9 @@ export function ApiPage({
 
         <div className="space-y-4">
           <div>
-            <FieldLabel htmlFor="api-base-url">{isMagpieSelected ? '网关地址' : 'API 地址'}</FieldLabel>
+            <FieldLabel htmlFor="api-base-url">
+              {isMagpieSelected || isLocalSelected ? '网关地址' : 'API 地址'}
+            </FieldLabel>
             <Input
               id="api-base-url"
               value={baseUrl}
@@ -230,6 +259,13 @@ export function ApiPage({
                   options={modelSelectOptions}
                   disabled={busy}
                   forceOpenToken={modelOpenToken}
+                  onBeforeOpen={() => {
+                    if (modelOptions.length === 0 && canAutoFetchModels) {
+                      onFetchModels();
+                      return true;
+                    }
+                    return false;
+                  }}
                   placeholder="输入或从列表中选择模型 ID"
                   emptyHint="当前无预设模型，可直接输入模型名称或点击「获取可用模型」"
                 />

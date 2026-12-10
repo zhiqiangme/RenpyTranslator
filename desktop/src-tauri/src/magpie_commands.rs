@@ -1,12 +1,37 @@
 use std::env;
 use std::fs;
+use std::io::Read;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
+use std::sync::{Arc, Mutex};
+use std::thread;
+use std::time::{Duration, Instant};
 
 use renpy_translator_core::magpie;
 use serde::Serialize;
+use tauri::{AppHandle, Emitter};
 
 const WINGET_PACKAGE: &str = "yetone.Magpie.CLI";
+const MAGPIE_INSTALL_PROGRESS_EVENT: &str = "magpie-install-progress";
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct MagpieInstallProgress {
+    pub stage: String,
+    pub message: String,
+    pub detail: String,
+    pub percent: Option<u8>,
+}
+
+impl MagpieInstallProgress {
+    fn new(stage: &str, message: &str, detail: impl Into<String>, percent: Option<u8>) -> Self {
+        Self {
+            stage: stage.to_owned(),
+            message: message.to_owned(),
+            detail: detail.into(),
+            percent,
+        }
+    }
+}
 
 #[derive(Serialize)]
 pub struct MagpieStatus {
@@ -128,11 +153,313 @@ pub async fn magpie_status(address: String) -> Result<MagpieStatus, String> {
     })
 }
 
+fn strip_ansi_sequences(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    let mut chars = raw.chars().peekable();
+    while let Some(ch) = chars.next() {
+        if ch == '\x1b' {
+            match chars.peek().copied() {
+                Some('[') => {
+                    chars.next();
+                    // 跳过 CSI 控制序列，直到终止字节（0x40..=0x7E）。
+                    for next in chars.by_ref() {
+                        if ('@'..='~').contains(&next) {
+                            break;
+                        }
+                    }
+                }
+                Some(']') => {
+                    chars.next();
+                    // 跳过 OSC 序列，直到 BEL 或 ST。
+                    while let Some(next) = chars.next() {
+                        if next == '\x07' || (next == '\x1b' && chars.peek() == Some(&'\\')) {
+                            if next == '\x1b' {
+                                chars.next();
+                            }
+                            break;
+                        }
+                    }
+                }
+                Some(_) => {
+                    chars.next();
+                }
+                None => {}
+            }
+            continue;
+        }
+        if !ch.is_control() || ch == '\t' {
+            out.push(ch);
+        }
+    }
+    out
+}
+
+fn size_unit_multiplier(unit: &str) -> Option<(f64, &'static str)> {
+    match unit.to_ascii_lowercase().as_str() {
+        "b" => Some((1.0, "B")),
+        "kb" | "kib" => Some((1024.0, "KB")),
+        "mb" | "mib" => Some((1024.0 * 1024.0, "MB")),
+        "gb" | "gib" => Some((1024.0 * 1024.0 * 1024.0, "GB")),
+        _ => None,
+    }
+}
+
+fn parse_compact_size(token: &str) -> Option<(f64, String)> {
+    let trimmed = token.trim_matches(|c: char| !c.is_ascii_alphanumeric() && c != '.');
+    let split_idx = trimmed.find(|c: char| c.is_ascii_alphabetic())?;
+    let (num_str, unit_str) = trimmed.split_at(split_idx);
+    let value: f64 = num_str.parse().ok()?;
+    if !value.is_finite() || value < 0.0 {
+        return None;
+    }
+    let (mult, canonical_unit) = size_unit_multiplier(unit_str)?;
+    Some((value * mult, format!("{num_str} {canonical_unit}")))
+}
+
+fn parse_trailing_size(segment: &str) -> Option<(f64, String)> {
+    let tokens: Vec<&str> = segment.split_whitespace().collect();
+    let last = *tokens.last()?;
+    if let Some(parsed) = parse_compact_size(last) {
+        return Some(parsed);
+    }
+    if tokens.len() < 2 {
+        return None;
+    }
+    let num_str = tokens[tokens.len() - 2].trim_matches(|c: char| !c.is_ascii_digit() && c != '.');
+    let unit_str = last.trim_matches(|c: char| !c.is_ascii_alphabetic());
+    let value: f64 = num_str.parse().ok()?;
+    if !value.is_finite() || value < 0.0 {
+        return None;
+    }
+    let (mult, canonical_unit) = size_unit_multiplier(unit_str)?;
+    Some((value * mult, format!("{num_str} {canonical_unit}")))
+}
+
+fn parse_leading_size(segment: &str) -> Option<(f64, String)> {
+    let tokens: Vec<&str> = segment.split_whitespace().collect();
+    let first = *tokens.first()?;
+    if let Some(parsed) = parse_compact_size(first) {
+        return Some(parsed);
+    }
+    if tokens.len() < 2 {
+        return None;
+    }
+    let num_str = first.trim_matches(|c: char| !c.is_ascii_digit() && c != '.');
+    let unit_str = tokens[1].trim_matches(|c: char| !c.is_ascii_alphabetic());
+    let value: f64 = num_str.parse().ok()?;
+    if !value.is_finite() || value < 0.0 {
+        return None;
+    }
+    let (mult, canonical_unit) = size_unit_multiplier(unit_str)?;
+    Some((value * mult, format!("{num_str} {canonical_unit}")))
+}
+
+fn parse_size_ratio(line: &str) -> Option<(u8, String)> {
+    for (idx, _) in line.match_indices('/') {
+        let left = &line[..idx];
+        let right = &line[idx + 1..];
+        if let (Some((cur_bytes, cur_label)), Some((tot_bytes, tot_label))) =
+            (parse_trailing_size(left), parse_leading_size(right))
+        {
+            if tot_bytes > 0.0 && cur_bytes <= tot_bytes * 1.05 {
+                let pct = ((cur_bytes / tot_bytes) * 100.0).round().clamp(0.0, 100.0) as u8;
+                return Some((pct, format!("{cur_label} / {tot_label}")));
+            }
+        }
+    }
+    None
+}
+
+fn parse_standalone_percent(line: &str) -> Option<u8> {
+    for token in line.split_whitespace() {
+        let trimmed = token.trim_matches(|c: char| !c.is_ascii_digit() && c != '.' && c != '%');
+        if let Some(raw_num) = trimmed.strip_suffix('%') {
+            if let Ok(value) = raw_num.parse::<f64>() {
+                if value.is_finite() && (0.0..=100.0).contains(&value) {
+                    return Some(value.round().clamp(0.0, 100.0) as u8);
+                }
+            }
+        }
+    }
+    None
+}
+
+fn parse_winget_progress(
+    raw: &str,
+    current: &MagpieInstallProgress,
+) -> Option<MagpieInstallProgress> {
+    let stripped = strip_ansi_sequences(raw);
+    let cleaned = stripped
+        .trim()
+        .trim_matches(|c: char| {
+            matches!(
+                c,
+                '█' | '▓' | '▒' | '░' | '▀' | '▄' | '─' | '│' | '-' | '\\' | '|' | '/'
+            )
+        })
+        .trim();
+    if cleaned.is_empty() {
+        return None;
+    }
+
+    if let Some((pct, detail)) = parse_size_ratio(cleaned) {
+        return Some(MagpieInstallProgress::new(
+            "downloading",
+            "正在下载 Magpie CLI…",
+            detail,
+            Some(pct),
+        ));
+    }
+
+    if let Some(pct) = parse_standalone_percent(cleaned) {
+        let (stage, message) = match current.stage.as_str() {
+            "extracting" => ("extracting", "正在解压 Magpie CLI…"),
+            "installing" => ("installing", "正在安装 Magpie CLI…"),
+            _ => ("downloading", "正在下载 Magpie CLI…"),
+        };
+        return Some(MagpieInstallProgress::new(stage, message, "", Some(pct)));
+    }
+
+    let lower = cleaned.to_ascii_lowercase();
+    if lower.contains("successfully installed") || cleaned.contains("已成功安装") {
+        return Some(MagpieInstallProgress::new(
+            "done",
+            "Magpie CLI 安装完成",
+            "",
+            Some(100),
+        ));
+    }
+    if lower.contains("already installed")
+        || lower.contains("no available upgrade")
+        || cleaned.contains("已找到已安装的现有程序包")
+        || cleaned.contains("没有可用的升级")
+    {
+        return Some(MagpieInstallProgress::new(
+            "verifying",
+            "检测到已安装版本，正在确认状态…",
+            "",
+            Some(95),
+        ));
+    }
+    if lower.contains("starting package install") || cleaned.contains("正在启动程序包安装") {
+        return Some(MagpieInstallProgress::new(
+            "installing",
+            "正在安装 Magpie CLI…",
+            "",
+            None,
+        ));
+    }
+    if lower.contains("extracting archive")
+        || lower.contains("successfully extracted")
+        || cleaned.contains("正在提取存档")
+        || cleaned.contains("已成功提取")
+    {
+        return Some(MagpieInstallProgress::new(
+            "extracting",
+            "正在解压 Magpie CLI…",
+            "",
+            None,
+        ));
+    }
+    if lower.contains("verified installer hash")
+        || lower.contains("verifying")
+        || cleaned.contains("验证安装程序哈希")
+    {
+        return Some(MagpieInstallProgress::new(
+            "verifying",
+            "正在校验安装包哈希…",
+            "",
+            None,
+        ));
+    }
+    if lower.contains("downloading ") || cleaned.contains("正在下载") {
+        return Some(MagpieInstallProgress::new(
+            "downloading",
+            "正在下载 Magpie CLI…",
+            "",
+            None,
+        ));
+    }
+    if lower.starts_with("found ") || cleaned.contains("已找到") {
+        return Some(MagpieInstallProgress::new(
+            "found",
+            "已找到 yetone.Magpie.CLI，准备下载…",
+            "",
+            None,
+        ));
+    }
+
+    None
+}
+
+fn read_stream_chunks<R: Read>(mut reader: R, mut on_chunk: impl FnMut(&str)) {
+    let mut buf = [0u8; 1024];
+    let mut line = Vec::with_capacity(256);
+    while let Ok(count) = reader.read(&mut buf) {
+        if count == 0 {
+            break;
+        }
+        for &byte in &buf[..count] {
+            if byte == b'\r' || byte == b'\n' {
+                if !line.is_empty() {
+                    let text = String::from_utf8_lossy(&line);
+                    on_chunk(&text);
+                    line.clear();
+                }
+            } else if line.len() < 4096 {
+                line.push(byte);
+            }
+        }
+    }
+    if !line.is_empty() {
+        let text = String::from_utf8_lossy(&line);
+        on_chunk(&text);
+    }
+}
+
+fn handle_winget_chunk(
+    app: &AppHandle,
+    shared: &Mutex<(MagpieInstallProgress, Instant)>,
+    chunk: &str,
+) {
+    let Ok(mut guard) = shared.lock() else {
+        return;
+    };
+    let Some(next) = parse_winget_progress(chunk, &guard.0) else {
+        return;
+    };
+    if next == guard.0 {
+        return;
+    }
+    let stage_or_pct_changed =
+        next.stage != guard.0.stage || next.message != guard.0.message || next.percent != guard.0.percent;
+    let now = Instant::now();
+    // 高频字节刷新做轻量节流，但阶段或百分比变化时立即通知前端。
+    if !stage_or_pct_changed && now.duration_since(guard.1) < Duration::from_millis(80) {
+        return;
+    }
+    guard.0 = next.clone();
+    guard.1 = now;
+    drop(guard);
+    let _ = app.emit(MAGPIE_INSTALL_PROGRESS_EVENT, next);
+}
+
 #[tauri::command]
-pub async fn magpie_install_cli() -> Result<(), String> {
+pub async fn magpie_install_cli(app: AppHandle) -> Result<(), String> {
     let winget = winget_path().ok_or("未找到 WinGet，可从 Magpie 官网下载。")?;
     tokio::task::spawn_blocking(move || {
-        let status = background_command(winget)
+        let initial = MagpieInstallProgress::new(
+            "preparing",
+            "正在通过 WinGet 查找 Magpie CLI…",
+            "",
+            None,
+        );
+        let _ = app.emit(MAGPIE_INSTALL_PROGRESS_EVENT, initial.clone());
+        let shared = Arc::new(Mutex::new((initial, Instant::now())));
+
+        let mut child = background_command(winget)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
             .args([
                 "install",
                 "--id",
@@ -146,8 +473,38 @@ pub async fn magpie_install_cli() -> Result<(), String> {
                 "--accept-package-agreements",
                 "--disable-interactivity",
             ])
-            .status()
+            .spawn()
             .map_err(|err| format!("启动 WinGet 失败：{err}"))?;
+
+        let stdout_handle = child.stdout.take().map(|stdout| {
+            let app_clone = app.clone();
+            let shared_clone = Arc::clone(&shared);
+            thread::spawn(move || {
+                read_stream_chunks(stdout, |chunk| {
+                    handle_winget_chunk(&app_clone, &shared_clone, chunk);
+                });
+            })
+        });
+        let stderr_handle = child.stderr.take().map(|stderr| {
+            let app_clone = app.clone();
+            let shared_clone = Arc::clone(&shared);
+            thread::spawn(move || {
+                read_stream_chunks(stderr, |chunk| {
+                    handle_winget_chunk(&app_clone, &shared_clone, chunk);
+                });
+            })
+        });
+
+        let status = child
+            .wait()
+            .map_err(|err| format!("等待 WinGet 结束失败：{err}"))?;
+        if let Some(handle) = stdout_handle {
+            let _ = handle.join();
+        }
+        if let Some(handle) = stderr_handle {
+            let _ = handle.join();
+        }
+
         if !status.success() && magpie_cli().is_none() {
             return Err(format!(
                 "WinGet 安装 Magpie 失败（{status}），可重试或从官网下载。"
@@ -156,8 +513,78 @@ pub async fn magpie_install_cli() -> Result<(), String> {
         if magpie_cli().is_none() {
             return Err("WinGet 已结束，但未找到 Magpie CLI。可重新启动管理器后检测。".into());
         }
+        let _ = app.emit(
+            MAGPIE_INSTALL_PROGRESS_EVENT,
+            MagpieInstallProgress::new("done", "Magpie CLI 安装完成", "", Some(100)),
+        );
         Ok(())
     })
     .await
     .map_err(|err| format!("无法完成 WinGet 安装：{err}"))?
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_winget_download_size_and_ansi_bar() {
+        let cur = MagpieInstallProgress::new("preparing", "init", "", None);
+        let parsed = parse_winget_progress(
+            "\x1b[2K  ██████████░░░░░░░░░░  6.20 MB / 12.4 MB\x1b[0m",
+            &cur,
+        )
+        .expect("should parse size progress");
+        assert_eq!(parsed.stage, "downloading");
+        assert_eq!(parsed.percent, Some(50));
+        assert_eq!(parsed.detail, "6.20 MB / 12.4 MB");
+
+        let mixed = parse_winget_progress("  512 KB / 1.0 MB", &cur)
+            .expect("should parse mixed units");
+        assert_eq!(mixed.percent, Some(50));
+        assert_eq!(mixed.detail, "512 KB / 1.0 MB");
+    }
+
+    #[test]
+    fn ignores_urls_and_spinner_frames() {
+        let cur = MagpieInstallProgress::new("preparing", "init", "", None);
+        assert_eq!(parse_winget_progress("   -   ", &cur), None);
+        assert_eq!(parse_winget_progress("   \\   ", &cur), None);
+        assert_eq!(
+            parse_winget_progress(
+                "https://github.com/yetone/magpie/releases/download/v0.1.0/magpie.exe",
+                &cur
+            ),
+            None
+        );
+    }
+
+    #[test]
+    fn parses_english_and_chinese_winget_stages() {
+        let cur = MagpieInstallProgress::new("preparing", "init", "", None);
+
+        let found = parse_winget_progress("已找到 Magpie CLI [yetone.Magpie.CLI]", &cur).unwrap();
+        assert_eq!(found.stage, "found");
+
+        let dl = parse_winget_progress("正在下载 https://example.com/magpie.zip", &found).unwrap();
+        assert_eq!(dl.stage, "downloading");
+        assert_eq!(dl.percent, None);
+
+        let pct = parse_winget_progress("  42%  ", &dl).unwrap();
+        assert_eq!(pct.stage, "downloading");
+        assert_eq!(pct.percent, Some(42));
+
+        let verify = parse_winget_progress("Successfully verified installer hash", &pct).unwrap();
+        assert_eq!(verify.stage, "verifying");
+
+        let extract = parse_winget_progress("正在提取存档...", &verify).unwrap();
+        assert_eq!(extract.stage, "extracting");
+
+        let install = parse_winget_progress("Starting package install...", &extract).unwrap();
+        assert_eq!(install.stage, "installing");
+
+        let done = parse_winget_progress("已成功安装", &install).unwrap();
+        assert_eq!(done.stage, "done");
+        assert_eq!(done.percent, Some(100));
+    }
 }

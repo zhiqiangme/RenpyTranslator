@@ -35,6 +35,13 @@ export interface MagpieStatus {
   winget_available: boolean;
 }
 
+export interface MagpieInstallProgress {
+  stage: string;
+  message: string;
+  detail: string;
+  percent: number | null;
+}
+
 export type ThemeMode = 'system' | 'light' | 'dark';
 
 export type BusyTask =

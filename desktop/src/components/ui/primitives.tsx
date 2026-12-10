@@ -416,7 +416,9 @@ export function SelectDropdown({
       const picked = filtered[highlightIdx];
       if (picked) {
         e.preventDefault();
-        onChange(picked.value);
+        if (picked.value !== value) {
+          onChange(picked.value);
+        }
         setOpen(false);
       }
     }
@@ -507,7 +509,9 @@ export function SelectDropdown({
                     data-opt-index={idx}
                     onMouseEnter={() => setHighlightIdx(idx)}
                     onClick={() => {
-                      onChange(opt.value);
+                      if (opt.value !== value) {
+                        onChange(opt.value);
+                      }
                       setOpen(false);
                     }}
                     className={cn(
@@ -556,6 +560,7 @@ export function EditableCombobox({
   disabled,
   className,
   forceOpenToken,
+  onBeforeOpen,
   emptyHint = '暂无候选项，可直接输入',
 }: {
   id?: string;
@@ -570,6 +575,8 @@ export function EditableCombobox({
   disabled?: boolean;
   className?: string;
   forceOpenToken?: number;
+  /** 用户主动点击展开下拉列表前触发；返回 true 时由外部接管后续展开（例如先异步拉取列表）。 */
+  onBeforeOpen?: () => boolean | void;
   emptyHint?: string;
 }) {
   const [open, setOpen] = React.useState(false);
@@ -578,9 +585,18 @@ export function EditableCombobox({
   const [highlightIdx, setHighlightIdx] = React.useState(-1);
   const anchorRef = React.useRef<HTMLDivElement>(null);
   const listRef = React.useRef<HTMLDivElement>(null);
+  // 每次 forceOpenToken 递增仅消费一次，避免保存配置等操作让 disabled 从 true 恢复 false 时误弹出下拉框。
+  const lastForceOpenTokenRef = React.useRef(forceOpenToken ?? 0);
+  const pendingForceOpenRef = React.useRef(false);
 
   React.useEffect(() => {
-    if (forceOpenToken && forceOpenToken > 0 && !disabled) {
+    const token = forceOpenToken ?? 0;
+    if (token > lastForceOpenTokenRef.current) {
+      lastForceOpenTokenRef.current = token;
+      pendingForceOpenRef.current = true;
+    }
+    if (pendingForceOpenRef.current && !disabled) {
+      pendingForceOpenRef.current = false;
       setFilterByInput(false);
       setOpen(true);
     }
@@ -664,6 +680,7 @@ export function EditableCombobox({
             if (e.key === 'ArrowDown' && !disabled) {
               e.preventDefault();
               if (!open) {
+                if (onBeforeOpen?.() === true) return;
                 setFilterByInput(false);
                 setOpen(true);
               } else if (filtered.length > 0) {
@@ -700,6 +717,9 @@ export function EditableCombobox({
           aria-haspopup="listbox"
           aria-expanded={open}
           onClick={() => {
+            if (!open && onBeforeOpen?.() === true) {
+              return;
+            }
             setFilterByInput(false);
             setOpen((prev) => !prev);
           }}

@@ -32,6 +32,7 @@ import {
   type LocalRuntimeSnapshot,
   type LogEntry,
   type LogLevel,
+  type MagpieInstallProgress,
   type ModelOption,
   type PageId,
   type ParamsView,
@@ -87,6 +88,83 @@ const EMPTY_PARAMS: ParamsView = {
 };
 
 const CLOSE_BLOCKED_MESSAGE = '正在执行任务，请等待当前操作完成后再关闭窗口';
+const FETCHED_MODELS_STORAGE_KEY = 'renpy-translator:fetched-models:v1';
+const PROVIDER_MEMORY_STORAGE_KEY = 'renpy-translator:provider-memory:v1';
+
+interface ProviderDraftMemory {
+  baseUrl: string;
+  model: string;
+}
+
+function normalizeAddressCacheKey(address: string): string {
+  return address.trim().replace(/\/+$/, '').toLowerCase();
+}
+
+function normalizeGameScopeKey(root: string): string {
+  return root.trim().replace(/[\\/]+$/, '').toLowerCase() || '__default__';
+}
+
+function readFetchedModelsCache(): Record<string, string[]> {
+  try {
+    const raw = window.localStorage.getItem(FETCHED_MODELS_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed: unknown = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
+    const result: Record<string, string[]> = {};
+    for (const [key, value] of Object.entries(parsed as Record<string, unknown>)) {
+      if (Array.isArray(value)) {
+        const items = value.filter((item): item is string => typeof item === 'string' && item.trim().length > 0);
+        if (items.length > 0) result[key] = items;
+      }
+    }
+    return result;
+  } catch {
+    return {};
+  }
+}
+
+function writeFetchedModelsCache(cache: Record<string, string[]>) {
+  try {
+    const entries = Object.entries(cache).slice(-50);
+    window.localStorage.setItem(FETCHED_MODELS_STORAGE_KEY, JSON.stringify(Object.fromEntries(entries)));
+  } catch {
+    // 忽略受限环境或容量超限时的持久化失败。
+  }
+}
+
+function readProviderMemoryCache(): Record<string, Record<string, ProviderDraftMemory>> {
+  try {
+    const raw = window.localStorage.getItem(PROVIDER_MEMORY_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed: unknown = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
+    const result: Record<string, Record<string, ProviderDraftMemory>> = {};
+    for (const [scope, channels] of Object.entries(parsed as Record<string, unknown>)) {
+      if (!channels || typeof channels !== 'object' || Array.isArray(channels)) continue;
+      const validChannels: Record<string, ProviderDraftMemory> = {};
+      for (const [channelId, entry] of Object.entries(channels as Record<string, unknown>)) {
+        if (!entry || typeof entry !== 'object' || Array.isArray(entry)) continue;
+        const candidate = entry as Record<string, unknown>;
+        if (typeof candidate.baseUrl === 'string' && typeof candidate.model === 'string') {
+          validChannels[channelId] = { baseUrl: candidate.baseUrl, model: candidate.model };
+        }
+      }
+      if (Object.keys(validChannels).length > 0) result[scope] = validChannels;
+    }
+    return result;
+  } catch {
+    return {};
+  }
+}
+
+function writeProviderMemoryCache(cache: Record<string, Record<string, ProviderDraftMemory>>) {
+  try {
+    const entries = Object.entries(cache).slice(-100);
+    window.localStorage.setItem(PROVIDER_MEMORY_STORAGE_KEY, JSON.stringify(Object.fromEntries(entries)));
+  } catch {
+    // 忽略持久化异常。
+  }
+}
 
 function paramsEqual(a: ParamsView, b: ParamsView): boolean {
   return (
@@ -170,6 +248,28 @@ export function App() {
   const [hasEncryptedKey, setHasEncryptedKey] = React.useState(false);
   const [lastTestResult, setLastTestResult] = React.useState<ApiTestResult | null>(null);
   const [params, setParams] = React.useState<ParamsView>(EMPTY_PARAMS);
+
+  // 跨页面保留 Magpie CLI 安装进度，避免切换页签后进度条丢失
+  const [magpieInstalling, setMagpieInstalling] = React.useState(false);
+  const magpieInstallingRef = React.useRef(false);
+  const [magpieInstallProgress, setMagpieInstallProgress] =
+    React.useState<MagpieInstallProgress | null>(null);
+  const [magpieInstallMessage, setMagpieInstallMessage] = React.useState('');
+  const [magpieProbeToken, setMagpieProbeToken] = React.useState(0);
+
+  // 按地址记住最近一次获取的可用模型列表；按游戏 + 渠道记住切换前的模型与地址
+  const fetchedModelsCacheRef = React.useRef<Record<string, string[]>>(readFetchedModelsCache());
+  const providerMemoryCacheRef = React.useRef<
+    Record<string, Record<string, ProviderDraftMemory>>
+  >(readProviderMemoryCache());
+  const loadedRootRef = React.useRef(loadedRoot);
+  loadedRootRef.current = loadedRoot;
+  const selectedProviderIdRef = React.useRef(selectedProviderId);
+  selectedProviderIdRef.current = selectedProviderId;
+  const baseUrlRef = React.useRef(baseUrl);
+  baseUrlRef.current = baseUrl;
+  const modelRef = React.useRef(model);
+  modelRef.current = model;
 
   // 本地模型托管状态
   const [localSnapshot, setLocalSnapshot] = React.useState<LocalModelPageSnapshot | null>(null);
@@ -256,15 +356,60 @@ export function App() {
     document.documentElement.classList.toggle('dark', next.is_dark);
   }, []);
 
+  const cachedModelsForUrl = React.useCallback((url: string, usesLocal: boolean): ModelOption[] => {
+    if (usesLocal) return [{ id: LOCAL_MODEL_ID, label: '本机托管' }];
+    const key = normalizeAddressCacheKey(url);
+    if (!key) return [];
+    const list = fetchedModelsCacheRef.current[key] ?? [];
+    return list.map((id) => ({ id, label: '' }));
+  }, []);
+
+  const rememberProviderDraft = React.useCallback(
+    (root: string, providerId: string, draft: ProviderDraftMemory) => {
+      if (providerId === LOCAL_PROVIDER_ID) return;
+      const scope = normalizeGameScopeKey(root);
+      const nextScope = {
+        ...(providerMemoryCacheRef.current[scope] ?? {}),
+        [providerId]: draft,
+      };
+      providerMemoryCacheRef.current = {
+        ...providerMemoryCacheRef.current,
+        [scope]: nextScope,
+      };
+      writeProviderMemoryCache(providerMemoryCacheRef.current);
+    },
+    []
+  );
+
+  const getProviderMemory = React.useCallback(
+    (root: string, providerId: string): ProviderDraftMemory | null => {
+      const scope = normalizeGameScopeKey(root);
+      return providerMemoryCacheRef.current[scope]?.[providerId] ?? null;
+    },
+    []
+  );
+
   const applyConfigToForm = React.useCallback(
-    (cfg: ConfigView, portForLocal?: number) => {
+    (cfg: ConfigView, portForLocal?: number, rootOverride?: string) => {
       const effectivePort = portForLocal ?? localPortRef.current;
       const usesLocal = !cfg.use_magpie && isLocalGatewayUrl(cfg.base_url, effectivePort);
+      const providerId = cfg.use_magpie
+        ? MAGPIE_PROVIDER_ID
+        : usesLocal
+          ? LOCAL_PROVIDER_ID
+          : 'custom';
+      const scopeRoot = rootOverride ?? loadedRootRef.current;
+      if (providerId !== LOCAL_PROVIDER_ID) {
+        rememberProviderDraft(scopeRoot, providerId, {
+          baseUrl: cfg.base_url,
+          model: cfg.model,
+        });
+      }
       setSavedConfig(cfg);
-      setSelectedProviderId(cfg.use_magpie ? MAGPIE_PROVIDER_ID : usesLocal ? LOCAL_PROVIDER_ID : 'custom');
+      setSelectedProviderId(providerId);
       setBaseUrl(cfg.base_url);
       setModel(cfg.model);
-      setModelOptions(usesLocal ? [{ id: LOCAL_MODEL_ID, label: '本机托管' }] : []);
+      setModelOptions(cachedModelsForUrl(cfg.base_url, usesLocal));
       setModelFetchStatus('');
       setDraftKey(EMPTY_KEY);
       setClearKey(false);
@@ -274,7 +419,7 @@ export function App() {
       setCustomFontPath(cfg.font_preset === CUSTOM_FONT_PRESET ? cfg.font : '');
       setParams(cfg.params);
     },
-    []
+    [cachedModelsForUrl, rememberProviderDraft]
   );
 
   const applyLoadedGame = React.useCallback(
@@ -295,6 +440,7 @@ export function App() {
       const packs = packsOverride ?? bundledPacksRef.current;
       setGameRoot(loaded.root);
       setLoadedRoot(loaded.root);
+      loadedRootRef.current = loaded.root;
       setGamesHistory(loaded.games_history);
       setCacheStats(loaded.cache_stats);
       setGameStatus(loaded.installation.status);
@@ -310,7 +456,7 @@ export function App() {
               : GENERIC_PACK_ID;
         setSelectedPack(nextPack);
       }
-      if (refreshConfig) applyConfigToForm(loaded.config, portForLocal);
+      if (refreshConfig) applyConfigToForm(loaded.config, portForLocal, loaded.root);
       appendLog(loaded.installation.status);
       if (
         refreshPack &&
@@ -326,18 +472,28 @@ export function App() {
     [appendLog, applyConfigToForm]
   );
 
-  const syncFormToLocalModel = React.useCallback((port: number) => {
-    const targetUrl = `http://127.0.0.1:${port}/v1`;
-    setSelectedProviderId(LOCAL_PROVIDER_ID);
-    setBaseUrl(targetUrl);
-    setModel(LOCAL_MODEL_ID);
-    setModelOptions([{ id: LOCAL_MODEL_ID, label: '本机托管' }]);
-    setModelFetchStatus('');
-    setDraftKey(EMPTY_KEY);
-    // 后端保存本机网关地址时会自动忽略密钥；这里绝不能把 clearKey 置 true，否则用户切回云端 API 保存时会永久删除已加密的云端 Key。
-    setClearKey(false);
-    setLastTestResult(null);
-  }, []);
+  const syncFormToLocalModel = React.useCallback(
+    (port: number) => {
+      // 切往本机模型前保留当前非本机渠道（如 Magpie）的模型和地址，切回时自动恢复。
+      if (selectedProviderIdRef.current !== LOCAL_PROVIDER_ID) {
+        rememberProviderDraft(loadedRootRef.current, selectedProviderIdRef.current, {
+          baseUrl: baseUrlRef.current,
+          model: modelRef.current,
+        });
+      }
+      const targetUrl = `http://127.0.0.1:${port}/v1`;
+      setSelectedProviderId(LOCAL_PROVIDER_ID);
+      setBaseUrl(targetUrl);
+      setModel(LOCAL_MODEL_ID);
+      setModelOptions([{ id: LOCAL_MODEL_ID, label: '本机托管' }]);
+      setModelFetchStatus('');
+      setDraftKey(EMPTY_KEY);
+      // 后端保存本机网关地址时会自动忽略密钥；这里绝不能把 clearKey 置 true，否则用户切回云端 API 保存时会永久删除已加密的云端 Key。
+      setClearKey(false);
+      setLastTestResult(null);
+    },
+    [rememberProviderDraft]
+  );
 
   // 仅当已加载具体游戏目录时才将表单改动视为“未保存配置”
   const apiDirty = React.useMemo(() => {
@@ -361,16 +517,27 @@ export function App() {
   const handleDiscardApiChanges = React.useCallback(() => {
     if (!savedConfig) return;
     const usesLocal = !savedConfig.use_magpie && isLocalGatewayUrl(savedConfig.base_url, localPort);
-    setSelectedProviderId(savedConfig.use_magpie ? MAGPIE_PROVIDER_ID : usesLocal ? LOCAL_PROVIDER_ID : 'custom');
+    const providerId = savedConfig.use_magpie
+      ? MAGPIE_PROVIDER_ID
+      : usesLocal
+        ? LOCAL_PROVIDER_ID
+        : 'custom';
+    if (providerId !== LOCAL_PROVIDER_ID) {
+      rememberProviderDraft(loadedRootRef.current, providerId, {
+        baseUrl: savedConfig.base_url,
+        model: savedConfig.model,
+      });
+    }
+    setSelectedProviderId(providerId);
     setBaseUrl(savedConfig.base_url);
     setModel(savedConfig.model);
-    setModelOptions(usesLocal ? [{ id: LOCAL_MODEL_ID, label: '本机托管' }] : []);
+    setModelOptions(cachedModelsForUrl(savedConfig.base_url, usesLocal));
     setModelFetchStatus('');
     setDraftKey(EMPTY_KEY);
     setClearKey(false);
     setLastTestResult(null);
     pushToast('已还原未保存的 API 改动', 'info');
-  }, [localPort, pushToast, savedConfig]);
+  }, [cachedModelsForUrl, localPort, pushToast, rememberProviderDraft, savedConfig]);
 
   const handleDiscardAdvancedChanges = React.useCallback(() => {
     if (!savedConfig) return;
@@ -385,6 +552,7 @@ export function App() {
     let unlistenLocalStatus: (() => void) | undefined;
     let unlistenLocalDownload: (() => void) | undefined;
     let unlistenPretranslateBatch: (() => void) | undefined;
+    let unlistenMagpieInstall: (() => void) | undefined;
 
     const finishStartup = () => {
       if (!mounted) return;
@@ -499,6 +667,15 @@ export function App() {
       })
       .catch(() => {});
 
+    listen<MagpieInstallProgress>('magpie-install-progress', (event) => {
+      if (mounted) setMagpieInstallProgress(event.payload);
+    })
+      .then((fn) => {
+        if (!mounted) fn();
+        else unlistenMagpieInstall = fn;
+      })
+      .catch(() => {});
+
     const media = window.matchMedia('(prefers-color-scheme: dark)');
     const onSystemThemeChange = () => {
       void api
@@ -516,6 +693,7 @@ export function App() {
       unlistenLocalStatus?.();
       unlistenLocalDownload?.();
       unlistenPretranslateBatch?.();
+      unlistenMagpieInstall?.();
       media.removeEventListener('change', onSystemThemeChange);
     };
   }, [appendLog, applyConfigToForm, applyLoadedGame, applyThemeClass]);
@@ -523,7 +701,7 @@ export function App() {
   const closePendingRef = React.useRef(false);
   const handleCloseRequest = React.useEffectEvent(async () => {
     if (closePendingRef.current) return;
-    if (busy) {
+    if (busy || magpieInstalling) {
       pushToast(CLOSE_BLOCKED_MESSAGE, 'warning');
       return;
     }
@@ -1152,7 +1330,44 @@ export function App() {
     setBaseUrl(address);
   };
 
+  const handleInstallMagpieCli = React.useCallback(async () => {
+    if (magpieInstallingRef.current) return;
+    magpieInstallingRef.current = true;
+    setMagpieInstalling(true);
+    setMagpieInstallMessage('');
+    setMagpieInstallProgress({
+      stage: 'preparing',
+      message: '正在通过 WinGet 查找 Magpie CLI…',
+      detail: '',
+      percent: null,
+    });
+    appendLog('正在通过 WinGet 安装 Magpie CLI…');
+    try {
+      await api.magpieInstallCli();
+      setMagpieInstallMessage('Magpie CLI 已安装，可以在软件内配置。');
+      appendLog('Magpie CLI 已通过 WinGet 安装完成。', 'success');
+      pushToast('Magpie CLI 安装完成', 'success');
+    } catch (err) {
+      const reason = errorMessage(err);
+      setMagpieInstallMessage(reason);
+      appendLog(reason, 'error');
+    } finally {
+      magpieInstallingRef.current = false;
+      setMagpieInstalling(false);
+      setMagpieInstallProgress(null);
+      setMagpieProbeToken((token) => token + 1);
+    }
+  }, [appendLog, pushToast]);
+
   const handleSelectProvider = (providerId: string) => {
+    // 重复点击当前已选中的渠道时不做任何变更，避免误清空模型与下拉列表。
+    if (providerId === selectedProviderId) return;
+    if (selectedProviderId !== LOCAL_PROVIDER_ID) {
+      rememberProviderDraft(loadedRootRef.current, selectedProviderId, {
+        baseUrl,
+        model,
+      });
+    }
     if (providerId === LOCAL_PROVIDER_ID) {
       syncFormToLocalModel(localPort);
       setActivePage('local');
@@ -1164,16 +1379,36 @@ export function App() {
     setModelFetchStatus('');
     setLastTestResult(null);
     if (providerId === MAGPIE_PROVIDER_ID) {
-      changeApiAddress(MAGPIE_BASE_URL);
-      setModel('');
-      setModelOptions([]);
+      const remembered = getProviderMemory(loadedRootRef.current, MAGPIE_PROVIDER_ID);
+      const nextUrl =
+        remembered?.baseUrl.trim() ||
+        (savedConfig?.use_magpie && savedConfig.base_url.trim()
+          ? savedConfig.base_url
+          : MAGPIE_BASE_URL);
+      const nextModel =
+        remembered !== null
+          ? remembered.model
+          : savedConfig?.use_magpie
+            ? savedConfig.model
+            : '';
+      changeApiAddress(nextUrl);
+      setModel(nextModel);
+      setModelOptions(cachedModelsForUrl(nextUrl, false));
       return;
     }
-    if (savedConfig && hasLegacyApi) {
-      changeApiAddress(savedConfig.base_url);
-      setModel(savedConfig.model);
-    }
-    setModelOptions([]);
+    const remembered = getProviderMemory(loadedRootRef.current, 'custom');
+    const nextUrl =
+      remembered?.baseUrl.trim() ||
+      (savedConfig && hasLegacyApi ? savedConfig.base_url : baseUrl);
+    const nextModel =
+      remembered !== null
+        ? remembered.model
+        : savedConfig && hasLegacyApi
+          ? savedConfig.model
+          : '';
+    changeApiAddress(nextUrl);
+    setModel(nextModel);
+    setModelOptions(cachedModelsForUrl(nextUrl, false));
   };
 
   // ─── 本地模型托管交互 ────────────────────────────────────────────────────────
@@ -1211,6 +1446,12 @@ export function App() {
         setLocalSnapshot(currentSnap);
       }
       const localUrl = `http://127.0.0.1:${currentSnap.settings.port}/v1`;
+      if (selectedProviderIdRef.current !== LOCAL_PROVIDER_ID) {
+        rememberProviderDraft(loadedRoot, selectedProviderIdRef.current, {
+          baseUrl: baseUrlRef.current,
+          model: modelRef.current,
+        });
+      }
       const updated = await api.saveConfig({
         ...buildFormInput(loadedRoot),
         base_url: localUrl,
@@ -1976,6 +2217,14 @@ export function App() {
         clear_key: clearKey,
         timeout_seconds: params.request_timeout_seconds,
       });
+      const cacheKey = normalizeAddressCacheKey(baseUrl);
+      if (cacheKey) {
+        fetchedModelsCacheRef.current = {
+          ...fetchedModelsCacheRef.current,
+          [cacheKey]: fetched,
+        };
+        writeFetchedModelsCache(fetchedModelsCacheRef.current);
+      }
       setModelOptions(fetched.map((id) => ({ id, label: '' })));
       if (selectedProviderId !== MAGPIE_PROVIDER_ID && !model.trim() && fetched.length > 0) {
         setModel(fetched[0]);
@@ -2312,6 +2561,11 @@ export function App() {
                 localPort={localPort}
                 localEnabled={localEnabled}
                 localActiveModelName={localActiveModelName}
+                magpieInstalling={magpieInstalling}
+                magpieInstallProgress={magpieInstallProgress}
+                magpieInstallMessage={magpieInstallMessage}
+                magpieProbeToken={magpieProbeToken}
+                onInstallMagpieCli={handleInstallMagpieCli}
                 onNavigateGames={() => setActivePage('games')}
                 onNavigateLocal={() => setActivePage('local')}
                 onNavigateMagpie={() => setActivePage('magpie')}
@@ -2319,12 +2573,24 @@ export function App() {
                 onSelectProvider={handleSelectProvider}
                 onBaseUrlChange={(v) => {
                   changeApiAddress(v);
+                  if (selectedProviderId !== LOCAL_PROVIDER_ID) {
+                    rememberProviderDraft(loadedRootRef.current, selectedProviderId, {
+                      baseUrl: v,
+                      model,
+                    });
+                  }
                   setLastTestResult(null);
-                  setModelOptions([]);
+                  setModelOptions(cachedModelsForUrl(v, selectedProviderId === LOCAL_PROVIDER_ID));
                   setModelFetchStatus('');
                 }}
                 onModelChange={(v) => {
                   setModel(v);
+                  if (selectedProviderId !== LOCAL_PROVIDER_ID) {
+                    rememberProviderDraft(loadedRootRef.current, selectedProviderId, {
+                      baseUrl,
+                      model: v,
+                    });
+                  }
                   setLastTestResult(null);
                 }}
                 onFetchModels={handleFetchModels}
