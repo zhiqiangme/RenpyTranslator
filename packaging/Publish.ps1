@@ -39,6 +39,8 @@ function Remove-DirectoryWithRetry {
 }
 
 try {
+    if (-not $SkipTests) { & (Join-Path $repo "tools/Test-TranslationNames.ps1") }
+
     # 1. 构建 React + Vite 前端产物至 desktop/dist（供 Tauri 嵌入二进制）
     $tscScript = Join-Path $desktopDir "node_modules/typescript/bin/tsc"
     $viteScript = Join-Path $desktopDir "node_modules/vite/bin/vite.js"

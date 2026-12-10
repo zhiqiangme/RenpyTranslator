@@ -62,7 +62,8 @@ function Build-EnglishTitlePattern {
 function Test-PackDirectory {
     param(
         [string]$Label,
-        [string]$Directory
+        [string]$Directory,
+        [bool]$Bundled
     )
 
     if (-not (Test-Path -LiteralPath $Directory -PathType Container)) {
@@ -79,6 +80,10 @@ function Test-PackDirectory {
     }
 
     $protectedNamesPath = Join-Path $Directory "protected-names.json"
+    $namePatterns = @()
+    if ($Bundled -and -not (Test-Path -LiteralPath $protectedNamesPath -PathType Leaf)) {
+        throw "内置包缺少 protected-names.json：$Directory"
+    }
     if (Test-Path -LiteralPath $protectedNamesPath -PathType Leaf) {
         $protectedRaw = Get-Content -LiteralPath $protectedNamesPath -Raw -Encoding utf8
         $protectedParsed = ConvertFrom-Json -InputObject $protectedRaw -NoEnumerate
@@ -89,6 +94,7 @@ function Test-PackDirectory {
             if (-not ($entry -is [string]) -or [string]::IsNullOrWhiteSpace($entry)) {
                 throw "protected-names.json 包含非字符串或空项：$protectedNamesPath"
             }
+            $namePatterns += [regex]::new("(?<![A-Za-z0-9])" + [regex]::Escape($entry.Trim()) + "(?![A-Za-z0-9])", "IgnoreCase,CultureInvariant")
         }
     }
 
@@ -140,7 +146,10 @@ function Test-PackDirectory {
 
             try {
                 $record = $line | ConvertFrom-Json -ErrorAction Stop
-                $source = [string]$record.source
+                if ($record.source -isnot [string] -or $record.translation -isnot [string]) {
+                    throw "source 和 translation 必须是字符串"
+                }
+                $source = $record.source
                 $translation = [string]$record.translation
             } catch {
                 $jsonErrorCount++
@@ -164,6 +173,19 @@ function Test-PackDirectory {
                 $issues.Add("Ren'Py 标记：${relPath}:${lineNumber}")
             }
 
+            foreach ($pattern in $namePatterns) {
+                if ($pattern.IsMatch($source) -and -not $pattern.IsMatch($translation)) {
+                    $nameErrorCount++
+                    $issues.Add("缺少角色原名：${relPath}:${lineNumber} $source")
+                }
+            }
+            $printf = '%(?:\([A-Za-z_]\w*\))?[#0\-+]?(?:\d+|\*)?(?:\.(?:\d+|\*))?[diouxXeEfFgGcrs%]'
+            $srcPrintf = @([regex]::Matches($source, $printf) | ForEach-Object Value | Where-Object { $_ -cne '%%' } | Sort-Object -CaseSensitive)
+            $trPrintf = @([regex]::Matches($translation, $printf) | ForEach-Object Value | Where-Object { $_ -cne '%%' } | Sort-Object -CaseSensitive)
+            if (($srcPrintf -join [char]0) -cne ($trPrintf -join [char]0)) {
+                $markerErrorCount++
+                $issues.Add("printf 占位符：${relPath}:${lineNumber}")
+            }
             foreach ($rule in $nameRules) {
                 $sourceForms = @([string]$rule.source)
                 if ($rule.source_variants) {
@@ -223,7 +245,7 @@ function Test-PackDirectory {
     $rulesNote = if ($nameRules.Count -gt 0 -or $nameAliasRules.Count -gt 0 -or $fullNameRules.Count -gt 0) {
         "（含 name-rules.json）"
     } else {
-        "（仅基础格式与标记校验）"
+        "（基础格式、占位符与已声明的角色名单）"
     }
     Write-Host (
         "[{0}] 已校验 {1} 个分卷、{2} 条{3}：JSON={4}，重复={5}，标记={6}，中文人名={7}，昵称扩写={8}，英文全名={9}，英文敬称={10}" -f
@@ -251,6 +273,7 @@ if (-not [string]::IsNullOrWhiteSpace($SourceDirectory)) {
     $resolved = [IO.Path]::GetFullPath($SourceDirectory)
     $targets += [pscustomobject]@{
         Label = Split-Path -Leaf $resolved
+        Bundled = $false
         Directory = $resolved
     }
 } else {
@@ -273,11 +296,12 @@ if (-not [string]::IsNullOrWhiteSpace($SourceDirectory)) {
     foreach ($item in $packs) {
         $targets += [pscustomobject]@{
             Label = [string]$item.id
+            Bundled = $true
             Directory = Join-Path $repo ("translations/" + [string]$item.id)
         }
     }
 }
 
 foreach ($target in $targets) {
-    Test-PackDirectory -Label $target.Label -Directory $target.Directory
+    Test-PackDirectory -Label $target.Label -Directory $target.Directory -Bundled $target.Bundled
 }

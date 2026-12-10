@@ -11,13 +11,15 @@ import re
 from pathlib import Path
 
 
-CHARACTER_PATTERN = re.compile(
-    r'^\s*\$\s+([A-Za-z_]\w*)\s*=\s*Character\(\s*(u?[\'"].*?[\'"])'
-)
 PYTHON_STRING_LITERAL = (
     r"(?:[uU]?[rR]?|[rR][uU]?)"
     r"(?:\"(?:\\.|[^\"\\])*\"|'(?:\\.|[^'\\])*')"
 )
+CHARACTER_PATTERN = re.compile(
+    r"^\s*(?:(?:\$|define|default)\s+)?([A-Za-z_]\w*)\s*=\s*(?:Dynamic|ADV|NVL)?Character\(\s*(?:name\s*=\s*)?(?:_\(\s*)?(" + PYTHON_STRING_LITERAL + ")"
+)
+# Ignore quotes and brackets in comments, while preserving hashes inside string literals.
+LEXEMES = re.compile(PYTHON_STRING_LITERAL + r"|#[^\n]*")
 QUOTED_PATTERN = r"(?P<quoted>" + PYTHON_STRING_LITERAL + r")"
 DIALOGUE_PATTERN = re.compile(
     r"^\s*(?P<prefix>[A-Za-z_]\w*(?:\s+[A-Za-z_]\w*)*)\s+"
@@ -37,16 +39,15 @@ TRANSLATION_CALL_PATTERN = re.compile(
     r"(?<!\w)_(?:p)?\(\s*" + QUOTED_PATTERN + r"\s*\)"
 )
 DYNAMIC_LIST_START_PATTERN = re.compile(
-    r"^\s*(?:default\s+)?(?P<name>details_info|success_msg)\s*=\s*\["
+    r"^\s*(?:default\s+)?(?P<name>[A-Za-z_]\w*)\s*=\s*\["
 )
 SHOW_SCREEN_TEXT_PATTERN = re.compile(
     r"renpy\.show_screen\(\s*"
-    r"(?:[uU]?\"(?:yoshi_says|hyunjin_says)\"|"
-    r"[uU]?'(?:yoshi_says|hyunjin_says)')\s*,\s*"
+    r"""[uU]?["'](?P<screen>[A-Za-z_]\w*)["']\s*,\s*"""
     + QUOTED_PATTERN
 )
 REACTION_MAP_START_PATTERN = re.compile(
-    r"^\s*text_reactions_[A-Za-z_]\w*\s*=\s*\{"
+    r"^\s*(?P<name>[A-Za-z_]\w*)\s*=\s*\{"
 )
 REACTION_PAIR_PATTERN = re.compile(
     r"^\s*[\[(]\s*" + QUOTED_PATTERN + r"\s*,\s*" + PYTHON_STRING_LITERAL
@@ -106,7 +107,7 @@ def collect_characters(files: list[Path]) -> dict[str, str]:
     return characters
 
 
-def file_priority(path: Path) -> tuple[int, str]:
+def file_priority(path: Path, rules: dict) -> tuple[int, str]:
     """界面文本优先，其次按主线和路线文件名排序。"""
     name = path.name.lower()
     ui_files = {
@@ -124,9 +125,9 @@ def file_priority(path: Path) -> tuple[int, str]:
         return (0, name)
     if name == "script.rpy":
         return (1, name)
-    if re.fullmatch(r"day[1-6]\.rpy", name):
+    if name in rules.get("priority_scripts", ()):
         return (2, name)
-    if name.startswith("day"):
+    if any(name.startswith(p.lower()) for p in rules.get("priority_prefixes", ())):
         return (3, name)
     return (4, name)
 
@@ -155,7 +156,7 @@ def add_record(
             "kind": kind,
             "speaker": speaker,
             "speaker_name": speaker_name,
-            "file": path.name,
+            "file": path.as_posix(),
             "line": line_number,
             "label": label,
             "context": context[-3:],
@@ -163,10 +164,17 @@ def add_record(
     )
 
 
+def source_files(source_dir: Path):
+    return sorted(p for p in source_dir.rglob("*.rpy")
+                  if not p.name.lower().startswith("zz_live_translator")
+                  and not set(x.lower() for x in p.relative_to(source_dir).parts[:-1]) & {"tl", "cache", "saves", "live_translator"})
+
+
 def build_records(
-    source_dir: Path, existing_sources: set[str]
+    source_dir: Path, existing_sources: set[str], rules: dict | None = None
 ) -> tuple[list[dict[str, object]], dict[str, str]]:
-    files = sorted(source_dir.glob("*.rpy"), key=file_priority)
+    rules = rules or {}
+    files = sorted(source_files(source_dir), key=lambda p: file_priority(p, rules))
     characters = collect_characters(files)
     records: list[dict[str, object]] = []
     seen: set[str] = set()
@@ -175,13 +183,16 @@ def build_records(
         label = ""
         recent_dialogue: list[str] = []
         dynamic_list_name = ""
-        dynamic_list_indent = 0
+        list_depth = 0
         reaction_map_active = False
-        reaction_map_indent = 0
+        map_depth = 0
         lines = path.read_text(encoding="utf-8-sig", errors="replace").splitlines()
         for line_number, line in enumerate(lines, 1):
+            comment = next((m for m in LEXEMES.finditer(line) if m.group().startswith("#")), None)
+            if comment:
+                line = line[:comment.start()]
+            delimiters = PYTHON_STRING_PATTERN.sub("", line)
             stripped_line = line.lstrip()
-            line_indent = len(line) - len(stripped_line)
             label_match = LABEL_PATTERN.match(line)
             if label_match:
                 label = label_match.group(1)
@@ -189,26 +200,14 @@ def build_records(
             extracted: list[tuple[str, str, str]] = []
 
             dynamic_list_match = DYNAMIC_LIST_START_PATTERN.match(line)
-            if dynamic_list_match:
+            if dynamic_list_match and dynamic_list_match["name"] in rules.get("text_lists", ()):
                 dynamic_list_name = dynamic_list_match.group("name")
-                dynamic_list_indent = line_indent
-            elif (
-                dynamic_list_name
-                and stripped_line.startswith("]")
-                and line_indent <= dynamic_list_indent
-            ):
-                dynamic_list_name = ""
+                list_depth = 0
 
             reaction_map_match = REACTION_MAP_START_PATTERN.match(line)
-            if reaction_map_match:
+            if reaction_map_match and any(reaction_map_match["name"].startswith(p) for p in rules.get("reaction_prefixes", ())):
                 reaction_map_active = True
-                reaction_map_indent = line_indent
-            elif (
-                reaction_map_active
-                and stripped_line.startswith("}")
-                and line_indent <= reaction_map_indent
-            ):
-                reaction_map_active = False
+                map_depth = 0
 
             # 找不同小游戏把提示语放在 Python 列表中，普通对话规则抓不到。
             if dynamic_list_name:
@@ -219,11 +218,14 @@ def build_records(
                     except (SyntaxError, ValueError):
                         continue
                     if (
-                        dynamic_list_name == "details_info"
-                        and re.fullmatch(r"error_\d+", dynamic_source)
+                        re.fullmatch(r"error_\d+", dynamic_source)
                     ):
                         continue
                     extracted.append(("minigame", "", quoted))
+
+                list_depth += delimiters.count("[") - delimiters.count("]")
+                if list_depth <= 0:
+                    dynamic_list_name = ""
 
             # 互动热点语音字幕来自 Python 字典中 (文本, 音频) 的配对。
             if reaction_map_active:
@@ -233,10 +235,14 @@ def build_records(
                         ("minigame", "", reaction_pair_match.group("quoted"))
                     )
 
+                map_depth += delimiters.count("{") - delimiters.count("}")
+                if map_depth <= 0:
+                    reaction_map_active = False
+
             # 失败提示通过 show_screen 的第二个位置参数动态传入。
             if not stripped_line.startswith("#"):
                 show_screen_match = SHOW_SCREEN_TEXT_PATTERN.search(line)
-                if show_screen_match:
+                if show_screen_match and show_screen_match["screen"] in rules.get("text_screens", ()):
                     extracted.append(
                         ("minigame", "", show_screen_match.group("quoted"))
                     )
@@ -277,7 +283,7 @@ def build_records(
                     existing_sources,
                     source,
                     kind,
-                    path,
+                    path.relative_to(source_dir),
                     line_number,
                     label,
                     speaker,
@@ -302,10 +308,13 @@ def main() -> int:
         default=[],
         help="已翻译 JSONL，可重复指定",
     )
+    packs = json.loads((Path(__file__).resolve().parents[1] / "translations/packs.json").read_text(encoding="utf-8-sig"))["packs"]
+    profiles = {p["id"]: p.get("extraction", {}) for p in packs}
+    parser.add_argument("--pack", choices=sorted(profiles), help="使用指定游戏的提取规则")
     arguments = parser.parse_args()
 
     existing_sources = load_existing_sources(arguments.existing)
-    records, characters = build_records(arguments.source_dir, existing_sources)
+    records, characters = build_records(arguments.source_dir, existing_sources, profiles.get(arguments.pack))
     arguments.output.parent.mkdir(parents=True, exist_ok=True)
     with arguments.output.open("w", encoding="utf-8", newline="\n") as output_file:
         for record in records:
@@ -318,7 +327,7 @@ def main() -> int:
     print(
         json.dumps(
             {
-                "files": len(list(arguments.source_dir.glob("*.rpy"))),
+                "files": len(source_files(arguments.source_dir)),
                 "characters": len(characters),
                 "records": len(records),
                 "kinds": kind_counts,
