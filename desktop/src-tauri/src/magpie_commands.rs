@@ -9,7 +9,9 @@ use std::time::{Duration, Instant};
 
 use renpy_translator_core::magpie;
 use serde::Serialize;
-use tauri::{AppHandle, Emitter};
+use tauri::{AppHandle, Emitter, State};
+
+use crate::magpie_embed::MagpieEmbed;
 
 const WINGET_PACKAGE: &str = "yetone.Magpie.CLI";
 const MAGPIE_INSTALL_PROGRESS_EVENT: &str = "magpie-install-progress";
@@ -35,11 +37,12 @@ impl MagpieInstallProgress {
 
 #[derive(Serialize)]
 pub struct MagpieStatus {
-    base_url: String,
-    version: Option<String>,
-    cli_available: bool,
-    web_available: bool,
-    winget_available: bool,
+    pub base_url: String,
+    pub version: Option<String>,
+    pub cli_available: bool,
+    pub web_available: bool,
+    pub winget_available: bool,
+    pub managed_by_app: bool,
 }
 
 fn configured_port() -> u16 {
@@ -128,8 +131,10 @@ pub(crate) fn background_command(executable: PathBuf) -> Command {
     command
 }
 
-#[tauri::command]
-pub async fn magpie_status(address: String) -> Result<MagpieStatus, String> {
+pub(crate) async fn inspect_magpie_status(
+    address: String,
+    managed_by_app: bool,
+) -> Result<MagpieStatus, String> {
     let selected = magpie::validate_base_url(&address).map_err(|err| err.to_string())?;
     let (probe, web_available) = tokio::join!(magpie::probe(&address), magpie::web_is_running());
     let mut version = probe.ok();
@@ -150,7 +155,16 @@ pub async fn magpie_status(address: String) -> Result<MagpieStatus, String> {
         cli_available: magpie_cli().is_some(),
         web_available,
         winget_available: winget_path().is_some(),
+        managed_by_app,
     })
+}
+
+#[tauri::command]
+pub async fn magpie_status(
+    address: String,
+    embed: State<'_, MagpieEmbed>,
+) -> Result<MagpieStatus, String> {
+    inspect_magpie_status(address, embed.is_hosting_cli()).await
 }
 
 fn strip_ansi_sequences(raw: &str) -> String {

@@ -10,11 +10,11 @@ use renpy_translator_core::api::{
 };
 use renpy_translator_core::config::{
     AppPaths, AppThemeMode, CUSTOM_FONT_PRESET, DroppedItem, INSTALL_SUCCESS_HINT,
-    THEME_SETTING_KEY, bundled_protected_names, default_config, font_preset, game_data_dir,
-    hint_hidden, inspect_dropped_path as core_inspect_dropped_path, load_game_config, manager_version,
-    pack_protected_names, read_bool, read_games_history, read_string, remove_game_from_history,
-    set_hint_hidden, system_font, system_prefers_dark, validate_custom_font, validate_game_root,
-    write_games_history, write_setting,
+    MAGPIE_TRAY_HINT, THEME_SETTING_KEY, bundled_protected_names, default_config, font_preset,
+    game_data_dir, hint_hidden, inspect_dropped_path as core_inspect_dropped_path,
+    load_game_config, manager_version, pack_protected_names, read_bool, read_games_history,
+    read_string, remove_game_from_history, set_hint_hidden, system_font, system_prefers_dark,
+    validate_custom_font, validate_game_root, write_games_history, write_setting,
 };
 use renpy_translator_core::fs_guard::atomic_write;
 use renpy_translator_core::install::{
@@ -127,6 +127,7 @@ pub struct CloseWindowResult {
     pub closed: bool,
     pub minimized_to_tray: bool,
     pub show_tray_hint: bool,
+    pub tray_reason: String,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -470,31 +471,49 @@ pub async fn finish_window_close(
             closed: false,
             minimized_to_tray: false,
             show_tray_hint: false,
+            tray_reason: String::new(),
         });
     }
     state.window_shown_once.store(true, Ordering::SeqCst);
 
     let local_settings = state.local_manager.current_settings();
-    if local_settings.enabled {
-        // 开启本地模型托管后，点击关闭按钮自动缩入系统托盘，方便后台继续托管服务及随时打开排查日志。
-        tray::sync_tray(&app, Arc::clone(&state.local_manager));
-        let show_tray_hint = !local_settings.tray_hint_shown;
-        if show_tray_hint {
+    let local_enabled = local_settings.enabled;
+    let magpie_hosted = embed.is_hosting_cli();
+    if local_enabled || magpie_hosted {
+        // 本地模型开启或管理器托管 Magpie CLI 时，点击关闭按钮自动缩入系统托盘保持后台网关运行。
+        tray::sync_tray(&app);
+        let tray_reason = match (local_enabled, magpie_hosted) {
+            (true, true) => "both",
+            (true, false) => "local",
+            (false, true) => "magpie",
+            (false, false) => "",
+        }
+        .to_string();
+
+        let mut show_tray_hint = false;
+        if local_enabled && !local_settings.tray_hint_shown {
+            show_tray_hint = true;
             let _lock = state.local_settings_lock.lock().await;
             let mut latest = state.local_manager.current_settings();
             latest.tray_hint_shown = true;
             let _ = state.local_manager.apply_settings(latest.clone()).await;
             let _ = save_local_settings(&state.paths, &latest);
         }
+        if magpie_hosted && !hint_hidden(&state.paths.settings_path(), MAGPIE_TRAY_HINT) {
+            show_tray_hint = true;
+            let _ = set_hint_hidden(&state.paths.settings_path(), MAGPIE_TRAY_HINT, true);
+        }
+
         window.hide().map_err(|e| e.to_string())?;
         return Ok(CloseWindowResult {
             closed: false,
             minimized_to_tray: true,
             show_tray_hint,
+            tray_reason,
         });
     }
 
-    // 未开启本地模型时点击关闭直接彻底退出，按归属策略清理 Magpie CLI。
+    // 未开启本地模型且未托管 Magpie CLI 时点击关闭直接彻底退出，按归属策略清理遗留进程。
     embed.shutdown_on_exit(&state.paths.home, stop_magpie_cli);
     state.local_manager.shutdown_sync();
     tray::remove_tray(&app);
@@ -503,6 +522,7 @@ pub async fn finish_window_close(
         closed: true,
         minimized_to_tray: false,
         show_tray_hint: false,
+        tray_reason: String::new(),
     })
 }
 

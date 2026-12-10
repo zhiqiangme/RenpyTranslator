@@ -34,6 +34,11 @@ export interface MagpieStatus {
   cli_available: boolean;
   web_available: boolean;
   winget_available: boolean;
+  managed_by_app: boolean;
+}
+
+export interface MagpieHostEvent {
+  hosted: boolean;
 }
 
 export interface MagpieInstallProgress {
@@ -160,6 +165,7 @@ export interface CloseWindowResult {
   closed: boolean;
   minimized_to_tray: boolean;
   show_tray_hint: boolean;
+  tray_reason: 'local' | 'magpie' | 'both' | '' | string;
 }
 
 export interface CacheStats {

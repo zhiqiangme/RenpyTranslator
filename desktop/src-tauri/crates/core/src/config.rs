@@ -12,6 +12,7 @@ use crate::secret;
 use crate::{CoreError, CoreResult};
 
 pub const INSTALL_SUCCESS_HINT: &str = "install_success";
+pub const MAGPIE_TRAY_HINT: &str = "magpie_tray_hint";
 pub const THEME_SETTING_KEY: &str = "theme";
 
 /// 系统字体预设顺序：默认微软雅黑，其后宋体、等线（Win10 及以上）、楷体。

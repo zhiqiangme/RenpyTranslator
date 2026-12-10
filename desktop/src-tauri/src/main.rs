@@ -144,14 +144,13 @@ fn main() {
         })
         .setup(move |app| {
             let app_handle = app.handle().clone();
-            let cb_manager = Arc::clone(&startup_local_manager);
             startup_local_manager.set_status_callback(Arc::new(move |snap| {
                 let _ = app_handle.emit("local-status", &snap);
-                tray::sync_tray(&app_handle, Arc::clone(&cb_manager));
+                tray::sync_tray(&app_handle);
             }));
 
             if startup_local_settings.enabled {
-                tray::sync_tray(app.handle(), Arc::clone(&startup_local_manager));
+                tray::sync_tray(app.handle());
                 let mgr = Arc::clone(&startup_local_manager);
                 let settings = startup_local_settings.clone();
                 tauri::async_runtime::spawn(async move {
@@ -211,6 +210,8 @@ fn main() {
             magpie_commands::magpie_status,
             magpie_commands::magpie_install_cli,
             magpie_embed::magpie_prepare_embed,
+            magpie_embed::magpie_start_gateway,
+            magpie_embed::magpie_stop_gateway,
             magpie_embed::magpie_show_embed,
             magpie_embed::magpie_hide_embed,
             magpie_embed::magpie_exit_action,
@@ -275,6 +276,9 @@ fn main() {
     app.run(|app_handle, event| {
         if let RunEvent::Exit = event {
             let state = app_handle.state::<AppState>();
+            app_handle
+                .state::<magpie_embed::MagpieEmbed>()
+                .shutdown_on_exit(&state.paths.home, None);
             state.local_manager.shutdown_sync();
             tray::remove_tray(app_handle);
         }

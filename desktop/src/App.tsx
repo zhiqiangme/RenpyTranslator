@@ -32,6 +32,8 @@ import {
   type LocalRuntimeSnapshot,
   type LogEntry,
   type LogLevel,
+  type MagpieExitAction,
+  type MagpieHostEvent,
   type MagpieInstallProgress,
   type ModelOption,
   type PageId,
@@ -260,13 +262,20 @@ export function App() {
   const [lastTestResult, setLastTestResult] = React.useState<ApiTestResult | null>(null);
   const [params, setParams] = React.useState<ParamsView>(EMPTY_PARAMS);
 
-  // 跨页面保留 Magpie CLI 安装进度，避免切换页签后进度条丢失
+  // 跨页面保留 Magpie CLI 安装进度与网关托管状态，避免切换页签后状态丢失
+  const [magpieHosted, setMagpieHosted] = React.useState(false);
   const [magpieInstalling, setMagpieInstalling] = React.useState(false);
   const magpieInstallingRef = React.useRef(false);
+  const [magpieGatewayBusy, setMagpieGatewayBusy] = React.useState<'starting' | 'stopping' | null>(
+    null
+  );
+  const magpieGatewayBusyRef = React.useRef(false);
   const [magpieInstallProgress, setMagpieInstallProgress] =
     React.useState<MagpieInstallProgress | null>(null);
   const [magpieInstallMessage, setMagpieInstallMessage] = React.useState('');
+  const [magpieGatewayError, setMagpieGatewayError] = React.useState('');
   const [magpieProbeToken, setMagpieProbeToken] = React.useState(0);
+  const [magpiePanelRefreshToken, setMagpiePanelRefreshToken] = React.useState(0);
 
   // 按地址记住最近一次获取的可用模型列表；按游戏 + 渠道记住切换前的模型与地址
   const fetchedModelsCacheRef = React.useRef<Record<string, string[]>>(readFetchedModelsCache());
@@ -641,6 +650,8 @@ export function App() {
     let unlistenLocalDownload: (() => void) | undefined;
     let unlistenPretranslateBatch: (() => void) | undefined;
     let unlistenMagpieInstall: (() => void) | undefined;
+    let unlistenMagpieHost: (() => void) | undefined;
+    let unlistenNavigatePage: (() => void) | undefined;
 
     const finishStartup = () => {
       if (!mounted) return;
@@ -765,6 +776,26 @@ export function App() {
       })
       .catch(() => {});
 
+    listen<MagpieHostEvent>('magpie-status-changed', (event) => {
+      if (!mounted) return;
+      setMagpieHosted(event.payload.hosted);
+      setMagpiePanelRefreshToken((token) => token + 1);
+    })
+      .then((fn) => {
+        if (!mounted) fn();
+        else unlistenMagpieHost = fn;
+      })
+      .catch(() => {});
+
+    listen<PageId>('navigate-page', (event) => {
+      if (mounted) setActivePage(event.payload);
+    })
+      .then((fn) => {
+        if (!mounted) fn();
+        else unlistenNavigatePage = fn;
+      })
+      .catch(() => {});
+
     const media = window.matchMedia('(prefers-color-scheme: dark)');
     const onSystemThemeChange = () => {
       void api
@@ -783,13 +814,17 @@ export function App() {
       unlistenLocalDownload?.();
       unlistenPretranslateBatch?.();
       unlistenMagpieInstall?.();
+      unlistenMagpieHost?.();
+      unlistenNavigatePage?.();
       media.removeEventListener('change', onSystemThemeChange);
     };
   }, [appendLog, applyConfigToForm, applyLoadedGame, applyThemeClass]);
 
   const closePendingRef = React.useRef(false);
-  const askMagpieExitDecision = async (): Promise<boolean | undefined> => {
-    const action = await api.magpieExitAction();
+  const askMagpieExitDecision = async (
+    precheckedAction?: MagpieExitAction
+  ): Promise<boolean | undefined> => {
+    const action = precheckedAction ?? (await api.magpieExitAction());
     if (action !== 'prompt_orphan') return undefined;
     const { confirmed } = await showNotice({
       mode: 'confirm',
@@ -804,7 +839,7 @@ export function App() {
 
   const handleCloseRequest = React.useEffectEvent(async () => {
     if (closePendingRef.current) return;
-    if (busy || magpieInstalling) {
+    if (busy || magpieInstalling || magpieGatewayBusy !== null) {
       pushToast(CLOSE_BLOCKED_MESSAGE, 'warning');
       return;
     }
@@ -813,10 +848,12 @@ export function App() {
 
     closePendingRef.current = true;
     try {
-      // 开启本地模型托管时点关闭直接缩入托盘，不丢失窗口内未保存的编辑态；
-      // 仅在真正退出（未开启本地模型）时提醒未保存更改与遗留 Magpie CLI。
+      // 开启本地模型托管或托管运行 Magpie CLI 时，点关闭直接缩入系统托盘，不丢失窗口内未保存的编辑态；
+      // 仅在真正退出时提醒未保存更改与上次崩溃遗留的 Magpie CLI。
+      const magpieAction = await api.magpieExitAction();
+      const willMinimizeToTray = localEnabled || magpieAction === 'auto_stop';
       let stopMagpieCli: boolean | undefined;
-      if (!localEnabled) {
+      if (!willMinimizeToTray) {
         if (anyConfigDirty) {
           const { confirmed } = await showNotice({
             mode: 'confirm',
@@ -828,15 +865,23 @@ export function App() {
           });
           if (!confirmed) return;
         }
-        stopMagpieCli = await askMagpieExitDecision();
+        stopMagpieCli = await askMagpieExitDecision(magpieAction);
       }
       const res = await api.finishWindowClose(stopMagpieCli);
       if (res.minimized_to_tray) {
         if (res.show_tray_hint) {
-          setLocalSnapshot((prev) =>
-            prev ? { ...prev, settings: { ...prev.settings, tray_hint_shown: true } } : prev
-          );
-          appendLog('本地模型已开启，管理器已隐藏至系统托盘（右键托盘图标可完全退出）。');
+          if (res.tray_reason === 'local' || res.tray_reason === 'both') {
+            setLocalSnapshot((prev) =>
+              prev ? { ...prev, settings: { ...prev.settings, tray_hint_shown: true } } : prev
+            );
+          }
+          const hint =
+            res.tray_reason === 'both'
+              ? '本地模型与 Magpie 网关正在后台托管运行，管理器已隐藏至系统托盘（右键托盘图标可完全退出）。'
+              : res.tray_reason === 'magpie'
+                ? 'Magpie 网关正在后台托管运行，管理器已隐藏至系统托盘（右键托盘图标可完全退出并停止 Magpie）。'
+                : '本地模型已开启，管理器已隐藏至系统托盘（右键托盘图标可完全退出）。';
+          appendLog(hint);
         }
         return;
       }
@@ -852,7 +897,7 @@ export function App() {
 
   const handleTrayExitRequest = React.useEffectEvent(async () => {
     if (closePendingRef.current) return;
-    if (busy || magpieInstalling) {
+    if (busy || magpieInstalling || magpieGatewayBusy !== null) {
       pushToast(CLOSE_BLOCKED_MESSAGE, 'warning');
       return;
     }
@@ -1407,7 +1452,9 @@ export function App() {
           title: '汉化成功！',
           body: `${imported}\n请重新启动游戏后生效。`,
           tip: usesMagpie && result.loaded.config.model
-            ? '实时翻译需要保持 Magpie 网关运行。你可以关闭汉化管理器。'
+            ? magpieHosted
+              ? '当前由管理器托管 Magpie CLI，关闭窗口将自动收进系统托盘以保持游戏实时翻译；右键托盘图标可完全退出。'
+              : '实时翻译需要保持 Magpie 网关运行。使用 Magpie 桌面版时可直接关闭管理器；若由管理器拉起 CLI，关闭窗口会自动收进系统托盘。'
             : usesLocal
             ? '当前游戏使用本机模型翻译，玩游戏时请保持本管理器在系统托盘运行（退出游戏后将自动释放显存）。'
             : '游戏运行时无需打开本管理器，它只在安装、升级或修复汉化时使用。',
@@ -1464,6 +1511,7 @@ export function App() {
 
   const changeApiAddress = (address: string) => {
     if (address !== baseUrl) setDraftKey(EMPTY_KEY);
+    setMagpieGatewayError('');
     setBaseUrl(address);
   };
 
@@ -1472,6 +1520,7 @@ export function App() {
     magpieInstallingRef.current = true;
     setMagpieInstalling(true);
     setMagpieInstallMessage('');
+    setMagpieGatewayError('');
     setMagpieInstallProgress({
       stage: 'preparing',
       message: '正在通过 WinGet 查找 Magpie CLI…',
@@ -1481,7 +1530,7 @@ export function App() {
     appendLog('正在通过 WinGet 安装 Magpie CLI…');
     try {
       await api.magpieInstallCli();
-      setMagpieInstallMessage('Magpie CLI 已安装，可以在软件内配置。');
+      setMagpieInstallMessage('Magpie CLI 已安装，可以直接启动网关或在软件内配置。');
       appendLog('Magpie CLI 已通过 WinGet 安装完成。', 'success');
       pushToast('Magpie CLI 安装完成', 'success');
     } catch (err) {
@@ -1493,6 +1542,66 @@ export function App() {
       setMagpieInstalling(false);
       setMagpieInstallProgress(null);
       setMagpieProbeToken((token) => token + 1);
+    }
+  }, [appendLog, pushToast]);
+
+  const handleStartMagpieGateway = React.useCallback(async () => {
+    if (magpieGatewayBusyRef.current || magpieInstallingRef.current) return;
+    magpieGatewayBusyRef.current = true;
+    setMagpieGatewayBusy('starting');
+    setMagpieGatewayError('');
+    const targetAddress = baseUrlRef.current.trim() || MAGPIE_BASE_URL;
+    appendLog('正在启动 Magpie CLI 网关…');
+    try {
+      const status = await api.magpieStartGateway(targetAddress);
+      setMagpieHosted(status.managed_by_app);
+      if (status.version) {
+        const msg = status.managed_by_app
+          ? `Magpie 网关已启动并由管理器托管（${status.base_url}），关闭窗口将自动收进系统托盘。`
+          : `已检测到运行中的 Magpie 网关（${status.base_url}）。`;
+        appendLog(msg, 'success');
+        pushToast(
+          status.managed_by_app ? 'Magpie 网关已启动（关闭窗口将进托盘）' : '已连接 Magpie 网关',
+          'success'
+        );
+      } else {
+        const msg = 'Magpie 进程已启动，但当前网关地址尚未响应，请检查端口或点击「重新检测」。';
+        appendLog(msg, 'info');
+        pushToast(msg, 'warning');
+      }
+    } catch (err) {
+      const reason = errorMessage(err);
+      setMagpieGatewayError(reason);
+      appendLog(`启动 Magpie 网关失败：${reason}`, 'error');
+      pushToast(`启动 Magpie 网关失败：${reason}`, 'error');
+    } finally {
+      magpieGatewayBusyRef.current = false;
+      setMagpieGatewayBusy(null);
+      setMagpiePanelRefreshToken((token) => token + 1);
+    }
+  }, [appendLog, pushToast]);
+
+  const handleStopMagpieGateway = React.useCallback(async () => {
+    if (magpieGatewayBusyRef.current || magpieInstallingRef.current) return;
+    magpieGatewayBusyRef.current = true;
+    setMagpieGatewayBusy('stopping');
+    setMagpieGatewayError('');
+    try {
+      const stopped = await api.magpieStopGateway();
+      setMagpieHosted(false);
+      if (stopped) {
+        appendLog('已停止管理器托管的 Magpie CLI 网关。');
+        pushToast('已停止托管的 Magpie 网关', 'info');
+      }
+    } catch (err) {
+      const reason = errorMessage(err);
+      setMagpieGatewayError(reason);
+      appendLog(`停止 Magpie 网关失败：${reason}`, 'error');
+      pushToast(`停止 Magpie 网关失败：${reason}`, 'error');
+    } finally {
+      magpieGatewayBusyRef.current = false;
+      setMagpieGatewayBusy(null);
+      setMagpiePanelRefreshToken((token) => token + 1);
     }
   }, [appendLog, pushToast]);
 
@@ -2621,6 +2730,7 @@ export function App() {
             <MagpiePage
               paused={modal !== null || restoreDialogOpen || isDraggingFile || themeMenuOpen}
               baseUrl={baseUrl}
+              hosted={magpieHosted}
               installing={magpieInstalling}
               installProgress={magpieInstallProgress}
               installMessage={magpieInstallMessage}
@@ -2739,10 +2849,17 @@ export function App() {
                 localEnabled={localEnabled}
                 localActiveModelName={localActiveModelName}
                 magpieInstalling={magpieInstalling}
+                magpieStartingGateway={magpieGatewayBusy === 'starting'}
+                magpieStoppingGateway={magpieGatewayBusy === 'stopping'}
                 magpieInstallProgress={magpieInstallProgress}
                 magpieInstallMessage={magpieInstallMessage}
+                magpieGatewayError={magpieGatewayError}
                 magpieProbeToken={magpieProbeToken}
+                magpiePanelRefreshToken={magpiePanelRefreshToken}
                 onInstallMagpieCli={handleInstallMagpieCli}
+                onStartMagpieGateway={handleStartMagpieGateway}
+                onStopMagpieGateway={handleStopMagpieGateway}
+                onMagpieHostedChange={setMagpieHosted}
                 onNavigateGames={() => setActivePage('games')}
                 onNavigateLocal={() => setActivePage('local')}
                 onNavigateMagpie={() => setActivePage('magpie')}

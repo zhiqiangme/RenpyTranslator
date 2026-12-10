@@ -2,7 +2,6 @@ use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use renpy_translator_core::api;
@@ -345,7 +344,7 @@ pub async fn local_save_settings(
         .await
         .map_err(to_err)?;
     save_settings(&state.paths, &settings).map_err(to_err)?;
-    tray::sync_tray(&app, Arc::clone(&state.local_manager));
+    tray::sync_tray(&app);
     build_local_snapshot(&state)
 }
 
@@ -396,7 +395,7 @@ pub async fn local_download_runtime(
             .await
             .map_err(to_err)?;
         save_settings(&state.paths, &settings).map_err(to_err)?;
-        tray::sync_tray(&app, Arc::clone(&state.local_manager));
+        tray::sync_tray(&app);
     }
 
     state.local_manager.push_log(
@@ -460,7 +459,7 @@ pub async fn local_download_model(
                 .await
                 .map_err(to_err)?;
             save_settings(&state.paths, &settings).map_err(to_err)?;
-            tray::sync_tray(&app, Arc::clone(&state.local_manager));
+            tray::sync_tray(&app);
         }
     }
     state.local_manager.push_log(
@@ -512,7 +511,7 @@ pub async fn local_use_external_llama(
             .await
             .map_err(to_err)?;
         save_settings(&state.paths, &settings).map_err(to_err)?;
-        tray::sync_tray(&app, Arc::clone(&state.local_manager));
+        tray::sync_tray(&app);
     }
     state.local_manager.push_log(
         "success",
@@ -644,7 +643,7 @@ pub async fn local_use_external_engine(
                     .await
                     .map_err(to_err)?;
                 save_settings(&state.paths, &settings).map_err(to_err)?;
-                tray::sync_tray(&app, Arc::clone(&state.local_manager));
+                tray::sync_tray(&app);
             }
 
             let level = if info.python_ready { "success" } else { "warning" };
@@ -706,7 +705,7 @@ pub async fn local_use_external_engine(
                     .await
                     .map_err(to_err)?;
                 save_settings(&state.paths, &settings).map_err(to_err)?;
-                tray::sync_tray(&app, Arc::clone(&state.local_manager));
+                tray::sync_tray(&app);
             }
 
             let level = if info.python_ready { "success" } else { "warning" };
@@ -762,7 +761,7 @@ pub async fn local_clear_external_engine(
             .await
             .map_err(to_err)?;
         save_settings(&state.paths, &settings).map_err(to_err)?;
-        tray::sync_tray(&app, Arc::clone(&state.local_manager));
+        tray::sync_tray(&app);
     }
     let msg = match engine {
         LocalEngineKind::LlamaCpp => "已改用软件托管的 llama.cpp 推理引擎。",
@@ -1049,7 +1048,7 @@ pub async fn local_import_model(
             .await
             .map_err(to_err)?;
         save_settings(&state.paths, &settings).map_err(to_err)?;
-        tray::sync_tray(&app, Arc::clone(&state.local_manager));
+        tray::sync_tray(&app);
     }
     state.local_manager.push_log(
         "success",
@@ -1188,7 +1187,7 @@ pub async fn local_scan_existing_models(
                 .await
                 .map_err(to_err)?;
             save_settings(&state.paths, &settings).map_err(to_err)?;
-            tray::sync_tray(&app, Arc::clone(&state.local_manager));
+            tray::sync_tray(&app);
         }
     }
     let kind_label = match engine {
@@ -1292,7 +1291,7 @@ pub async fn local_remove_model(
         .await
         .map_err(to_err)?;
     save_settings(&state.paths, &settings).map_err(to_err)?;
-    tray::sync_tray(&app, Arc::clone(&state.local_manager));
+    tray::sync_tray(&app);
     build_local_snapshot(&state)
 }
 
@@ -1302,7 +1301,7 @@ pub async fn local_start_server(
     state: State<'_, AppState>,
 ) -> Result<LocalModelPageSnapshot, String> {
     state.local_manager.start_model().await.map_err(to_err)?;
-    tray::sync_tray(&app, Arc::clone(&state.local_manager));
+    tray::sync_tray(&app);
     build_local_snapshot(&state)
 }
 
@@ -1316,7 +1315,7 @@ pub async fn local_stop_server(
         .unload_model("已手动停止本地模型并释放显存与内存（磁盘模型保留，下次开游戏自动唤醒）。")
         .await
         .map_err(to_err)?;
-    tray::sync_tray(&app, Arc::clone(&state.local_manager));
+    tray::sync_tray(&app);
     build_local_snapshot(&state)
 }
 

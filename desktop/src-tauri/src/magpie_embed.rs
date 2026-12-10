@@ -2,7 +2,9 @@ use std::env;
 use std::fs;
 use std::net::TcpListener;
 use std::path::{Path, PathBuf};
+use std::process::Child;
 use std::sync::Mutex as StdMutex;
+use std::thread;
 use std::time::Duration;
 
 use renpy_translator_core::fs_guard::{read_json_object, write_json_object};
@@ -14,15 +16,24 @@ use renpy_translator_core::{magpie, secret};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use tauri::webview::{NewWindowResponse, WebviewBuilder};
-use tauri::{AppHandle, LogicalPosition, LogicalSize, Manager, Rect, State, Url, WebviewUrl};
+use tauri::{
+    AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, Rect, State, Url, WebviewUrl,
+};
 use tauri_plugin_opener::OpenerExt;
 use tokio::sync::Mutex as AsyncMutex;
 use uuid::Uuid;
 
 use crate::commands::AppState;
-use crate::magpie_commands::{background_command, magpie_cli};
+use crate::magpie_commands::{MagpieStatus, background_command, inspect_magpie_status, magpie_cli};
+use crate::tray;
 
 const LABEL: &str = "magpie-config";
+const MAGPIE_HOST_EVENT: &str = "magpie-status-changed";
+
+#[derive(Clone, Copy, Debug, Serialize)]
+pub struct MagpieHostEvent {
+    pub hosted: bool,
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -143,9 +154,31 @@ impl MagpieEmbed {
         write_clean_exit_marker(home, false, false);
     }
 
+    /// 判断当前是否仍有由管理器托管并存活的 Magpie CLI 进程；若进程已外部退出则顺手清理状态。
+    pub fn is_hosting_cli(&self) -> bool {
+        let Ok(mut lc) = self.lifecycle.lock() else {
+            return false;
+        };
+        let alive = lc
+            .owned
+            .as_ref()
+            .is_some_and(|p| is_pid_alive_with_time(p.pid, p.creation_time));
+        if !alive {
+            lc.owned = None;
+        }
+        alive
+    }
+
     pub fn exit_action(&self) -> MagpieExitAction {
         let (owned, ambiguous, prev_tracked) = match self.lifecycle.lock() {
-            Ok(lc) => (lc.owned.clone(), lc.ambiguous_orphan, lc.previous_tracked_pid),
+            Ok(mut lc) => {
+                if let Some(ref proc_info) = lc.owned
+                    && !is_pid_alive_with_time(proc_info.pid, proc_info.creation_time)
+                {
+                    lc.owned = None;
+                }
+                (lc.owned.clone(), lc.ambiguous_orphan, lc.previous_tracked_pid)
+            }
             Err(_) => return MagpieExitAction::None,
         };
         if let Some(proc_info) = owned
@@ -197,12 +230,81 @@ impl MagpieEmbed {
         write_clean_exit_marker(home, true, false);
     }
 
-    async fn start_page(&self, home: &Path) -> Result<Url, String> {
+    /// 仅在被托管的 Magpie CLI 异常或外部退出时回收状态、更新托盘并通知前端。
+    fn handle_owned_exited(
+        &self,
+        app: &AppHandle,
+        home: &Path,
+        pid: u32,
+        creation_time: Option<u64>,
+    ) {
+        let cleared = match self.lifecycle.lock() {
+            Ok(mut lc) => {
+                let matches = lc
+                    .owned
+                    .as_ref()
+                    .is_some_and(|p| p.pid == pid && p.creation_time == creation_time);
+                if matches {
+                    lc.owned = None;
+                }
+                matches
+            }
+            Err(_) => false,
+        };
+        if !cleared {
+            return;
+        }
+
+        // 管理器仍在运行，清空已失效的会话凭据但保持 app_clean_exit=false 以便继续检测异常强退。
+        write_clean_exit_marker(home, false, true);
+        let app_for_url = app.clone();
+        tauri::async_runtime::spawn(async move {
+            let embed = app_for_url.state::<MagpieEmbed>();
+            let mut session = embed.url.lock().await;
+            if !embed.is_hosting_cli() {
+                if let Some(view) = app_for_url.get_webview(LABEL) {
+                    let _ = view.close();
+                }
+                *session = None;
+            }
+        });
+        tray::sync_tray(app);
+        let _ = app.emit(MAGPIE_HOST_EVENT, MagpieHostEvent { hosted: false });
+    }
+
+    fn spawn_exit_watcher(
+        mut child: Child,
+        app: AppHandle,
+        home: PathBuf,
+        pid: u32,
+        creation_time: Option<u64>,
+    ) {
+        let _ = thread::Builder::new()
+            .name("magpie-cli-watch".to_string())
+            .spawn(move || {
+                let _ = child.wait();
+                let embed = app.state::<MagpieEmbed>();
+                embed.handle_owned_exited(&app, &home, pid, creation_time);
+            });
+    }
+
+    async fn start_page(&self, app: &AppHandle, home: &Path) -> Result<Url, String> {
         let session = session_file_path(home);
-        // 复用仍在响应的有效回环会话（可能是上次遗留或外部保留的实例）。
+        // 复用仍在响应的有效回环会话（同次运行已拉起，或上次崩溃遗留且通过本机 DPAPI 密钥校验的实例）。
         if let Some((port, key)) = read_session_url_creds(&session)
             && magpie::web_key_accepted(port, &key).await
         {
+            if let Ok(mut lc) = self.lifecycle.lock()
+                && lc.owned.is_none()
+                && let Some((pid, ct)) = lc.previous_tracked_pid
+                && is_pid_alive_with_time(pid, ct)
+            {
+                lc.owned = Some(OwnedMagpieProcess {
+                    pid,
+                    creation_time: ct,
+                });
+                lc.ambiguous_orphan = false;
+            }
             return local_url(port, Some(&key));
         }
         // 若桌面版或外部 Magpie 已在默认 3430 端口开放网页，直接复用，不再重复拉起 CLI。
@@ -245,6 +347,7 @@ impl MagpieEmbed {
                     lc.owned = Some(OwnedMagpieProcess { pid, creation_time });
                     lc.ambiguous_orphan = false;
                 }
+                Self::spawn_exit_watcher(child, app.clone(), home.to_path_buf(), pid, creation_time);
                 return local_url(port, Some(&key));
             }
             if child.try_wait().map_err(|err| err.to_string())?.is_some() {
@@ -259,6 +362,48 @@ impl MagpieEmbed {
         terminate_process_tree(pid, creation_time);
         Err("Magpie 网页尚未就绪，请稍后重试。".into())
     }
+
+    /// 确保 Magpie Web/网关会话已就绪，并同步系统托盘与前端托管状态。
+    pub async fn prepare_page(&self, app: &AppHandle, home: &Path) -> Result<(), String> {
+        let mut session = self.url.lock().await;
+        let url = self.start_page(app, home).await?;
+        if session.as_ref() != Some(&url) {
+            if let Some(view) = app.get_webview(LABEL) {
+                view.close().map_err(|err| err.to_string())?;
+            }
+            *session = Some(url);
+        }
+        drop(session);
+        let hosted = self.is_hosting_cli();
+        tray::sync_tray(app);
+        let _ = app.emit(MAGPIE_HOST_EVENT, MagpieHostEvent { hosted });
+        Ok(())
+    }
+
+    /// 停止仅由管理器托管拉起的 Magpie CLI，绝不终止 Magpie 桌面版或外部自启实例。
+    pub async fn stop_owned(&self, app: &AppHandle, home: &Path) -> Result<bool, String> {
+        let mut session = self.url.lock().await;
+        let owned = match self.lifecycle.lock() {
+            Ok(mut lc) => lc.owned.take(),
+            Err(_) => None,
+        };
+        let Some(proc_info) = owned else {
+            return Ok(false);
+        };
+        if let Some(view) = app.get_webview(LABEL) {
+            let _ = view.close();
+        }
+        *session = None;
+        let pid = proc_info.pid;
+        let creation_time = proc_info.creation_time;
+        let _ = tokio::task::spawn_blocking(move || terminate_process_tree(pid, creation_time))
+            .await;
+        write_clean_exit_marker(home, false, true);
+        drop(session);
+        tray::sync_tray(app);
+        let _ = app.emit(MAGPIE_HOST_EVENT, MagpieHostEvent { hosted: false });
+        Ok(true)
+    }
 }
 
 #[tauri::command]
@@ -272,15 +417,39 @@ pub async fn magpie_prepare_embed(
     state: State<'_, AppState>,
     embed: State<'_, MagpieEmbed>,
 ) -> Result<(), String> {
-    let mut session = embed.url.lock().await;
-    let url = embed.start_page(&state.paths.home).await?;
-    if session.as_ref() != Some(&url) {
-        if let Some(view) = app.get_webview(LABEL) {
-            view.close().map_err(|err| err.to_string())?;
-        }
-        *session = Some(url);
+    embed.prepare_page(&app, &state.paths.home).await
+}
+
+#[tauri::command]
+pub async fn magpie_start_gateway(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    embed: State<'_, MagpieEmbed>,
+    address: String,
+) -> Result<MagpieStatus, String> {
+    let initial = inspect_magpie_status(address.clone(), embed.is_hosting_cli()).await?;
+    if initial.version.is_some() {
+        return Ok(initial);
     }
-    Ok(())
+    embed.prepare_page(&app, &state.paths.home).await?;
+    let mut latest = inspect_magpie_status(address.clone(), embed.is_hosting_cli()).await?;
+    for _ in 0..15 {
+        if latest.version.is_some() {
+            return Ok(latest);
+        }
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        latest = inspect_magpie_status(address.clone(), embed.is_hosting_cli()).await?;
+    }
+    Ok(latest)
+}
+
+#[tauri::command]
+pub async fn magpie_stop_gateway(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    embed: State<'_, MagpieEmbed>,
+) -> Result<bool, String> {
+    embed.stop_owned(&app, &state.paths.home).await
 }
 
 #[tauri::command]
@@ -367,5 +536,22 @@ mod tests {
             Some(true)
         );
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn dead_owned_process_clears_hosting_state() {
+        let embed = MagpieEmbed::default();
+        assert!(!embed.is_hosting_cli());
+        {
+            let mut lc = embed.lifecycle.lock().unwrap();
+            // 使用明显不可能存活且创建时间不匹配的 PID，验证 is_hosting_cli 会自动清理失效句柄。
+            lc.owned = Some(OwnedMagpieProcess {
+                pid: u32::MAX - 3,
+                creation_time: Some(1),
+            });
+        }
+        assert!(!embed.is_hosting_cli());
+        assert_eq!(embed.exit_action(), MagpieExitAction::None);
+        assert!(embed.lifecycle.lock().unwrap().owned.is_none());
     }
 }

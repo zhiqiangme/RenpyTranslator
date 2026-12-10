@@ -30,6 +30,7 @@ function queueWebview(action: () => Promise<void>) {
 export function MagpiePage({
   paused,
   baseUrl,
+  hosted,
   installing,
   installProgress,
   installMessage,
@@ -39,6 +40,7 @@ export function MagpiePage({
 }: {
   paused: boolean;
   baseUrl: string;
+  hosted: boolean;
   installing: boolean;
   installProgress: MagpieInstallProgress | null;
   installMessage: string;
@@ -52,6 +54,16 @@ export function MagpiePage({
   const [error, setError] = React.useState('');
   const [status, setStatus] = React.useState<MagpieStatus | null>(null);
   const [openError, setOpenError] = React.useState('');
+  const prevHostedRef = React.useRef(hosted);
+
+  React.useEffect(() => {
+    const wasHosted = prevHostedRef.current;
+    prevHostedRef.current = hosted;
+    if (wasHosted && !hosted && ready) {
+      setReady(false);
+      setError('托管的 Magpie CLI 已停止运行，可点击「重试连接」重新启动。');
+    }
+  }, [hosted, ready]);
 
   React.useEffect(() => {
     if (installing) return;
@@ -135,7 +147,7 @@ export function MagpiePage({
       : null;
 
   const headerBadge = ready ? (
-    <Badge tone="success">已连接</Badge>
+    <Badge tone="success">{hosted ? '托管运行中' : '已连接'}</Badge>
   ) : installing ? (
     <Badge tone="accent">正在安装</Badge>
   ) : notInstalled ? (
@@ -158,6 +170,11 @@ export function MagpiePage({
               Magpie 配置
             </h1>
             {headerBadge}
+            {ready && hosted && (
+              <span className="hidden md:inline text-[12px] text-[var(--text-muted)] truncate">
+                关闭窗口将自动收进系统托盘，保持实时翻译可用
+              </span>
+            )}
           </div>
         </div>
         <Button size="sm" onClick={onBack}>

@@ -49,6 +49,9 @@ export const api = {
   magpieStatus: (address: string) => invoke<MagpieStatus>('magpie_status', { address }),
   magpieInstallCli: () => invoke<void>('magpie_install_cli'),
   magpiePrepareEmbed: () => invoke<void>('magpie_prepare_embed'),
+  magpieStartGateway: (address: string) =>
+    invoke<MagpieStatus>('magpie_start_gateway', { address }),
+  magpieStopGateway: () => invoke<boolean>('magpie_stop_gateway'),
   magpieShowEmbed: (bounds: { x: number; y: number; width: number; height: number }) =>
     invoke<void>('magpie_show_embed', { bounds }),
   magpieHideEmbed: () => invoke<void>('magpie_hide_embed'),

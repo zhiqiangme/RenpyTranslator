@@ -57,10 +57,17 @@ export interface ApiPageProps {
   localEnabled: boolean;
   localActiveModelName: string;
   magpieInstalling: boolean;
+  magpieStartingGateway: boolean;
+  magpieStoppingGateway: boolean;
   magpieInstallProgress: MagpieInstallProgress | null;
   magpieInstallMessage: string;
+  magpieGatewayError: string;
   magpieProbeToken: number;
+  magpiePanelRefreshToken: number;
   onInstallMagpieCli: () => void;
+  onStartMagpieGateway: () => void;
+  onStopMagpieGateway: () => void;
+  onMagpieHostedChange: (hosted: boolean) => void;
   onNavigateGames: () => void;
   onNavigateLocal: () => void;
   onNavigateMagpie: () => void;
@@ -99,10 +106,17 @@ export function ApiPage({
   localEnabled,
   localActiveModelName,
   magpieInstalling,
+  magpieStartingGateway,
+  magpieStoppingGateway,
   magpieInstallProgress,
   magpieInstallMessage,
+  magpieGatewayError,
   magpieProbeToken,
+  magpiePanelRefreshToken,
   onInstallMagpieCli,
+  onStartMagpieGateway,
+  onStopMagpieGateway,
+  onMagpieHostedChange,
   onNavigateGames,
   onNavigateLocal,
   onNavigateMagpie,
@@ -193,12 +207,19 @@ export function ApiPage({
           address={baseUrl}
           disabled={busy}
           installing={magpieInstalling}
+          startingGateway={magpieStartingGateway}
+          stoppingGateway={magpieStoppingGateway}
           installProgress={magpieInstallProgress}
           installMessage={magpieInstallMessage}
+          gatewayError={magpieGatewayError}
           probeToken={magpieProbeToken}
+          refreshToken={magpiePanelRefreshToken}
           onInstallCli={onInstallMagpieCli}
+          onStartGateway={onStartMagpieGateway}
+          onStopGateway={onStopMagpieGateway}
           onAddressChange={onBaseUrlChange}
           onOpenConfig={onNavigateMagpie}
+          onHostedChange={onMagpieHostedChange}
         />
       )}
 
