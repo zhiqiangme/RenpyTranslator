@@ -69,6 +69,26 @@ pub struct BackupEntry {
     pub total_bytes: u64,
 }
 
+fn merge_protected_names(config: &mut Map<String, Value>, names: Vec<String>) -> CoreResult<()> {
+    let existing = config
+        .entry("protected_names")
+        .or_insert_with(|| Value::Array(Vec::new()))
+        .as_array_mut()
+        .ok_or_else(|| CoreError::user("保护人名必须是 JSON 字符串数组。"))?;
+    let mut seen: HashSet<_> = existing
+        .iter()
+        .filter_map(Value::as_str)
+        .map(|name| name.trim().to_lowercase())
+        .collect();
+    existing.extend(
+        names
+            .into_iter()
+            .filter(|name| seen.insert(name.trim().to_lowercase()))
+            .map(Value::String),
+    );
+    Ok(())
+}
+
 /// 校验并返回规范化的自定义汉化包目录。
 pub fn validate_translation_directory(raw: &str) -> CoreResult<PathBuf> {
     let text = raw.trim().trim_matches('"');
@@ -220,33 +240,38 @@ pub fn install(
         }
     }
 
+    let game_root = validate_game_root(&root.to_string_lossy())?;
+    let previous_pack = {
+        let prev_manifest = game_data_dir(&game_root)?.join("installation.json");
+        if prev_manifest.is_file() && no_links(&prev_manifest).is_ok() {
+            read_json_object(&prev_manifest)
+                .ok()
+                .and_then(|obj| obj.get("pack").and_then(Value::as_str).map(str::to_string))
+        } else {
+            None
+        }
+    };
+
     normalize_key(&mut config, "", false)?;
     if let Some(ref pack) = selected_pack {
         let names = bundled_protected_names(paths, &pack.id)?;
-        config.insert("protected_names".into(), serde_json::json!(names));
+        let switching_from_other_bundled = previous_pack
+            .as_deref()
+            .is_some_and(|prev| prev != pack.id && all_packs.iter().any(|p| p.id == prev));
+        if switching_from_other_bundled {
+            // 切换到另一款内置游戏时替换掉旧游戏人名，避免上一款游戏的角色名残留。
+            config.insert("protected_names".into(), serde_json::json!(names));
+        } else {
+            // 首次安装或同游戏包升级/修复时，保留玩家手工补充的人名并合入包内名单。
+            merge_protected_names(&mut config, names)?;
+        }
     } else if let Some(src) = &source_dir
         && let Some(names) = pack_protected_names(src)?
     {
         // 安装或修复时追加包内人名，保留玩家为这个游戏填写的名单。
-        let existing = config
-            .entry("protected_names")
-            .or_insert_with(|| Value::Array(Vec::new()))
-            .as_array_mut()
-            .ok_or_else(|| CoreError::user("保护人名必须是 JSON 字符串数组。"))?;
-        let mut seen: HashSet<_> = existing
-            .iter()
-            .filter_map(Value::as_str)
-            .map(|name| name.trim().to_lowercase())
-            .collect();
-        existing.extend(
-            names
-                .into_iter()
-                .filter(|name| seen.insert(name.trim().to_lowercase()))
-                .map(Value::String),
-        );
+        merge_protected_names(&mut config, names)?;
     }
 
-    let game_root = validate_game_root(&root.to_string_lossy())?;
     let font_path = if font.trim().is_empty() {
         default_font()
     } else {

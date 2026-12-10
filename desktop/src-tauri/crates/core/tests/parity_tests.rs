@@ -420,6 +420,34 @@ fn full_install_repair_custom_pack_uninstall_and_dpapi() {
         load_game_config(&paths, &root).unwrap()["protected_names"],
         json!(union_names)
     );
+    // 同游戏包升级/修复应保留玩家额外追加的自定义人名，并继续包含包内人名
+    let mut upgraded_union_cfg = load_game_config(&paths, &root).unwrap();
+    upgraded_union_cfg
+        .get_mut("protected_names")
+        .unwrap()
+        .as_array_mut()
+        .unwrap()
+        .push(json!("ExtraDlcHero"));
+    install(
+        &paths,
+        &paths.backups,
+        &root,
+        upgraded_union_cfg,
+        Some("union-max"),
+        &sys_font,
+        None,
+    )
+    .unwrap();
+    let after_same_pack_upgrade = load_game_config(&paths, &root).unwrap()["protected_names"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(Value::as_str)
+        .map(str::to_string)
+        .collect::<Vec<_>>();
+    assert!(after_same_pack_upgrade.iter().any(|n| n == "ExtraDlcHero"));
+    assert!(after_same_pack_upgrade.iter().any(|n| n == "Anwu"));
+    assert!(!after_same_pack_upgrade.iter().any(|n| n == "Keitaro"));
     // 确认递归包含 backend/*.jsonl 的条目
     let union_pretranslated = fs::read_to_string(data.join("pretranslated.jsonl")).unwrap();
     assert!(union_pretranslated.contains("Union Max"));

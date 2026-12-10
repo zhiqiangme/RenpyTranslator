@@ -8,8 +8,6 @@ import { extractGameName, formatBytes } from '@/lib/utils';
 const FILE_DISPLAY_NAMES: Record<string, string> = {
   'zz_live_translator.rpy': '主翻译模组',
   'zz_live_translator.rpyc': '主模组字节码',
-  'zz_live_translator_camp_buddy.rpy': '专属确认屏幕',
-  'zz_live_translator_camp_buddy.rpyc': '专属屏幕字节码',
   'live_translator/config.json': 'API 与高级配置',
   'live_translator/cache.jsonl': '运行时缓存',
   'live_translator/pretranslated.jsonl': '预翻译词库',
@@ -18,7 +16,14 @@ const FILE_DISPLAY_NAMES: Record<string, string> = {
 
 function describeBackupFile(relPath: string): string {
   const norm = relPath.replace(/\\/g, '/');
-  return FILE_DISPLAY_NAMES[norm] ?? norm;
+  if (FILE_DISPLAY_NAMES[norm]) return FILE_DISPLAY_NAMES[norm];
+  const extraMatch = /^zz_live_translator_([a-z0-9_-]+)\.(rpyc?)$/i.exec(norm);
+  if (extraMatch) {
+    const [, suffix, ext] = extraMatch;
+    const isBytecode = ext.toLowerCase() === 'rpyc';
+    return isBytecode ? `游戏专属脚本字节码（${suffix}）` : `游戏专属脚本（${suffix}）`;
+  }
+  return norm;
 }
 
 export interface BackupRestoreDialogProps {
