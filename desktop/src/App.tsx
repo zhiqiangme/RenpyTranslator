@@ -63,9 +63,10 @@ import { TitleBar } from '@/components/layout/TitleBar';
 import { ToastViewport } from '@/components/ui/editors';
 import { AdvancedPage } from '@/pages/AdvancedPage';
 import { ApiPage } from '@/pages/ApiPage';
-import { DataLogPage } from '@/pages/DataLogPage';
+import { DataPage } from '@/pages/DataPage';
 import { GamesPage } from '@/pages/GamesPage';
 import { LocalModelPage } from '@/pages/LocalModelPage';
+import { LogsPage } from '@/pages/LogsPage';
 import { MagpiePage } from '@/pages/MagpiePage';
 import { PretranslatePage } from '@/pages/PretranslatePage';
 import { UpdatePage } from '@/pages/UpdatePage';
@@ -2551,6 +2552,14 @@ export function App() {
               onDiscard={handleDiscardAdvancedChanges}
               onRestoreDefaults={handleRestoreDefaults}
             />
+          ) : activePage === 'logs' ? (
+            <LogsPage
+              busy={busy}
+              busyTask={busyTask}
+              logs={logs}
+              onExportLog={handleExportLog}
+              onClearLogs={handleClearLogs}
+            />
           ) : (
             <div className="max-w-[820px] px-8 py-7">
             {activePage === 'games' && (
@@ -2778,7 +2787,7 @@ export function App() {
             )}
 
             {activePage === 'data' && (
-              <DataLogPage
+              <DataPage
                 busy={busy}
                 busyTask={busyTask}
                 loadedRoot={loadedRoot}
@@ -2787,7 +2796,6 @@ export function App() {
                 cacheStats={cacheStats}
                 theme={theme}
                 noticeInstallSuccess={noticeInstallSuccess}
-                logs={logs}
                 onNavigateGames={() => setActivePage('games')}
                 onLoadPendingRoot={() => handleReloadOrSelectGame()}
                 onValidateTranslations={handleValidateTranslations}
@@ -2797,8 +2805,6 @@ export function App() {
                 onOpenBackups={() =>
                   void runTask('open-dir', () => api.openDirectory('backups'))
                 }
-                onExportLog={handleExportLog}
-                onClearLogs={handleClearLogs}
                 onOpenData={() =>
                   void runTask('open-dir', () => api.openDirectory('data', loadedRoot))
                 }
@@ -2816,7 +2822,7 @@ export function App() {
         statusText={statusText}
         statusLevel={statusLevel}
         updateProgress={updateProgress}
-        onOpenLogs={() => setActivePage('data')}
+        onOpenLogs={() => setActivePage('logs')}
       />
 
       {isDraggingFile && !busy && (

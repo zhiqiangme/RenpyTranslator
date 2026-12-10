@@ -6,7 +6,8 @@ export type PageId =
   | 'pretranslate'
   | 'advanced'
   | 'update'
-  | 'data';
+  | 'data'
+  | 'logs';
 
 export const LOCAL_PROVIDER_ID = '__local_managed__';
 export const LOCAL_MODEL_ID = 'local-managed';

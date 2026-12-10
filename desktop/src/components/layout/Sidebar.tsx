@@ -8,6 +8,7 @@ import {
   FolderCog,
   HardDrive,
   Network,
+  ScrollText,
   SlidersHorizontal,
 } from 'lucide-react';
 import type { PageId } from '@/lib/types';
@@ -21,7 +22,8 @@ const NAV_ITEMS: { id: PageId; label: string; icon: React.ComponentType<{ classN
   { id: 'pretranslate', label: '预译文', icon: BookOpenText },
   { id: 'advanced', label: '高级设置', icon: SlidersHorizontal },
   { id: 'update', label: '更新', icon: DownloadCloud },
-  { id: 'data', label: '数据与日志', icon: Database },
+  { id: 'data', label: '数据管理', icon: Database },
+  { id: 'logs', label: '操作日志', icon: ScrollText },
 ];
 
 export function Sidebar({
