@@ -249,7 +249,9 @@ export function Checkbox({
   const autoId = React.useId();
   const fieldId = id ?? autoId;
   return (
-    <div className={cn('inline-flex items-center gap-2.5', className)}>
+    // 使用 flex 而非 inline-flex，避免放在块级容器（如 space-y-*）中时落入行内基线对齐；
+    // 同时 forceMount 保留勾选图标占位，避免空/非空 flex 按钮切换导致基线变化和整行高度跳动。
+    <div className={cn('flex w-fit items-center gap-2.5', className)}>
       <CheckboxPrimitive.Root
         id={fieldId}
         checked={checked}
@@ -264,8 +266,11 @@ export function Checkbox({
           'disabled:opacity-50 disabled:cursor-not-allowed'
         )}
       >
-        <CheckboxPrimitive.Indicator>
-          <Check className="h-3 w-3 stroke-[2.75]" />
+        <CheckboxPrimitive.Indicator
+          forceMount
+          className={cn('flex items-center justify-center', !checked && 'invisible')}
+        >
+          <Check className="h-3 w-3 stroke-[2.75]" aria-hidden="true" />
         </CheckboxPrimitive.Indicator>
       </CheckboxPrimitive.Root>
       <label
