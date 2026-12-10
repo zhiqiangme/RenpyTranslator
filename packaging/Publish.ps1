@@ -12,15 +12,33 @@ if ($env:GITHUB_REF_NAME -like 'v*') { $Version = $env:GITHUB_REF_NAME.Substring
 if ($Version -notmatch '^\d+\.\d+\.\d+$') { throw "版本必须为 major.minor.patch（当前：$Version）" }
 if (-not $OutputDirectory) { $OutputDirectory = Join-Path $repo "dist" }
 $output = [IO.Path]::GetFullPath($OutputDirectory)
-# 使用独立暂存目录，避免旧产物混入发行包。目录统一在收尾的 finally 中回收。
-$stage = Join-Path $output ("stage-" + [guid]::NewGuid().ToString("N"))
+# 仅在显式 -KeepStage 时把暂存目录放到输出目录，避免构建中断或句柄延迟释放时在 dist/ 中堆积空目录。
+$stageRoot = if ($KeepStage) { $output } else { [IO.Path]::GetTempPath() }
+$stagePrefix = if ($KeepStage) { "stage-" } else { "renpytranslator-stage-" }
+$stage = Join-Path $stageRoot ($stagePrefix + [guid]::NewGuid().ToString("N"))
+$stageCleaned = $true
 $desktopDir = Join-Path $repo "desktop"
 $cargoManifest = Join-Path $desktopDir "src-tauri/Cargo.toml"
 $releaseDir = Join-Path $desktopDir "src-tauri/target/release"
 
-try {
-    New-Item -ItemType Directory -Path $stage -Force | Out-Null
+function Remove-DirectoryWithRetry {
+    param([string]$Path, [int]$Attempts = 10, [int]$DelayMs = 200)
+    for ($i = 0; $i -lt $Attempts; $i++) {
+        if (-not (Test-Path -LiteralPath $Path)) { return $true }
+        try {
+            Remove-Item -LiteralPath $Path -Recurse -Force -ErrorAction Stop
+            return $true
+        }
+        catch {
+            if ($i -lt ($Attempts - 1)) {
+                Start-Sleep -Milliseconds $DelayMs
+            }
+        }
+    }
+    return -not (Test-Path -LiteralPath $Path)
+}
 
+try {
     # 1. 构建 React + Vite 前端产物至 desktop/dist（供 Tauri 嵌入二进制）
     $tscScript = Join-Path $desktopDir "node_modules/typescript/bin/tsc"
     $viteScript = Join-Path $desktopDir "node_modules/vite/bin/vite.js"
@@ -61,7 +79,8 @@ try {
         else { $env:TAURI_CONFIG = $prevTauriConfig }
     }
 
-    # 3. 组装发行暂存目录（与旧版 WPF 发行结构严格一致，保证老版应用内更新器可无痛热升级）
+    # 3. 组装发行暂存目录（延迟到前后端编译通过后再建目录，避免前期失败留下空目录；与旧版 WPF 发行结构严格一致）
+    New-Item -ItemType Directory -Path $stage -Force | Out-Null
     Copy-Item -LiteralPath (Join-Path $releaseDir "RenpyTranslator.exe") -Destination $stage -Force
     Copy-Item -LiteralPath (Join-Path $releaseDir "renpy-translator-updater.exe") -Destination (Join-Path $stage "RenpyTranslator.Updater.exe") -Force
 
@@ -97,6 +116,7 @@ try {
     }
 
     # 5. 打包便携 ZIP + SHA-256（应用内更新器的下载源）
+    New-Item -ItemType Directory -Path $output -Force | Out-Null
     $zip = Join-Path $output "RenpyTranslator-win-x64.zip"
     Compress-Archive -Path (Join-Path $stage "*") -DestinationPath $zip -Force
     $hash = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant()
@@ -122,11 +142,28 @@ try {
     }
 }
 finally {
-    if (-not $KeepStage) {
-        if ($stage -and (Test-Path -LiteralPath $stage)) {
-            Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction SilentlyContinue
+    if ($stage -and (Test-Path -LiteralPath $stage)) {
+        $isEmptyStage = @(Get-ChildItem -LiteralPath $stage -Force -ErrorAction SilentlyContinue).Count -eq 0
+        if (-not $KeepStage -or $isEmptyStage) {
+            # 自检进程或 ISCC 刚退出时 Windows/防毒软件可能短暂占用目录句柄，重试避免静默残留空目录。
+            $stageCleaned = Remove-DirectoryWithRetry -Path $stage
+            if (-not $stageCleaned) {
+                Write-Warning "暂存目录未能完全回收（可能仍被进程占用）：$stage"
+            }
         }
+    }
+    if (Test-Path -LiteralPath $output) {
+        # 顺手清理历史遗留的空 stage-<guid> 目录，不动非空目录（如用户通过 -KeepStage 主动保留的产物）。
+        Get-ChildItem -LiteralPath $output -Directory -Force -ErrorAction SilentlyContinue |
+            Where-Object {
+                $_.Name -match '^stage-[0-9a-f]{32}$' -and
+                ($_.FullName -ne $stage -or -not $KeepStage) -and
+                @(Get-ChildItem -LiteralPath $_.FullName -Force -ErrorAction SilentlyContinue).Count -eq 0
+            } |
+            ForEach-Object {
+                Remove-DirectoryWithRetry -Path $_.FullName -Attempts 3 -DelayMs 100 | Out-Null
+            }
     }
 }
 if ($KeepStage) { Write-Output "EXE: $stage\RenpyTranslator.exe" }
-else { Write-Output "暂存目录已回收（需要保留时加 -KeepStage）" }
+elseif ($stageCleaned) { Write-Output "暂存目录已回收（需要保留时加 -KeepStage）" }
