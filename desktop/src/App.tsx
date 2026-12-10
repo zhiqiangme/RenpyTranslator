@@ -64,6 +64,7 @@ import { ToastViewport } from '@/components/ui/editors';
 import { AdvancedPage } from '@/pages/AdvancedPage';
 import { ApiPage } from '@/pages/ApiPage';
 import { DataPage } from '@/pages/DataPage';
+import { GameLibrary } from '@/pages/GameLibrary';
 import { GamesPage } from '@/pages/GamesPage';
 import { LocalModelPage } from '@/pages/LocalModelPage';
 import { LogsPage } from '@/pages/LogsPage';
@@ -83,6 +84,8 @@ const EMPTY_PARAMS: ParamsView = {
   thinking_enabled: false,
   json_response_format: true,
   pending_text: '',
+  toggle_key: 'K_F9',
+  hud_key: 'K_F10',
   system_prompt: '',
   protected_names: '[]',
   skip_patterns: '[]',
@@ -179,6 +182,7 @@ function paramsEqual(a: ParamsView, b: ParamsView): boolean {
     a.thinking_enabled === b.thinking_enabled &&
     a.json_response_format === b.json_response_format &&
     a.pending_text === b.pending_text &&
+    a.toggle_key === b.toggle_key && a.hud_key === b.hud_key &&
     a.system_prompt === b.system_prompt &&
     a.protected_names === b.protected_names &&
     a.skip_patterns === b.skip_patterns
@@ -544,7 +548,7 @@ export function App() {
       ) {
         const matched = packs.find((p) => p.id === loaded.installation.detected_pack_id);
         const label = matched ? `${matched.name} 专属译文` : loaded.installation.detected_pack_id;
-        appendLog(`已根据游戏特征自动匹配：${label}`, 'success');
+        appendLog(`已根据游戏特征自动匹配：${label}（${loaded.installation.detection_reason || "游戏特征"}）`, 'success');
       }
     },
     [appendLog, applyConfigToForm]
@@ -655,6 +659,7 @@ export function App() {
         setGamesHistory(data.games_history);
         bundledPacksRef.current = data.bundled_packs;
         setBundledPacks(data.bundled_packs);
+        if (data.pack_warning) { appendLog(data.pack_warning, "error"); pushToast(data.pack_warning, "warning"); }
         setLocalSnapshot(data.local_snapshot);
         applyConfigToForm(data.config, data.local_snapshot.settings.port);
 
@@ -2639,8 +2644,9 @@ export function App() {
             />
           ) : (
             <div className="max-w-[820px] px-8 py-7">
-            {activePage === 'games' && (
+            {activePage === 'games' && (<div className="space-y-5">
               <GamesPage
+                gameTitle={pretranslateSession?.game_root === loadedRoot ? pretranslateSession.game_name : undefined}
                 busy={busy}
                 busyTask={busyTask}
                 gameRoot={gameRoot}
@@ -2678,6 +2684,17 @@ export function App() {
                 onInstall={handleInstall}
                 onUninstall={handleUninstall}
               />
+              <GameLibrary root={loadedRoot} history={gamesHistory} busy={busy} dirty={anyConfigDirty}
+                run={work => void runTask('load-game', work)} log={message => appendLog(message)}
+                confirm={async (title, body) => (await showNotice({mode:'confirm', tone:'info', title, body})).confirmed}
+                select={handleReloadOrSelectGame}
+                refreshCurrent={async () => { if (loadedRoot && !anyConfigDirty) {
+                  applyLoadedGame(await api.loadGame(loadedRoot));
+                  const session = await api.pretranslateGetSession(loadedRoot);
+                  setPretranslateSession(session);
+                  if (session.chunks.length) await refreshPretranslateChunkDetail(loadedRoot, 0, session);
+                } }}
+              /></div>
             )}
 
             {activePage === 'api' && (
@@ -2895,6 +2912,7 @@ export function App() {
       </div>
 
       <StatusBar
+        hotkeyHint={(savedConfig?.params.toggle_key ?? 'K_F9').slice(2) + ' 开关翻译 · ' + (savedConfig?.params.hud_key ?? 'K_F10').slice(2) + ' 查看状态'}
         busy={busy}
         statusText={statusText}
         statusLevel={statusLevel}

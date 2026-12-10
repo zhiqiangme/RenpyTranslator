@@ -115,6 +115,8 @@ export interface ParamsView {
   thinking_enabled: boolean;
   json_response_format: boolean;
   pending_text: string;
+  toggle_key: string;
+  hud_key: string;
   system_prompt: string;
   protected_names: string;
   skip_patterns: string;
@@ -136,6 +138,8 @@ export interface InstallationState {
   bundled: boolean;
   bundled_pack_id: string | null;
   detected_pack_id: string | null;
+  detection_reason: string | null;
+  update_available: boolean;
   custom_pack: boolean;
   custom_directory: string;
 }
@@ -147,6 +151,7 @@ export interface BootstrapPayload {
   notice_install_success: boolean;
   games_history: string[];
   bundled_packs: BundledPackInfo[];
+  pack_warning: string | null;
   config: ConfigView;
   local_snapshot: LocalModelPageSnapshot;
 }
@@ -222,6 +227,8 @@ export interface ConfigFormInput {
   thinking_enabled: boolean;
   json_response_format: boolean;
   pending_text: string;
+  toggle_key: string;
+  hud_key: string;
   system_prompt: string;
   protected_names: string;
   skip_patterns: string;

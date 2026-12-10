@@ -56,19 +56,13 @@ fn to_err(err: CoreError) -> String {
 }
 
 /// 读取游戏实际保存的字段，保留缺失与显式空数组之间的区别。
-fn game_config_for_root(root: &str) -> Map<String, Value> {
-    if let Ok(valid) = validate_game_root(root)
-        && let Ok(data_dir) = game_data_dir(&valid)
-    {
-        let cfg_path = data_dir.join("config.json");
-        if cfg_path.is_file()
-            && no_links(&cfg_path).is_ok()
-            && let Ok(obj) = read_json_object(&cfg_path)
-        {
-            return obj;
-        }
-    }
-    Map::new()
+fn game_config_for_root(paths: &renpy_translator_core::config::AppPaths, root: &str) -> Result<Map<String, Value>, String> {
+    let valid = validate_game_root(root).map_err(to_err)?;
+    let cfg_path = game_data_dir(&valid).map_err(to_err)?.join("config.json");
+    no_links(&cfg_path).map_err(to_err)?;
+    let mut cfg = if cfg_path.is_file() { read_json_object(&cfg_path).map_err(to_err)? } else { Map::new() };
+    renpy_translator_core::config::apply_game_names(paths, &valid, &mut cfg).map_err(to_err)?;
+    Ok(cfg)
 }
 
 async fn run_cancellable_batch<F, T>(
@@ -116,7 +110,7 @@ pub async fn pretranslate_get_session(
     root: String,
 ) -> Result<PretranslateSessionView, String> {
     let paths = state.paths.clone();
-    let cfg = game_config_for_root(&root);
+    let cfg = game_config_for_root(&paths, &root)?;
     tauri::async_runtime::spawn_blocking(move || load_session_view(&paths, Path::new(&root), &cfg))
         .await
         .map_err(|e| e.to_string())?
@@ -131,7 +125,7 @@ pub async fn pretranslate_extract(
     chunk_size: usize,
 ) -> Result<PretranslateSessionView, String> {
     let paths = state.paths.clone();
-    let cfg = game_config_for_root(&root);
+    let cfg = game_config_for_root(&paths, &root)?;
     tauri::async_runtime::spawn_blocking(move || {
         extract_and_save_session(
             &paths,
@@ -154,7 +148,7 @@ pub async fn pretranslate_import_queue_file(
     chunk_size: usize,
 ) -> Result<PretranslateSessionView, String> {
     let paths = state.paths.clone();
-    let cfg = game_config_for_root(&root);
+    let cfg = game_config_for_root(&paths, &root)?;
     tauri::async_runtime::spawn_blocking(move || {
         import_queue_file_into_session(
             &paths,
@@ -176,7 +170,7 @@ pub async fn pretranslate_import_game_cache_queue(
     chunk_size: usize,
 ) -> Result<PretranslateSessionView, String> {
     let paths = state.paths.clone();
-    let cfg = game_config_for_root(&root);
+    let cfg = game_config_for_root(&paths, &root)?;
     tauri::async_runtime::spawn_blocking(move || {
         let valid_root = validate_game_root(&root)?;
         let cache = game_data_dir(&valid_root)?.join("cache.jsonl");
@@ -199,7 +193,7 @@ pub async fn pretranslate_set_chunk_size(
     chunk_size: usize,
 ) -> Result<PretranslateSessionView, String> {
     let paths = state.paths.clone();
-    let cfg = game_config_for_root(&root);
+    let cfg = game_config_for_root(&paths, &root)?;
     tauri::async_runtime::spawn_blocking(move || {
         update_chunk_size(&paths, Path::new(&root), &cfg, chunk_size)
     })
@@ -215,7 +209,7 @@ pub async fn pretranslate_reset_session(
     clear_draft: bool,
 ) -> Result<PretranslateSessionView, String> {
     let paths = state.paths.clone();
-    let cfg = game_config_for_root(&root);
+    let cfg = game_config_for_root(&paths, &root)?;
     tauri::async_runtime::spawn_blocking(move || {
         reset_session(&paths, Path::new(&root), clear_draft)?;
         load_session_view(&paths, Path::new(&root), &cfg)
@@ -232,7 +226,7 @@ pub async fn pretranslate_get_chunk_detail(
     chunk_index: usize,
 ) -> Result<ChunkDetail, String> {
     let paths = state.paths.clone();
-    let cfg = game_config_for_root(&root);
+    let cfg = game_config_for_root(&paths, &root)?;
     tauri::async_runtime::spawn_blocking(move || {
         get_chunk_detail(&paths, Path::new(&root), &cfg, chunk_index)
     })
@@ -250,7 +244,7 @@ pub async fn pretranslate_build_prompt(
     only_untranslated: bool,
 ) -> Result<String, String> {
     let paths = state.paths.clone();
-    let cfg = game_config_for_root(&root);
+    let cfg = game_config_for_root(&paths, &root)?;
     tauri::async_runtime::spawn_blocking(move || {
         build_prompt_for_chunk(
             &paths,
@@ -275,7 +269,7 @@ pub async fn pretranslate_export_chunks(
     format: String,
 ) -> Result<ExportChunksResult, String> {
     let paths = state.paths.clone();
-    let cfg = game_config_for_root(&root);
+    let cfg = game_config_for_root(&paths, &root)?;
     tauri::async_runtime::spawn_blocking(move || {
         export_chunks(
             &paths,
@@ -299,7 +293,7 @@ pub async fn pretranslate_preview_import(
     raw_text: String,
 ) -> Result<ParsePreview, String> {
     let paths = state.paths.clone();
-    let cfg = game_config_for_root(&root);
+    let cfg = game_config_for_root(&paths, &root)?;
     tauri::async_runtime::spawn_blocking(move || {
         preview_import_text(&paths, Path::new(&root), &cfg, chunk_index, &raw_text)
     })
@@ -316,7 +310,7 @@ pub async fn pretranslate_preview_import_file(
     file_path: String,
 ) -> Result<ParsePreview, String> {
     let paths = state.paths.clone();
-    let cfg = game_config_for_root(&root);
+    let cfg = game_config_for_root(&paths, &root)?;
     tauri::async_runtime::spawn_blocking(move || {
         let full = normalize_absolute(Path::new(file_path.trim().trim_matches('"')))?;
         no_links(&full)?;
@@ -346,7 +340,7 @@ pub async fn pretranslate_commit_draft(
         .try_lock()
         .map_err(|_| "自动批翻正在运行中，请先暂停后再手动提交草稿。".to_string())?;
     let paths = state.paths.clone();
-    let cfg = game_config_for_root(&root);
+    let cfg = game_config_for_root(&paths, &root)?;
     tauri::async_runtime::spawn_blocking(move || {
         commit_draft_entries(&paths, Path::new(&root), &cfg, &entries)
     })
@@ -517,7 +511,7 @@ pub async fn pretranslate_auto_batch(
             Ok(translations) => {
                 let mut added_in_batch = 0usize;
                 for (src, tr) in chunk.iter().zip(translations.into_iter()) {
-                    if !tr.trim().is_empty() {
+                    if !tr.trim().is_empty() && renpy_translator_core::pretranslate::parser::ensure_names(src, &tr, &protected).is_ok() {
                         draft.insert(src.clone(), tr);
                         added_in_batch += 1;
                     } else {
@@ -572,7 +566,13 @@ pub async fn pretranslate_auto_batch(
                         };
                         match single_res {
                             Ok(mut out) if !out.is_empty() && !out[0].trim().is_empty() => {
-                                draft.insert(item.clone(), out.remove(0));
+                                let tr = out.remove(0);
+                                if let Err(err) = renpy_translator_core::pretranslate::parser::ensure_names(item, &tr, &protected) {
+                                    failed_in_run += 1;
+                                    last_error = err.explain();
+                                    continue;
+                                }
+                                draft.insert(item.clone(), tr);
                                 added_in_fallback += 1;
                             }
                             Err(e) => {

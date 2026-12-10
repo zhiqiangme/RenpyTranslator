@@ -77,7 +77,7 @@ struct Patterns {
     file_like: Regex,
     short_code: Regex,
     error_id: Regex,
-    day1_to_6: Regex,
+
 }
 
 const MAX_IMPORT_FILE_BYTES: u64 = 32 * 1024 * 1024;
@@ -131,14 +131,14 @@ fn patterns() -> &'static Patterns {
             ))
             .unwrap(),
             dynamic_list_start: Regex::new(
-                r"^\s*(?:default\s+)?(?P<name>details_info|success_msg)\s*=\s*\[",
+                r"^\s*(?:default\s+)?(?P<name>[A-Za-z_]\w*)\s*=\s*\[",
             )
             .unwrap(),
             show_screen_text: Regex::new(&format!(
-                r#"renpy\.show_screen\(\s*(?:[uU]?"(?:yoshi_says|hyunjin_says)"|[uU]?'(?:yoshi_says|hyunjin_says)')\s*,\s*{quoted}"#
+                r#"renpy\.show_screen\(\s*[uU]?["'](?P<screen>[A-Za-z_]\w*)["']\s*,\s*{quoted}"#
             ))
             .unwrap(),
-            reaction_map_start: Regex::new(r"^\s*text_reactions_[A-Za-z_]\w*\s*=\s*\{").unwrap(),
+            reaction_map_start: Regex::new(r"^\s*(?P<name>[A-Za-z_]\w*)\s*=\s*\{").unwrap(),
             reaction_pair: Regex::new(&format!(
                 r"^\s*[\[(]\s*{quoted}\s*,\s*{lit}"
             ))
@@ -160,7 +160,7 @@ fn patterns() -> &'static Patterns {
             .unwrap(),
             short_code: Regex::new(r"^[A-Z0-9_+.-]+$").unwrap(),
             error_id: Regex::new(r"^error_\d+$").unwrap(),
-            day1_to_6: Regex::new(r"^day[1-6]\.rpy$").unwrap(),
+
         }
     })
 }
@@ -411,7 +411,7 @@ pub fn should_keep_source(source: &str) -> bool {
     true
 }
 
-fn file_priority(rel_path: &str, file_name: &str) -> (u8, String, String) {
+fn file_priority(rel_path: &str, file_name: &str, rules: &crate::packs::ExtractionRules) -> (u8, String, String) {
     let lower_name = file_name.to_ascii_lowercase();
     let ui_files = [
         "options.rpy",
@@ -428,9 +428,9 @@ fn file_priority(rel_path: &str, file_name: &str) -> (u8, String, String) {
         0
     } else if lower_name == "script.rpy" {
         1
-    } else if patterns().day1_to_6.is_match(&lower_name) {
+    } else if rules.priority_scripts.contains(&lower_name) {
         2
-    } else if lower_name.starts_with("day") {
+    } else if rules.priority_prefixes.iter().any(|prefix| lower_name.starts_with(prefix)) {
         3
     } else {
         4
@@ -460,7 +460,7 @@ fn walk_game_dir(
     cur: &Path,
     disk_rpy: &mut Vec<PathBuf>,
     rpa_files: &mut Vec<PathBuf>,
-    rpyc_count: &mut usize,
+    rpyc_count: &mut Vec<String>,
     warnings: &mut Vec<String>,
 ) -> CoreResult<()> {
     no_links(cur)?;
@@ -501,7 +501,7 @@ fn walk_game_dir(
                     rpa_files.push(path);
                 }
                 Some("rpyc") => {
-                    *rpyc_count += 1;
+                    rpyc_count.push(rel_lower.trim_end_matches(".rpyc").to_string() + ".rpy");
                 }
                 _ => {}
             }
@@ -572,13 +572,31 @@ pub fn extract_game_queue(
     game_root: &Path,
     include_already_translated: bool,
 ) -> CoreResult<ExtractOutput> {
+    let paths = crate::config::AppPaths::detect();
+    let names = if include_already_translated { Vec::new() } else {
+        let cfg = crate::config::load_game_config(&paths, game_root)?;
+        super::protected_names_from_config(&cfg)
+    };
+    extract_game_queue_with_paths(&paths, game_root, include_already_translated, &names)
+}
+
+pub(crate) fn extract_game_queue_with_paths(
+    paths: &crate::config::AppPaths, game_root: &Path, include_already_translated: bool, names: &[String],
+) -> CoreResult<ExtractOutput> {
     let valid_root = validate_game_root(&game_root.to_string_lossy())?;
+    let record = game_data_dir(&valid_root)?.join("installation.json");
+    no_links(&record)?;
+    let installed = crate::fs_guard::read_json_object(&record).unwrap_or_default();
+    let rules = installed.get("pack").and_then(Value::as_str)
+        .and_then(|id| crate::packs::find_bundled_pack(paths, id).ok())
+        .or_else(|| crate::packs::detect_bundled_pack(paths, &valid_root))
+        .map(|p| p.extraction).unwrap_or_default();
     let game_dir = valid_root.join("game");
     let data_dir = game_data_dir(&valid_root)?;
 
     let mut disk_rpy_paths = Vec::new();
     let mut rpa_paths = Vec::new();
-    let mut disk_rpyc_count = 0usize;
+    let mut disk_rpyc_count = Vec::new();
     let mut walk_warnings = Vec::new();
     walk_game_dir(
         &game_dir,
@@ -594,7 +612,7 @@ pub fn extract_game_queue(
 
     let mut stats = ExtractStats {
         disk_rpy_files: disk_rpy_paths.len(),
-        rpyc_files_found: disk_rpyc_count,
+        rpyc_files_found: disk_rpyc_count.len(),
         warnings: walk_warnings,
         ..Default::default()
     };
@@ -635,6 +653,7 @@ pub fn extract_game_queue(
         match read_rpa_scripts(rpa_path) {
             Ok(scan) => {
                 stats.rpyc_files_found += scan.rpyc_count;
+                disk_rpyc_count.extend(scan.compiled_scripts);
                 for script in scan.rpy_files {
                     let key = script.relative_path.to_ascii_lowercase();
                     if scripts_by_rel.contains_key(&key) {
@@ -665,6 +684,15 @@ pub fn extract_game_queue(
         }
     }
 
+    if !scripts_by_rel.is_empty() {
+        let mut missing: Vec<_> = disk_rpyc_count.into_iter().filter(|n| !scripts_by_rel.contains_key(n)).collect();
+        missing.sort();
+        missing.dedup();
+        if !missing.is_empty() {
+            stats.warnings.push(format!("另有 {} 个脚本仅有编译文件，未提取原文：{}", missing.len(),
+                missing.iter().map(|n| format!("{n}c")).collect::<Vec<_>>().join("、")));
+        }
+    }
     if scripts_by_rel.is_empty() && stats.rpyc_files_found > 0 {
         stats.rpyc_only = true;
         return Ok(ExtractOutput {
@@ -677,17 +705,17 @@ pub fn extract_game_queue(
     let mut existing_sources = HashSet::<String>::new();
     if !include_already_translated {
         if let Ok(entries) = load_jsonl_ordered(&data_dir.join("pretranslated.jsonl"), false) {
-            existing_sources.extend(entries.into_iter().map(|(s, _)| s));
+            existing_sources.extend(entries.into_iter().filter(|(s, tr)| super::parser::missing_names(s, tr, names).is_empty()).map(|(s, _)| s));
         }
         // 读取 cache.jsonl 时剔除英文原样回显，避免未翻成功的运行期回显跳过提取。
         if let Ok(entries) = load_jsonl_ordered(&data_dir.join("cache.jsonl"), true) {
-            existing_sources.extend(entries.into_iter().map(|(s, _)| s));
+            existing_sources.extend(entries.into_iter().filter(|(s, tr)| super::parser::missing_names(s, tr, names).is_empty()).map(|(s, _)| s));
         }
     }
 
     let mut scripts: Vec<ScriptSource> = scripts_by_rel.into_values().collect();
     scripts.sort_by(|a, b| {
-        file_priority(&a.rel_path, &a.file_name).cmp(&file_priority(&b.rel_path, &b.file_name))
+        file_priority(&a.rel_path, &a.file_name, &rules).cmp(&file_priority(&b.rel_path, &b.file_name, &rules))
     });
 
     let p = patterns();
@@ -820,12 +848,13 @@ pub fn extract_game_queue(
 
             if let Some(caps) = p.dynamic_list_start.captures(line)
                 && let Some(m) = caps.name("name")
+                && rules.text_lists.iter().any(|n| n == m.as_str())
             {
                 dynamic_list_name = m.as_str().to_string();
                 dynamic_list_depth = bracket_delta_outside_strings(line, b'[', b']');
                 for sm in p.python_string.find_iter(line) {
                     if let Some(decoded) = decode_python_string_literal(sm.as_str()) {
-                        if dynamic_list_name == "details_info" && p.error_id.is_match(&decoded) {
+                        if p.error_id.is_match(&decoded) {
                             continue;
                         }
                         extracted.push((
@@ -846,7 +875,7 @@ pub fn extract_game_queue(
                 if !stripped.starts_with('#') {
                     for sm in p.python_string.find_iter(line) {
                         if let Some(decoded) = decode_python_string_literal(sm.as_str()) {
-                            if dynamic_list_name == "details_info" && p.error_id.is_match(&decoded)
+                            if p.error_id.is_match(&decoded)
                             {
                                 continue;
                             }
@@ -867,7 +896,7 @@ pub fn extract_game_queue(
                 }
             }
 
-            if p.reaction_map_start.is_match(line) {
+            if p.reaction_map_start.captures(line).is_some_and(|c| rules.reaction_prefixes.iter().any(|p| c["name"].starts_with(p))) {
                 reaction_map_active = true;
                 reaction_map_depth = bracket_delta_outside_strings(line, b'{', b'}');
                 if !stripped.starts_with('#')
@@ -905,6 +934,7 @@ pub fn extract_game_queue(
 
             if !stripped.starts_with('#')
                 && let Some(caps) = p.show_screen_text.captures(line)
+                && rules.text_screens.iter().any(|n| n == &caps["screen"])
                 && let Some(q) = caps.name("quoted")
                 && let Some(decoded) = decode_python_string_literal(q.as_str())
             {

@@ -29,6 +29,7 @@ export interface GamesPageProps {
   loadedRoot: string;
   gamesHistory: string[];
   gameStatus: string;
+  gameTitle?: string;
   bundledPacks: BundledPackInfo[];
   selectedPack: string;
   detectedPackId: string | null;
@@ -56,6 +57,7 @@ export function GamesPage({
   loadedRoot,
   gamesHistory,
   gameStatus,
+  gameTitle,
   bundledPacks,
   selectedPack,
   detectedPackId,
@@ -116,7 +118,7 @@ export function GamesPage({
 
   const statusTone = hasUnloadedInput
     ? 'warning'
-    : gameStatus.includes('文件完整')
+    : gameStatus.includes('可升级') ? 'warning' : gameStatus.includes('文件完整')
       ? 'success'
       : gameStatus.includes('需要修复') || gameStatus.includes('损坏') || gameStatus.includes('旧版')
         ? 'warning'
@@ -198,7 +200,7 @@ export function GamesPage({
             className="text-[12.5px] text-[var(--text-secondary)] truncate"
             title={gameStatus}
           >
-            {gameStatus}
+            {isRootLoaded && gameTitle ? gameTitle + ' · ' : ''}{gameStatus}
           </span>
         </div>
       </Card>
@@ -321,7 +323,7 @@ export function GamesPage({
         </div>
 
         <Hint>
-          安装完成后可关闭管理器。游戏内按 F9 开关翻译，按 F10 打开/收起实时状态面板；修改配置后请重新启动游戏。
+          安装完成后可关闭管理器。默认按 F9 开关翻译、F10 查看状态，可在高级设置更改。修改配置后请重新启动游戏。
         </Hint>
       </div>
     </div>

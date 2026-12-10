@@ -31,6 +31,7 @@ pub struct RpaScriptFile {
 pub struct RpaScanResult {
     pub rpy_files: Vec<RpaScriptFile>,
     pub rpyc_count: usize,
+    pub compiled_scripts: Vec<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1065,6 +1066,89 @@ fn open_rpa_index(archive_path: &Path) -> CoreResult<ParsedRpaIndex> {
     })
 }
 
+fn read_segments(file: &mut File, file_len: u64, header_key: u64, arena: &PickleArena,
+    segs_id: NodeId, rel_path: &str, limit: usize) -> CoreResult<Vec<u8>> {
+        let segs = match arena.get(segs_id) {
+            PickleNode::List(l) | PickleNode::Tuple(l) => l,
+            _ => return Err(CoreError::user("RPA 条目段结构无效。")),
+        };
+
+        let mut content_bytes = Vec::new();
+        for &seg_id in segs {
+            let fields = match arena.get(seg_id) {
+                PickleNode::Tuple(t) | PickleNode::List(t) => t,
+                _ => {
+                    return Err(CoreError::user(format!(
+                        "RPA 条目段结构无效：{rel_path}"
+                    )));
+                }
+            };
+            if fields.len() < 2 {
+                return Err(CoreError::user(format!(
+                    "RPA 条目段缺少偏移或长度：{rel_path}"
+                )));
+            }
+            let raw_offset = arena
+                .as_u64(fields[0])
+                .ok_or_else(|| CoreError::user(format!("RPA 条目偏移量无效：{rel_path}")))?;
+            let raw_length = arena
+                .as_u64(fields[1])
+                .ok_or_else(|| CoreError::user(format!("RPA 条目长度无效：{rel_path}")))?;
+            let offset = raw_offset ^ header_key;
+            let length = raw_length ^ header_key;
+
+            if fields.len() >= 3
+                && let Some(prefix) = arena.as_bytes(fields[2])
+            {
+                if content_bytes.len().saturating_add(prefix.len()) > limit {
+                    return Err(CoreError::user(format!(
+                        "RPA 内脚本超过单文件体积上限：{rel_path}"
+                    )));
+                }
+                content_bytes.extend_from_slice(&prefix);
+            }
+
+            let len_usize = usize::try_from(length)
+                .map_err(|_| CoreError::user(format!("RPA 条目长度越界：{rel_path}")))?;
+            if offset.checked_add(length).is_none_or(|end| end > file_len) {
+                return Err(CoreError::user(format!(
+                    "RPA 条目超出封包边界（可能使用了自定义密钥）：{rel_path}"
+                )));
+            }
+            if content_bytes.len().saturating_add(len_usize) > limit {
+                return Err(CoreError::user(format!(
+                    "RPA 内脚本超过单文件体积上限：{rel_path}"
+                )));
+            }
+
+            let start_pos = content_bytes.len();
+            content_bytes.resize(start_pos + len_usize, 0);
+            file.seek(SeekFrom::Start(offset))?;
+            file.read_exact(&mut content_bytes[start_pos..])?;
+        }
+
+    Ok(content_bytes)
+}
+
+/// 识别只读取索引与短 options 文件，绝不执行游戏脚本。
+pub fn detection_clues(path: &Path) -> CoreResult<(Vec<String>, Vec<(String, Vec<u8>)>)> {
+    let ParsedRpaIndex { mut file, file_len, header_key, arena, root_id } = open_rpa_index(path)?;
+    let PickleNode::Dict(entries) = arena.get(root_id) else { return Err(CoreError::user("RPA 索引无效。")); };
+    let mut names = Vec::new();
+    let mut options = Vec::new();
+    for &(key, segs) in entries {
+        let Some(raw) = arena.as_string_lossy(key) else { continue };
+        let Ok(name) = normalize_archive_rel_path(&raw) else { continue };
+        let lower = name.to_ascii_lowercase();
+        if matches!(lower.as_str(), "options.rpy" | "options.rpyc") && options.len() < 2
+            && let Ok(bytes) = read_segments(&mut file, file_len, header_key, &arena, segs, &name, 512*1024) {
+            options.push((lower, bytes));
+        }
+        names.push(name);
+    }
+    Ok((names, options))
+}
+
 /// 仅读取 RPA-3.0 封包索引中的相对路径列表，不读取任何条目内容（用于快速识别游戏特征）。
 pub fn list_rpa_entry_names(archive_path: &Path) -> CoreResult<Vec<String>> {
     let parsed = open_rpa_index(archive_path)?;
@@ -1118,6 +1202,7 @@ pub fn read_rpa_scripts(archive_path: &Path) -> CoreResult<RpaScanResult> {
         }
 
         if lower.ends_with(".rpyc") {
+            result.compiled_scripts.push(lower.trim_end_matches(".rpyc").to_string() + ".rpy");
             result.rpyc_count += 1;
             continue;
         }
@@ -1125,64 +1210,7 @@ pub fn read_rpa_scripts(archive_path: &Path) -> CoreResult<RpaScanResult> {
             continue;
         }
 
-        let segs = match arena.get(segs_id) {
-            PickleNode::List(l) | PickleNode::Tuple(l) => l,
-            _ => continue,
-        };
-
-        let mut content_bytes = Vec::new();
-        for &seg_id in segs {
-            let fields = match arena.get(seg_id) {
-                PickleNode::Tuple(t) | PickleNode::List(t) => t,
-                _ => {
-                    return Err(CoreError::user(format!(
-                        "RPA 条目段结构无效：{rel_path}"
-                    )));
-                }
-            };
-            if fields.len() < 2 {
-                return Err(CoreError::user(format!(
-                    "RPA 条目段缺少偏移或长度：{rel_path}"
-                )));
-            }
-            let raw_offset = arena
-                .as_u64(fields[0])
-                .ok_or_else(|| CoreError::user(format!("RPA 条目偏移量无效：{rel_path}")))?;
-            let raw_length = arena
-                .as_u64(fields[1])
-                .ok_or_else(|| CoreError::user(format!("RPA 条目长度无效：{rel_path}")))?;
-            let offset = raw_offset ^ header_key;
-            let length = raw_length ^ header_key;
-
-            if fields.len() >= 3
-                && let Some(prefix) = arena.as_bytes(fields[2])
-            {
-                if content_bytes.len().saturating_add(prefix.len()) > MAX_SINGLE_RPY_BYTES {
-                    return Err(CoreError::user(format!(
-                        "RPA 内脚本超过单文件体积上限：{rel_path}"
-                    )));
-                }
-                content_bytes.extend_from_slice(&prefix);
-            }
-
-            let len_usize = usize::try_from(length)
-                .map_err(|_| CoreError::user(format!("RPA 条目长度越界：{rel_path}")))?;
-            if offset.checked_add(length).is_none_or(|end| end > file_len) {
-                return Err(CoreError::user(format!(
-                    "RPA 条目超出封包边界（可能使用了自定义密钥）：{rel_path}"
-                )));
-            }
-            if content_bytes.len().saturating_add(len_usize) > MAX_SINGLE_RPY_BYTES {
-                return Err(CoreError::user(format!(
-                    "RPA 内脚本超过单文件体积上限：{rel_path}"
-                )));
-            }
-
-            let start_pos = content_bytes.len();
-            content_bytes.resize(start_pos + len_usize, 0);
-            file.seek(SeekFrom::Start(offset))?;
-            file.read_exact(&mut content_bytes[start_pos..])?;
-        }
+        let content_bytes = read_segments(&mut file, file_len, header_key, &arena, segs_id, &rel_path, MAX_SINGLE_RPY_BYTES)?;
 
         total_extracted_bytes = total_extracted_bytes.saturating_add(content_bytes.len());
         if total_extracted_bytes > MAX_TOTAL_RPY_BYTES {

@@ -14,6 +14,7 @@ import {
   Input,
   PageHeader,
   SectionTitle,
+  SelectDropdown,
   SwitchRow,
   Textarea,
 } from '@/components/ui/primitives';
@@ -227,13 +228,21 @@ export function AdvancedPage({
 
       <Card>
         <SectionTitle>运行开关</SectionTitle>
+        <div className="mb-4 grid grid-cols-2 gap-4">
+          {(['toggle_key', 'hud_key'] as const).map((key) => <div key={key}>
+            <FieldLabel>{key === 'toggle_key' ? '切换实时翻译' : '显示或收起状态面板'}</FieldLabel>
+            <SelectDropdown value={params[key]} disabled={busy}
+              options={Array.from({length: 12}, (_, i) => ({value: 'K_F' + (i + 1), label: 'F' + (i + 1)}))}
+              onChange={value => onChange(key, value)} />
+          </div>)}
+        </div>
         <div className="divide-y divide-[var(--border)]">
           <SwitchRow
             checked={params.enabled}
             disabled={busy}
             onCheckedChange={(v) => onChange('enabled', v)}
             title="启用翻译"
-            description="关闭后游戏内默认不发起实时翻译（仍可按 F9 手动切换）"
+            description="关闭后游戏内默认不发起实时翻译（仍可用所选快捷键切换）"
           />
           <SwitchRow
             checked={params.thinking_enabled}
@@ -303,7 +312,7 @@ export function AdvancedPage({
           </div>
 
           <Hint>
-            单独匹配保护人名的标签保持原样，对话中出现这些英文人名时也会在提示词中要求模型保留原名；跳过规则直接填正则表达式本身（无需手写 JSON 引号或双重反斜杠）。恢复默认只改动编辑区，点击保存后写入游戏。
+            已匹配汉化包的角色原名始终受到保护。可补充其他名字，保存时会保留包内名单。缺少角色原名的译文不会入库。跳过规则直接填正则表达式本身（无需手写 JSON 引号或双重反斜杠）。恢复默认只改动编辑区，点击保存后写入游戏。
           </Hint>
         </div>
       </Card>

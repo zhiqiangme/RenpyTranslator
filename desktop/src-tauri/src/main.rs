@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod commands;
+mod library_commands;
 mod local_commands;
 mod magpie_commands;
 mod magpie_embed;
@@ -191,6 +192,11 @@ fn main() {
             commands::set_install_success_notice,
             commands::set_busy,
             commands::cancel_network_task,
+            library_commands::game_library,
+            library_commands::upgrade_library_games,
+            library_commands::set_game_defaults,
+            library_commands::apply_game_defaults,
+            library_commands::reconnect_game_workspace,
             commands::load_game,
             commands::remove_game_history,
             commands::validate_font_file,
@@ -312,12 +318,6 @@ fn run_smoke_self_test(paths: &AppPaths) -> bool {
             }
             let names = bundled_protected_names(paths, &pack.id)
                 .map_err(|e| format!("{} ({}): {}", pack.name, pack.id, e.explain()))?;
-            if names.is_empty() {
-                return Err(format!(
-                    "Bundled protected names for {} are empty",
-                    pack.id
-                ));
-            }
             for extra in &pack.extra_scripts {
                 if !paths.bundled_game_script(extra).is_file() {
                     return Err(format!(

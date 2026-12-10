@@ -745,11 +745,62 @@ pub fn pack_protected_names(directory: &Path) -> CoreResult<Option<Vec<String>>>
     parse_string_array(&text, "protected_names").map(Some)
 }
 
+/// 合并玩家增补和游戏包的必保名单。未安装时也供工作台、导出和批翻使用。
+pub fn enforce_pack_names(config: &mut Map<String, Value>) {
+    let required = config.get("pack_protected_names").and_then(Value::as_array).cloned().unwrap_or_default();
+    if required.is_empty() { return; }
+    if let Some(names) = config.entry("protected_names").or_insert_with(|| serde_json::json!([])).as_array_mut() {
+        for v in required {
+            if let Some(n) = v.as_str() && !names.iter().any(|x| x.as_str().is_some_and(|s| s.eq_ignore_ascii_case(n))) {
+                names.push(v);
+            }
+        }
+    }
+}
+
+pub fn apply_game_names(paths: &AppPaths, root: &Path, cfg: &mut Map<String, Value>) -> CoreResult<()> {
+    if !cfg.contains_key("pack_protected_names") {
+        let manifest = root.join("game/live_translator/installation.json");
+        no_links(&manifest)?;
+        let record = read_json_object(&manifest).unwrap_or_default();
+        let bundled = record.get("pack").and_then(Value::as_str).and_then(|id| crate::packs::find_bundled_pack(paths,id).ok())
+            .or_else(|| crate::packs::detect_bundled_pack(paths, root));
+        if let Some(p) = bundled {
+            cfg.insert("pack_protected_names".into(), serde_json::json!(bundled_protected_names(paths, &p.id)?));
+        }
+    }
+    enforce_pack_names(cfg);
+    Ok(())
+}
+
+/// 只复制可跨游戏共享的字段。密钥、角色名和游戏内相对字体绝不写入默认模板。
+pub fn shared_defaults(cfg: &Map<String, Value>) -> Map<String, Value> {
+    let mut result = Map::new();
+    for key in ["base_url","use_magpie","model","batch_size","batch_wait_ms","request_timeout_seconds",
+        "retry_cooldown_seconds","temperature","max_output_tokens","thinking_enabled","json_response_format",
+        "pending_text","system_prompt","enabled","toggle_key","hud_key"] {
+        if let Some(v) = cfg.get(key) { result.insert(key.into(), v.clone()); }
+    }
+    result.insert("use_magpie".into(), Value::Bool(cfg.get("use_magpie").and_then(Value::as_bool) == Some(true)));
+    if let Some(font) = cfg.get("font").and_then(Value::as_str)
+        && Path::new(font).is_absolute() && Path::new(font).is_file() {
+        result.insert("font".into(), Value::String(font.into()));
+    }
+    result
+}
+
 /// 读取游戏配置；缺失时返回默认配置；旧版缺少的新字段按游戏默认值补齐（密钥字段不补）。
 pub fn load_game_config(paths: &AppPaths, root: &Path) -> CoreResult<Map<String, Value>> {
     let path = game_data_dir(root)?.join("config.json");
     if !path.is_file() {
-        return default_config(paths);
+        let mut cfg = default_config(paths)?;
+        let template = paths.home.join("game-defaults.json");
+        no_links(&template)?;
+        if template.is_file() {
+            cfg.extend(shared_defaults(&read_json_object(&template)?));
+        }
+        apply_game_names(paths, root, &mut cfg)?;
+        return Ok(cfg);
     }
     let mut config = read_json_object(&path)?;
     if config.get("use_magpie").and_then(Value::as_bool) != Some(true) {
@@ -763,6 +814,7 @@ pub fn load_game_config(paths: &AppPaths, root: &Path) -> CoreResult<Map<String,
             config.entry(key).or_insert(value);
         }
     }
+    apply_game_names(paths, root, &mut config)?;
     Ok(config)
 }
 

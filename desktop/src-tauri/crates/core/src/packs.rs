@@ -8,16 +8,16 @@ use serde::{Deserialize, Serialize};
 
 use crate::config::AppPaths;
 use crate::fs_guard::no_links;
-use crate::pretranslate::rpa::list_rpa_entry_names;
+use crate::pretranslate::rpa::detection_clues;
 use crate::{CoreError, CoreResult};
 
 pub const GENERIC_PACK_ID: &str = "custom";
 pub const CUSTOM_FOLDER_PACK_ID: &str = "folder";
 pub const LEGACY_CAMP_BUDDY_SCRIPT: &str = "zz_live_translator_camp_buddy.rpy";
 
-/// 限制扫描目录深度、选项文件大小与 RPA 索引读取数量，确保加载游戏目录快速且只读安全。
-const MAX_GAME_SCAN_DEPTH: usize = 3;
-const MAX_RPA_ARCHIVES_TO_PROBE: usize = 8;
+/// 限制扫描目录深度与选项文件大小，确保加载游戏目录快速且只读安全。
+const MAX_GAME_SCAN_DEPTH: usize = 24;
+
 const MAX_OPTIONS_FILE_BYTES: u64 = 512 * 1024;
 const MAX_RPYC_DECOMPRESSED_BYTES: u64 = 1024 * 1024;
 const MAX_RPYC_SLOTS: usize = 16;
@@ -76,11 +76,35 @@ pub struct PackDetectRules {
     #[serde(default)]
     pub script_stems: Vec<String>,
     #[serde(default)]
+    pub required_stems: Vec<String>,
+    #[serde(default)]
     pub name_phrases: Vec<String>,
+}
+
+#[derive(Debug, Default, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(default)]
+pub struct ExtractionRules {
+    pub text_lists: Vec<String>,
+    pub text_screens: Vec<String>,
+    pub reaction_prefixes: Vec<String>,
+    pub priority_scripts: Vec<String>,
+    pub priority_prefixes: Vec<String>,
+}
+
+#[derive(Debug, Default, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(default)]
+pub struct RuntimeRules {
+    pub keep_fonts: Vec<String>,
+    pub input_screens: Vec<String>,
+    pub persistent_name_lists: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct BundledPack {
+    #[serde(default)]
+    pub runtime: RuntimeRules,
+    #[serde(default)]
+    pub extraction: ExtractionRules,
     pub id: String,
     pub name: String,
     #[serde(default)]
@@ -122,15 +146,11 @@ fn is_valid_pack_id(id: &str) -> bool {
             .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'-' | b'_'))
 }
 
-fn is_valid_extra_script_name(name: &str) -> bool {
-    if name.is_empty()
-        || name.eq_ignore_ascii_case("zz_live_translator.rpy")
-        || name.contains(['/', '\\', ':', '\0'])
-        || name.contains("..")
-    {
-        return false;
-    }
-    name.len() > 4 && name[name.len() - 4..].eq_ignore_ascii_case(".rpy")
+/// 只有管理器保留命名空间内的脚本可以由安装记录认领和删除。
+pub fn is_valid_extra_script_name(name: &str) -> bool {
+    name.strip_prefix("zz_live_translator_").and_then(|n| n.strip_suffix(".rpy"))
+        .is_some_and(|id| !id.is_empty() && id.bytes().all(|c| c.is_ascii_lowercase()
+            || c.is_ascii_digit() || matches!(c, b'-' | b'_')))
 }
 
 /// 读取并校验 `Resources/translations/packs.json`（或开发目录中的 `translations/packs.json`）。
@@ -200,6 +220,11 @@ pub fn load_bundled_packs(paths: &AppPaths) -> CoreResult<Vec<BundledPack>> {
             .map(|s| s.trim().to_ascii_lowercase())
             .filter(|s| !s.is_empty())
             .collect();
+        for value in pack.detect.required_stems.iter_mut()
+            .chain(&mut pack.extraction.priority_scripts).chain(&mut pack.extraction.priority_prefixes) {
+            *value = value.trim().to_ascii_lowercase();
+            if value.is_empty() { return Err(CoreError::user(format!("内置译文 {} 的识别或排序规则含空项。", pack.id))); }
+        }
         pack.detect.name_phrases = pack
             .detect
             .name_phrases
@@ -223,27 +248,14 @@ pub fn find_bundled_pack(paths: &AppPaths, pack_id: &str) -> CoreResult<BundledP
         .ok_or_else(|| CoreError::user(format!("未找到内置专属译文：{trimmed}")))
 }
 
-/// 收集全部内置包声明的专属脚本（含历史 Camp Buddy 确认屏幕兜底），用于切换模式与卸载清理。
-pub fn all_known_extra_scripts(packs: &[BundledPack]) -> Vec<String> {
-    let mut seen = HashSet::new();
-    let mut list = Vec::new();
-    for pack in packs {
-        for script in &pack.extra_scripts {
-            if seen.insert(script.to_ascii_lowercase()) {
-                list.push(script.clone());
-            }
-        }
-    }
-    if seen.insert(LEGACY_CAMP_BUDDY_SCRIPT.to_ascii_lowercase()) {
-        list.push(LEGACY_CAMP_BUDDY_SCRIPT.to_string());
-    }
-    list
-}
-
 /// 按游戏特征自动识别目录对应的内置专属译文：
 /// 优先级：游戏脚本文件名（含 RPA-3.0 索引）> options.rpy/.rpyc 元数据 > 根目录启动程序名 > 游戏根目录名。
 /// 任一优先级同时命中多个不同游戏包时视为歧义，返回 None 避免误选。
 pub fn detect_bundled_pack(paths: &AppPaths, game_root: &Path) -> Option<BundledPack> {
+    identify_bundled_pack(paths, game_root).map(|(pack, _)| pack)
+}
+
+pub fn identify_bundled_pack(paths: &AppPaths, game_root: &Path) -> Option<(BundledPack, String)> {
     let packs = load_bundled_packs(paths).ok()?;
     if packs.is_empty() {
         return None;
@@ -259,13 +271,10 @@ pub fn detect_bundled_pack(paths: &AppPaths, game_root: &Path) -> Option<Bundled
     let mut rpa_candidates = Vec::new();
     collect_game_dir_clues(&game_dir, 0, &mut disk_stems, &mut rpa_candidates);
 
-    match match_by_script_stems(&packs, &disk_stems) {
-        MatchOutcome::Unique(pack) => return Some(pack),
-        MatchOutcome::Ambiguous => return None,
-        MatchOutcome::None => {}
-    }
+    let mut option_strings = collect_options_metadata(&game_dir);
+    let mut combined_stems = disk_stems;
 
-    // 2. 磁盘未直接命中时，只读扫描非纯媒体 RPA-3.0 封包索引中的脚本文件名
+    // 2. 合并磁盘和非纯媒体 RPA-3.0 封包中的特征，避免分卷或补丁造成误判。
     if !rpa_candidates.is_empty() {
         rpa_candidates.sort_by_key(|p| {
             let lower = p
@@ -284,9 +293,12 @@ pub fn detect_bundled_pack(paths: &AppPaths, game_root: &Path) -> Option<Bundled
             (priority, lower)
         });
 
-        let mut combined_stems = disk_stems;
-        for rpa_path in rpa_candidates.into_iter().take(MAX_RPA_ARCHIVES_TO_PROBE) {
-            if let Ok(entries) = list_rpa_entry_names(&rpa_path) {
+        for rpa_path in rpa_candidates {
+            if let Ok((entries, options)) = detection_clues(&rpa_path) {
+                for (name, bytes) in options {
+                    if name == "options.rpy" { extract_options_rpy_values(&String::from_utf8_lossy(&bytes), &mut option_strings); }
+                    else { extract_rpyc_pickle_strings(&bytes, &mut option_strings); }
+                }
                 for rel in entries {
                     if let Some(stem) = extract_script_stem(&rel) {
                         combined_stems.insert(stem);
@@ -295,18 +307,24 @@ pub fn detect_bundled_pack(paths: &AppPaths, game_root: &Path) -> Option<Bundled
             }
         }
 
+    }
+    let packs: Vec<_> = packs.into_iter().filter(|p| p.detect.required_stems.iter().all(|n| combined_stems.contains(&n.to_ascii_lowercase()))).collect();
+    {
         match match_by_script_stems(&packs, &combined_stems) {
-            MatchOutcome::Unique(pack) => return Some(pack),
+            MatchOutcome::Unique(pack) => {
+                let stems = pack.detect.script_stems.iter().filter(|s| combined_stems.contains(*s)).cloned().collect::<Vec<_>>();
+                return Some((pack, format!("脚本 {}", stems.join("、"))))
+            },
             MatchOutcome::Ambiguous => return None,
             MatchOutcome::None => {}
         }
     }
 
     // 3. 检查 game/options.rpy 与 game/options.rpyc 中的游戏标题与构建名
-    let option_strings = collect_options_metadata(&game_dir);
+
     if !option_strings.is_empty() {
         match match_by_name_phrases(&packs, &option_strings) {
-            MatchOutcome::Unique(pack) => return Some(pack),
+            MatchOutcome::Unique(pack) => return Some((pack, "options 游戏元数据".into())),
             MatchOutcome::Ambiguous => return None,
             MatchOutcome::None => {}
         }
@@ -316,7 +334,7 @@ pub fn detect_bundled_pack(paths: &AppPaths, game_root: &Path) -> Option<Bundled
     let launcher_names = collect_launcher_stems(game_root);
     if !launcher_names.is_empty() {
         match match_by_name_phrases(&packs, &launcher_names) {
-            MatchOutcome::Unique(pack) => return Some(pack),
+            MatchOutcome::Unique(pack) => return Some((pack, "启动程序名".into())),
             MatchOutcome::Ambiguous => return None,
             MatchOutcome::None => {}
         }
@@ -326,7 +344,7 @@ pub fn detect_bundled_pack(paths: &AppPaths, game_root: &Path) -> Option<Bundled
     if let Some(folder_name) = game_root.file_name().and_then(|n| n.to_str()) {
         let candidates = [folder_name.to_string()];
         if let MatchOutcome::Unique(pack) = match_by_name_phrases(&packs, &candidates) {
-            return Some(pack);
+            return Some((pack, format!("目录名 {folder_name}")));
         }
     }
 
@@ -343,7 +361,6 @@ fn match_by_script_stems(packs: &[BundledPack], stems: &HashSet<String>) -> Matc
     if stems.is_empty() {
         return MatchOutcome::None;
     }
-    let mut best_hits = 0usize;
     let mut winners: Vec<&BundledPack> = Vec::new();
     for pack in packs {
         if pack.detect.script_stems.is_empty() {
@@ -360,13 +377,7 @@ fn match_by_script_stems(packs: &[BundledPack], stems: &HashSet<String>) -> Matc
         if hits < threshold {
             continue;
         }
-        if hits > best_hits {
-            best_hits = hits;
-            winners.clear();
-            winners.push(pack);
-        } else if hits == best_hits {
-            winners.push(pack);
-        }
+        winners.push(pack);
     }
     match winners.as_slice() {
         [] => MatchOutcome::None,
@@ -418,7 +429,7 @@ fn tokenize_words(raw: &str) -> Vec<String> {
 
     for i in 0..chars.len() {
         let ch = chars[i];
-        if !ch.is_ascii_alphanumeric() {
+        if !ch.is_alphanumeric() {
             if !current.is_empty() {
                 tokens.push(std::mem::take(&mut current));
             }
@@ -441,7 +452,7 @@ fn tokenize_words(raw: &str) -> Vec<String> {
         if split_before && !current.is_empty() {
             tokens.push(std::mem::take(&mut current));
         }
-        current.push(ch.to_ascii_lowercase());
+        current.extend(ch.to_lowercase());
     }
 
     if !current.is_empty() {
@@ -523,7 +534,7 @@ fn collect_game_dir_clues(
         if !file_type.is_file() {
             continue;
         }
-        if depth == 0 && name.ends_with(".rpa") {
+        if name.ends_with(".rpa") {
             if !IGNORED_MEDIA_RPAS.contains(&name.as_str()) {
                 rpa_candidates.push(path);
             }
@@ -561,6 +572,58 @@ fn collect_options_metadata(game_dir: &Path) -> Vec<String> {
     }
 
     out
+}
+
+pub fn display_title(game_root: &Path) -> Option<String> {
+    fn title(bytes: &[u8]) -> Option<String> {
+        for line in String::from_utf8_lossy(bytes).lines() {
+            let Some((key, value)) = line.split_once('=') else { continue };
+            if key.trim().trim_start_matches("define ").trim() != "config.name" { continue }
+            let mut out = Vec::new();
+            extract_quoted_literals(value, &mut out);
+            if let Some(s) = out.into_iter().next() { return Some(s) }
+        }
+        None
+    }
+    let game = game_root.join("game");
+    let file = game.join("options.rpy");
+    if no_links(&file).is_ok() && fs::metadata(&file).is_ok_and(|m| m.len() <= MAX_OPTIONS_FILE_BYTES)
+        && let Ok(bytes) = fs::read(file) && let Some(name) = title(&bytes) { return Some(name) }
+    fn compiled_title(bytes: &[u8]) -> Option<String> {
+        let mut strings = Vec::new();
+        extract_rpyc_pickle_strings(bytes, &mut strings);
+        // 只有 store.config 的 name 定义后的字符串表达式才可作为标题。
+        for (idx, part) in strings.iter().enumerate() {
+            if part != "store.config" { continue; }
+            let fields: Vec<_> = strings.iter().skip(idx+1).take(12).collect();
+            let Some(pos) = fields.iter().position(|s| s.as_str() == "name") else { continue };
+            for value in &fields[pos+1..] {
+                if value.starts_with("store.") { break; }
+                if value.starts_with("_(") || value.starts_with(['\'', '"']) {
+                    let mut out = Vec::new();
+                    extract_quoted_literals(value, &mut out);
+                    if let Some(name) = out.into_iter().next() { return Some(name); }
+                }
+            }
+        }
+        None
+    }
+    let file = game.join("options.rpyc");
+    if no_links(&file).is_ok() && fs::metadata(&file).is_ok_and(|m| m.len() <= MAX_OPTIONS_FILE_BYTES)
+        && let Ok(bytes) = fs::read(file) && let Some(name) = compiled_title(&bytes) { return Some(name) }
+    let mut archives = Vec::new();
+    collect_game_dir_clues(&game, 0, &mut HashSet::new(), &mut archives);
+    archives.sort();
+    for archive in archives {
+        if let Ok((_, mut options)) = detection_clues(&archive) {
+            options.sort_by(|a,b| a.0.cmp(&b.0));
+            for (file, bytes) in options {
+                let name = if file == "options.rpy" { title(&bytes) } else { compiled_title(&bytes) };
+                if name.is_some() { return name; }
+            }
+        }
+    }
+    detect_bundled_pack(&AppPaths::detect(), game_root).map(|p| p.name)
 }
 
 fn extract_options_rpy_values(text: &str, out: &mut Vec<String>) {

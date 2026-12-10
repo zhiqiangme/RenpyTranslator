@@ -694,6 +694,28 @@ fn looks_like_ai_refusal(translation: &str) -> bool {
 }
 
 /// 对单条译文执行质量护栏校验（空译文、Ren'Py 标签与嵌套、方括号变量、printf 占位符、保护人名、说话人标签泄漏、拒答与原样复读）。
+pub fn missing_names(source: &str, translation: &str, protected_names: &[String]) -> Vec<String> {
+    let mut missing_names = Vec::new();
+    for name in protected_names {
+        let trimmed = name.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        if contains_ascii_word_ci(source, trimmed) && !contains_ascii_word_ci(translation, trimmed)
+        {
+            missing_names.push(trimmed.to_string());
+        }
+    }
+    missing_names
+}
+
+pub fn ensure_names(source: &str, translation: &str, names: &[String]) -> CoreResult<()> {
+    let missing = missing_names(source, translation, names);
+    if missing.is_empty() { Ok(()) } else {
+        Err(CoreError::user(format!("译文缺少角色原名 {}。原文：{}", missing.join("、"), source)))
+    }
+}
+
 pub fn validate_entry(
     source: &str,
     translation: &str,
@@ -794,22 +816,12 @@ pub fn validate_entry(
         });
     }
 
-    let mut missing_names = Vec::new();
-    for name in protected_names {
-        let trimmed = name.trim();
-        if trimmed.is_empty() {
-            continue;
-        }
-        if contains_ascii_word_ci(source, trimmed) && !contains_ascii_word_ci(translation, trimmed)
-        {
-            missing_names.push(trimmed.to_string());
-        }
-    }
+    let missing_names = missing_names(source, translation, protected_names);
     if !missing_names.is_empty() {
         warnings.push(QualityWarning {
             code: "protected_name_missing".to_string(),
-            severity: "warning".to_string(),
-            message: format!("疑似丢失保护人名：{}", missing_names.join("、")),
+            severity: "error".to_string(),
+            message: format!("缺少角色原名：{}", missing_names.join("、")),
         });
     }
 

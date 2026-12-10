@@ -17,7 +17,7 @@ use crate::config::{AppPaths, game_data_dir, validate_game_root};
 use crate::fs_guard::{atomic_write, is_inside, no_links, normalize_absolute, trim_trailing_sep};
 use crate::pretranslate::export::{ExportPackOptions, ExportPackResult, generate_standalone_pack};
 use crate::pretranslate::extractor::{
-    ExtractStats, QueueItem, extract_game_queue, import_queue_from_file, load_jsonl_map,
+    ExtractStats, QueueItem, extract_game_queue_with_paths, import_queue_from_file, load_jsonl_map,
     load_jsonl_ordered,
 };
 use crate::pretranslate::parser::{ParsePreview, QualityWarning, parse_and_validate, validate_entry};
@@ -114,6 +114,7 @@ pub fn clamp_chunk_size(raw: usize) -> usize {
 }
 
 pub fn extract_game_display_name(game_root: &Path) -> String {
+    if let Some(title) = crate::packs::display_title(game_root) { return title; }
     game_root
         .file_name()
         .and_then(|s| s.to_str())
@@ -142,12 +143,46 @@ fn configured_protected_names(config: &Map<String, Value>) -> Option<Vec<String>
 /// 根据游戏根目录的规范化小写哈希定位持久化的预译文工作区目录。
 pub fn workspace_dir_for_game(paths: &AppPaths, game_root: &Path) -> CoreResult<PathBuf> {
     let valid_root = validate_game_root(&game_root.to_string_lossy())?;
+    Ok(workspace_path(paths, &valid_root))
+}
+
+fn workspace_path(paths: &AppPaths, valid_root: &Path) -> PathBuf {
     let lowered = valid_root.to_string_lossy().to_ascii_lowercase();
     let mut hasher = Sha256::new();
     hasher.update(lowered.as_bytes());
     let hash_hex = hex::encode(hasher.finalize());
-    let dir = paths.pretranslate_workspaces_dir().join(&hash_hex[..16]);
-    Ok(dir)
+    paths.pretranslate_workspaces_dir().join(&hash_hex[..16])
+}
+
+/// 搬家后旧路径可能不存在。将工作区复制到新位置，保留旧稿且绝不合并覆盖目标。
+pub fn reconnect_workspace(paths: &AppPaths, previous: &Path, current: &Path) -> CoreResult<()> {
+    let previous = crate::fs_guard::normalize_absolute(previous)?;
+    let current = validate_game_root(&current.to_string_lossy())?;
+    let old = workspace_path(paths, &previous);
+    let new = workspace_path(paths, &current);
+    no_links(&old)?;
+    no_links(&new)?;
+    if new.exists() { return Err(CoreError::user("当前目录已有预译文工作区，不能覆盖。")); }
+    let mut meta = load_session_meta(&old)?.ok_or_else(|| CoreError::user("该历史目录没有预译文工作区。"))?;
+    if !Path::new(&meta.game_root).to_string_lossy().eq_ignore_ascii_case(&previous.to_string_lossy()) {
+        return Err(CoreError::user("旧工作区的目录记录不匹配。"));
+    }
+    let stage = paths.pretranslate_workspaces_dir().join(uuid::Uuid::new_v4().simple().to_string());
+    fs::create_dir(&stage)?;
+    let result = (|| {
+        for name in ["queue.json", "draft.jsonl"] {
+            let file = old.join(name);
+            no_links(&file)?;
+            if file.is_file() { fs::copy(file, stage.join(name))?; }
+        }
+        meta.game_root = current.to_string_lossy().into_owned();
+        meta.game_name = extract_game_display_name(&current);
+        save_session_meta(&stage, &meta)?;
+        fs::rename(&stage, &new)?;
+        Ok(())
+    })();
+    if result.is_err() { let _ = fs::remove_dir_all(&stage); }
+    result
 }
 
 fn session_meta_path(ws: &Path) -> PathBuf {
@@ -422,7 +457,8 @@ pub fn extract_and_save_session(
 ) -> CoreResult<PretranslateSessionView> {
     let valid_root = validate_game_root(&game_root.to_string_lossy())?;
     let ws = workspace_dir_for_game(paths, &valid_root)?;
-    let output = extract_game_queue(&valid_root, include_already_translated)?;
+    let names = protected_names_from_config(game_config);
+    let output = extract_game_queue_with_paths(paths, &valid_root, include_already_translated, &names)?;
 
     let meta = PretranslateSessionMeta {
         game_root: valid_root.to_string_lossy().to_string(),
@@ -735,6 +771,8 @@ pub fn commit_draft_entries(
     };
     let mut draft = load_draft_map(&ws)?;
 
+    let names = configured_protected_names(game_config)
+        .or_else(|| meta.as_ref().map(|m| m.protected_names.clone())).unwrap_or_default();
     let mut saved_count = 0usize;
     let mut skipped_empty_count = 0usize;
     for entry in entries {
@@ -742,6 +780,7 @@ pub fn commit_draft_entries(
             skipped_empty_count += 1;
             continue;
         }
+        parser::ensure_names(&entry.source, &entry.translation, &names)?;
         draft.insert(entry.source.clone(), entry.translation.clone());
         saved_count += 1;
     }

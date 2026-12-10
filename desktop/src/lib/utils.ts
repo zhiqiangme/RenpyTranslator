@@ -306,7 +306,7 @@ function protectedNameWarnings(source: string, translation: string, names: strin
     .map((n) => n.trim())
     .filter((n) => n && containsAsciiWordCi(source, n) && !containsAsciiWordCi(translation, n));
   return missing.length
-    ? [{ code: 'protected_name_missing', severity: 'warning', message: `疑似丢失保护人名：${missing.join('、')}` }]
+    ? [{ code: 'protected_name_missing', severity: 'error', message: `缺少角色原名：${missing.join('、')}` }]
     : [];
 }
 
@@ -321,7 +321,8 @@ export function refreshPreviewNames(preview: ParsePreview, names: string[]): Par
   const warning_count = entries.filter((e) =>
     !e.warnings.some((w) => w.severity === 'error') && e.warnings.some((w) => w.severity === 'warning')
   ).length;
-  return { ...preview, entries, warning_count };
+  const error_count = entries.filter(e => e.warnings.some(w => w.severity === 'error')).length;
+  return { ...preview, entries, warning_count, error_count, valid_count: entries.length - error_count };
 }
 
 /** 前端即时复核预览区手动编辑后的译文告警，与后端 parser::validate_entry 规则保持一致。 */

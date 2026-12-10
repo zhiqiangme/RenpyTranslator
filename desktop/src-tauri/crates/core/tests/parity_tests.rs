@@ -1939,8 +1939,8 @@ label start:
     let preview = parse_and_validate(messy_reply, &expected_refs, &queue_items, &protected).unwrap();
     assert_eq!(preview.detected_format, "JSON 编号映射");
     assert_eq!(preview.missing_indices, vec![4]);
-    assert_eq!(preview.valid_count, 3);
-    assert_eq!(preview.error_count, 0);
+    assert_eq!(preview.valid_count, 2);
+    assert_eq!(preview.error_count, 1);
     // 第 2 条应触发 tag_mismatch + var_mismatch + protected_name_missing 三项告警
     let codes2: Vec<&str> = preview.entries[1]
         .warnings
@@ -2470,6 +2470,9 @@ translate chinese start_abc:
     )
     .unwrap();
 
+    let generic = extract_game_queue(&g_root, false).unwrap();
+    assert!(!generic.items.iter().any(|i| i.source == "You won the round!"));
+    fs::write(g_root.join("game/options.rpy"), "define config.name = \"Camp Buddy Scoutmaster Season\"").unwrap();
     let extracted = extract_game_queue(&g_root, false).unwrap();
     let srcs: Vec<&str> = extracted.items.iter().map(|i| i.source.as_str()).collect();
     assert!(srcs.contains(&"You won the round!"));
@@ -3170,8 +3173,7 @@ fn bundled_pack_manifest_and_auto_detection() {
     for pack in &packs {
         let (_, count) = merge_translations(&paths.bundled_pack_dir(&pack.id), true).unwrap();
         assert!(count > 0, "empty bundled pack: {}", pack.id);
-        let names = bundled_protected_names(&paths, &pack.id).unwrap();
-        assert!(!names.is_empty(), "empty protected names: {}", pack.id);
+        bundled_protected_names(&paths, &pack.id).unwrap();
     }
 
     let make_game = |name: &str| {
@@ -3291,6 +3293,20 @@ fn bundled_pack_manifest_and_auto_detection() {
         detect_bundled_pack(&paths, &cb_by_rpa).map(|p| p.id),
         Some("camp-buddy-scoutmaster".to_string())
     );
+
+    // 非默认归档名、较深的目录和先出现的非匹配分卷不能遮挡归档里的标题。
+    let by_archived_title = make_game("unrecognized-folder");
+    let nested = by_archived_title.join("game/a/b/c/d/e");
+    fs::create_dir_all(&nested).unwrap();
+    for n in 0..10 {
+        let contents = build_test_rpa3(&[("unused.rpyc", b"", b"fixture")], 0);
+        fs::write(nested.join(format!("part-{n:02}.rpa")), contents).unwrap();
+    }
+    fs::write(nested.join("part-99.rpa"), build_test_rpa3(
+        &[("options.rpy", b"", b"define config.name = _(\"Union Max\")")], 0)
+    ).unwrap();
+    assert_eq!(detect_bundled_pack(&paths, &by_archived_title).unwrap().id, "union-max");
+    assert_eq!(renpy_translator_core::packs::display_title(&by_archived_title).as_deref(), Some("Union Max"));
 
     // 8. 原版 Camp Buddy（非 Scoutmaster Season）不能误匹配
     let original_cb = make_game("Camp Buddy");

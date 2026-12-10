@@ -193,9 +193,12 @@ pub fn generate_standalone_pack(
     leftover.sort();
     final_order.extend(leftover);
 
+    let cfg = crate::config::load_game_config(paths, &valid_root)?;
+    let names = super::protected_names_from_config(&cfg);
     let mut jsonl_lines = Vec::<String>::with_capacity(final_order.len());
     for src in &final_order {
         if let Some(tr) = merged.get(src) {
+            super::parser::ensure_names(src, tr, &names)?;
             let line = serde_json::to_string(&json!({
                 "source": src,
                 "translation": tr,
@@ -215,6 +218,8 @@ pub fn generate_standalone_pack(
     )?;
     let jsonl_path = out_dir.join("pretranslated.jsonl");
     atomic_write(&jsonl_path, &body)?;
+
+    atomic_write(&out_dir.join("protected-names.json"), &serde_json::to_string_pretty(&names).map_err(|e| CoreError::Other(e.to_string()))?)?;
 
     // 写入简短说明文件（非 .jsonl，不影响 merge_translations，方便用户备份与分享）。
     let readme = format!(

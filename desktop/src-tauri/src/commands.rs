@@ -91,6 +91,8 @@ pub struct ParamsView {
     pub thinking_enabled: bool,
     pub json_response_format: bool,
     pub pending_text: String,
+    pub toggle_key: String,
+    pub hud_key: String,
     pub system_prompt: String,
     pub protected_names: String,
     pub skip_patterns: String,
@@ -115,6 +117,7 @@ pub struct BootstrapPayload {
     pub notice_install_success: bool,
     pub games_history: Vec<String>,
     pub bundled_packs: Vec<BundledPackInfo>,
+    pub pack_warning: Option<String>,
     pub config: ConfigView,
     pub local_snapshot: LocalModelPageSnapshot,
 }
@@ -155,6 +158,8 @@ pub struct ConfigFormInput {
     pub json_response_format: bool,
     #[serde(default)]
     pub pending_text: String,
+    pub toggle_key: String,
+    pub hud_key: String,
     pub system_prompt: String,
     pub protected_names: String,
     pub skip_patterns: String,
@@ -269,6 +274,8 @@ fn params_view_from_map(obj: &Map<String, Value>) -> ParamsView {
         enabled: read_bool(obj, "enabled").unwrap_or(true),
         thinking_enabled: read_bool(obj, "thinking_enabled").unwrap_or(false),
         json_response_format: read_bool(obj, "json_response_format").unwrap_or(true),
+        toggle_key: obj.get("toggle_key").and_then(Value::as_str).unwrap_or("K_F9").into(),
+        hud_key: obj.get("hud_key").and_then(Value::as_str).unwrap_or("K_F10").into(),
         pending_text: value_to_field_string(obj, "pending_text"),
         system_prompt: value_to_field_string(obj, "system_prompt"),
         protected_names: value_to_field_string(obj, "protected_names"),
@@ -357,6 +364,15 @@ pub(crate) fn build_validated_config(
         .ok_or_else(|| CoreError::user("温度应在 0 到 2 之间。"))?;
     next.insert("temperature".into(), Value::Number(temp_num));
 
+    if input.toggle_key == input.hud_key {
+        return Err(CoreError::user("两个游戏快捷键不能相同。"));
+    }
+    for (key, value) in [("toggle_key", &input.toggle_key), ("hud_key", &input.hud_key)] {
+        if !(1..=12).any(|n| *value == format!("K_F{n}")) {
+            return Err(CoreError::user("游戏快捷键可选 F1 到 F12。"));
+        }
+        next.insert(key.into(), Value::String(value.clone()));
+    }
     if input.system_prompt.trim().is_empty() {
         return Err(CoreError::user("提示词不能为空。"));
     }
@@ -388,6 +404,7 @@ pub(crate) fn build_validated_config(
         Value::Bool(input.json_response_format),
     );
 
+    renpy_translator_core::config::enforce_pack_names(&mut next);
     let entered_key = input.new_api_key.for_address(&input.base_url)?;
     // 切换至本机托管网关且未填新密钥时，自动清除旧云端密钥，既避免跨端点报错又防止旧密钥残留。
     let switched_to_magpie = input.use_magpie
@@ -410,11 +427,10 @@ pub fn bootstrap(state: State<'_, AppState>) -> Result<BootstrapPayload, String>
         )
     };
     let games_history = read_games_history(&state.paths.games_path()).unwrap_or_default();
-    let bundled_packs = load_bundled_packs(&state.paths)
-        .map_err(to_err)?
-        .into_iter()
-        .map(|p| p.info())
-        .collect();
+    let (bundled_packs, pack_warning) = match load_bundled_packs(&state.paths) {
+        Ok(list) => (list.into_iter().map(|p| p.info()).collect(), None),
+        Err(e) => (Vec::new(), Some(format!("内置译文暂不可用：{}。仍可使用通用模式或自定义包。", e.explain()))),
+    };
     let notice_install_success = !hint_hidden(&state.paths.settings_path(), INSTALL_SUCCESS_HINT);
     let local_snapshot = build_local_snapshot(&state)?;
 
@@ -425,6 +441,7 @@ pub fn bootstrap(state: State<'_, AppState>) -> Result<BootstrapPayload, String>
         notice_install_success,
         games_history,
         bundled_packs,
+        pack_warning,
         config,
         local_snapshot,
     })

@@ -1,0 +1,243 @@
+use renpy_translator_core::{
+    config::{self, AppPaths},
+    install, packs, pretranslate,
+};
+use serde_json::json;
+use std::{fs, path::PathBuf};
+
+struct Fixture(PathBuf);
+impl Drop for Fixture {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+fn fixture() -> (Fixture, AppPaths, PathBuf) {
+    let root = std::env::temp_dir().join(format!("renpy-multigame-{}", uuid::Uuid::new_v4()));
+    let app = AppPaths {
+        home: root.join("home"),
+        backups: root.join("backups"),
+        resources: root.join("resources"),
+        exe_dir: root.clone(),
+    };
+    let original = AppPaths::detect();
+    for dir in [
+        &app.home,
+        &app.resources.join("game"),
+        &app.resources.join("translations"),
+    ] {
+        fs::create_dir_all(dir).unwrap();
+    }
+    for file in ["config.default.json", "game/zz_live_translator.rpy"] {
+        fs::copy(original.resources.join(file), app.resources.join(file)).unwrap();
+    }
+    fs::write(app.resources.join("version.txt"), "1.0.0").unwrap();
+    for (id, name) in [("first", "Makoa"), ("second", "Aiden")] {
+        let pack = app.bundled_pack_dir(id);
+        fs::create_dir(&pack).unwrap();
+        fs::write(pack.join("protected-names.json"), json!([name]).to_string()).unwrap();
+        fs::write(
+            pack.join("part.jsonl"),
+            json!({"source":"OK","translation":"确定"}).to_string(),
+        )
+        .unwrap();
+        fs::write(
+            app.bundled_game_script(&format!("zz_live_translator_{id}.rpy")),
+            "# fixture",
+        )
+        .unwrap();
+    }
+    let game = root.join("unknown");
+    fs::create_dir_all(game.join("game")).unwrap();
+    fs::create_dir_all(game.join("renpy")).unwrap();
+    (Fixture(root), app, game)
+}
+fn manifest(app: &AppPaths, extra: bool) {
+    let first_scripts = if extra {
+        vec!["zz_live_translator_first.rpy"]
+    } else {
+        vec![]
+    };
+    fs::write(app.bundled_packs_manifest_path(),json!({"schema_version":1,"packs":[
+        {"id":"first","name":"第一部","extra_scripts":first_scripts,"detect":{"name_phrases":["第一部"],"script_stems":["shared","shared2"]}},
+        {"id":"second","name":"第二部","extra_scripts":["zz_live_translator_second.rpy"],"detect":{"name_phrases":["第二部"],"script_stems":["shared","shared2","scene3"]}}
+    ]}).to_string()).unwrap();
+}
+#[test]
+fn switching_retires_only_owned_scripts_and_old_pack_names() {
+    let (_tmp, app, game) = fixture();
+    manifest(&app, true);
+    let foreign = game.join("game/zz_live_translator_second.rpy");
+    fs::write(&foreign, "# other project's script").unwrap();
+    let cfg = |id: Option<&str>| {
+        let mut cfg = config::load_game_config(&app, &game).unwrap();
+        if !cfg["protected_names"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|s| s == "UserHero")
+        {
+            cfg["protected_names"]
+                .as_array_mut()
+                .unwrap()
+                .push(json!("UserHero"));
+        }
+        install::install(
+            &app,
+            &app.backups,
+            &game,
+            cfg,
+            id,
+            &config::default_font(),
+            None,
+        )
+    };
+    cfg(Some("first")).unwrap();
+    assert_eq!(
+        fs::read_to_string(&foreign).unwrap(),
+        "# other project's script"
+    );
+    manifest(&app, false);
+    assert!(
+        install::inspect_installation(&app, &game)
+            .unwrap()
+            .update_available
+    );
+    cfg(Some("first")).unwrap();
+    assert!(!game.join("game/zz_live_translator_first.rpy").exists());
+    assert!(
+        !install::inspect_installation(&app, &game)
+            .unwrap()
+            .update_available
+    );
+    cfg(None).unwrap();
+    assert!(cfg(Some("second")).unwrap_err().explain().contains("同名"));
+    fs::remove_file(&foreign).unwrap();
+    let compiled = foreign.with_extension("rpyc");
+    fs::write(&compiled, "foreign bytecode").unwrap();
+    assert!(cfg(Some("second")).is_err());
+    assert_eq!(fs::read(&compiled).unwrap(), b"foreign bytecode");
+    fs::remove_file(compiled).unwrap();
+    cfg(Some("second")).unwrap();
+    assert_eq!(
+        config::load_game_config(&app, &game).unwrap()["protected_names"],
+        json!(["UserHero", "Aiden"])
+    );
+    fs::write(
+        app.bundled_pack_dir("first").join("part.jsonl"),
+        json!({"source":"OK","translation":"好的"}).to_string(),
+    )
+    .unwrap();
+    assert!(
+        !install::inspect_installation(&app, &game)
+            .unwrap()
+            .update_available
+    );
+    fs::write(
+        app.bundled_pack_dir("second").join("part.jsonl"),
+        json!({"source":"Hello Aiden","translation":"你好"}).to_string(),
+    )
+    .unwrap();
+    assert!(cfg(Some("second")).unwrap_err().explain().contains("Aiden"));
+}
+#[test]
+fn unicode_titles_ambiguous_scripts_and_shared_defaults() {
+    let (_tmp, app, game) = fixture();
+    manifest(&app, true);
+    fs::write(
+        game.join("game/options.rpy"),
+        "define config.name = _(\"第一部\")",
+    )
+    .unwrap();
+    assert_eq!(packs::display_title(&game).as_deref(), Some("第一部"));
+    assert_eq!(packs::detect_bundled_pack(&app, &game).unwrap().id, "first");
+    assert_eq!(
+        config::load_game_config(&app, &game).unwrap()["protected_names"],
+        json!(["Makoa"])
+    );
+    fs::create_dir_all(game.join("game/live_translator")).unwrap();
+    fs::write(
+        game.join("game/script.rpy"),
+        "label start:\n    \"Hello Makoa!\"\n",
+    )
+    .unwrap();
+    fs::write(
+        game.join("game/live_translator/cache.jsonl"),
+        json!({"source":"Hello Makoa!","translation":"你好！"}).to_string(),
+    )
+    .unwrap();
+    let cfg = config::load_game_config(&app, &game).unwrap();
+    let session = pretranslate::extract_and_save_session(&app, &game, &cfg, false, 50).unwrap();
+    assert_eq!(
+        session.total_items, 1,
+        "漏译角色名的缓存应该重新进入待译队列"
+    );
+    let template=config::shared_defaults(&serde_json::from_value(json!({"model":"fixture","api_key":"dummy","protected_names":["Aiden"],"font":"private.ttf"})).unwrap());
+    assert_eq!(
+        template,
+        serde_json::from_value::<serde_json::Map<String, serde_json::Value>>(
+            json!({"model":"fixture","use_magpie":false})
+        )
+        .unwrap()
+    );
+    for name in ["shared", "shared2", "scene3"] {
+        fs::write(game.join(format!("game/{name}.rpyc")), []).unwrap();
+    }
+    assert!(packs::detect_bundled_pack(&app, &game).is_none());
+}
+#[test]
+fn moved_workspace_keeps_original_and_refuses_overwrite() {
+    let (_tmp, app, game) = fixture();
+    manifest(&app, true);
+    let old = game.with_file_name("previous");
+    fs::rename(&game, &old).unwrap();
+    fs::write(
+        old.join("game/script.rpy"),
+        "label start:\n    \"Hello there!\"\n",
+    )
+    .unwrap();
+    let cfg = config::load_game_config(&app, &old).unwrap();
+    pretranslate::extract_and_save_session(&app, &old, &cfg, true, 50).unwrap();
+    pretranslate::commit_draft_entries(
+        &app,
+        &old,
+        &cfg,
+        &[pretranslate::DraftEntryInput {
+            source: "Hello there!".into(),
+            translation: "你好！".into(),
+        }],
+    )
+    .unwrap();
+    let old_ws = pretranslate::workspace_dir_for_game(&app, &old).unwrap();
+    fs::rename(&old, &game).unwrap();
+    pretranslate::reconnect_workspace(&app, &old, &game).unwrap();
+    let new_ws = pretranslate::workspace_dir_for_game(&app, &game).unwrap();
+    assert_eq!(
+        fs::read(old_ws.join("draft.jsonl")).unwrap(),
+        fs::read(new_ws.join("draft.jsonl")).unwrap()
+    );
+    assert!(pretranslate::reconnect_workspace(&app, &old, &game).is_err());
+}
+
+/// Set RENPY_TEST_GAME and RENPY_TEST_PACK (or "-" for an unknown title). Never installs into the game.
+#[test]
+#[ignore = "requires a supplied Ren'Py game directory"]
+fn inspect_real_game_read_only() {
+    let root = PathBuf::from(std::env::var("RENPY_TEST_GAME").unwrap());
+    let expected = std::env::var("RENPY_TEST_PACK").unwrap();
+    let paths = AppPaths::detect();
+    let identified = packs::identify_bundled_pack(&paths, &root);
+    let (pack, evidence) = identified
+        .map(|(p, e)| (p.id, e))
+        .unwrap_or(("-".into(), String::new()));
+    assert_eq!(pack, expected);
+    let title = pretranslate::extract_game_display_name(&root);
+    if expected != "-" {
+        assert!(packs::display_title(&root).is_some());
+    }
+    let queue = pretranslate::extractor::extract_game_queue(&root, true).unwrap();
+    println!(
+        "{title} | {pack} | {evidence} | {} sources | {}",
+        queue.items.len(),
+        queue.stats.warnings.join(" / ")
+    );
+}

@@ -38,7 +38,14 @@ import type {
   ValidateTranslationsResult,
 } from './types';
 
+export interface GameLibraryRow { title: string; root: string; pack: string; status: string; upgradable: boolean }
+
 export const api = {
+  gameLibrary: () => invoke<GameLibraryRow[]>('game_library'),
+  upgradeLibrary: (roots: string[]) => invoke<string[]>('upgrade_library_games', { roots }),
+  applyGameDefaults: (root: string) => invoke<void>('apply_game_defaults', { root }),
+  setGameDefaults: (root: string | null) => invoke<void>('set_game_defaults', { root }),
+  reconnectWorkspace: (previous: string, root: string) => invoke<void>('reconnect_game_workspace', { previous, root }),
   magpieStatus: (address: string) => invoke<MagpieStatus>('magpie_status', { address }),
   magpieInstallCli: () => invoke<void>('magpie_install_cli'),
   magpiePrepareEmbed: () => invoke<void>('magpie_prepare_embed'),

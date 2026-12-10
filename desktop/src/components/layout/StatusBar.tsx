@@ -3,12 +3,14 @@ import { cn, formatBytes } from '@/lib/utils';
 
 export function StatusBar({
   busy,
+  hotkeyHint,
   statusText,
   statusLevel = 'info',
   updateProgress,
   onOpenLogs,
 }: {
   busy: boolean;
+  hotkeyHint: string;
   statusText: string;
   statusLevel?: LogLevel;
   updateProgress: UpdateProgress | null;
@@ -68,7 +70,7 @@ export function StatusBar({
         </span>
       </button>
       <div className="shrink-0 font-mono text-[11.5px] text-[var(--text-muted)]">
-        F9 开关翻译 · F10 查看状态
+        {hotkeyHint}
       </div>
     </footer>
   );
