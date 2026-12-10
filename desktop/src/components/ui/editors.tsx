@@ -428,14 +428,51 @@ export function UnsavedChangesHint({
   );
 }
 
-/** 右下角轻量非阻塞 Toast 通知视口。 */
+const TOAST_STACK_PEEK = 9;
+const TOAST_EXPAND_GAP = 8;
+const TOAST_FALLBACK_HEIGHT = 42;
+
+/** 右下角轻量非阻塞 Toast 通知视口：默认自后向前向上错位堆叠，悬停时展开全部。 */
 export function ToastViewport({
   toasts,
   onDismiss,
+  onHoverChange,
 }: {
   toasts: ToastItem[];
   onDismiss: (id: number) => void;
+  onHoverChange?: (hovered: boolean) => void;
 }) {
+  const [expanded, setExpanded] = React.useState(false);
+  const [heights, setHeights] = React.useState<Record<number, number>>({});
+  const contentRefs = React.useRef<Map<number, HTMLDivElement>>(new Map());
+
+  React.useEffect(() => {
+    if (toasts.length === 0) {
+      setExpanded(false);
+      onHoverChange?.(false);
+    }
+  }, [onHoverChange, toasts.length]);
+
+  React.useLayoutEffect(() => {
+    if (toasts.length === 0) return;
+    setHeights((prev) => {
+      const next: Record<number, number> = {};
+      let changed = false;
+      for (const item of toasts) {
+        const node = contentRefs.current.get(item.id);
+        const measured = node ? node.offsetHeight + 2 : prev[item.id];
+        if (measured !== undefined) {
+          next[item.id] = measured;
+          if (prev[item.id] !== measured) changed = true;
+        }
+      }
+      if (!changed && Object.keys(prev).length === Object.keys(next).length) {
+        return prev;
+      }
+      return next;
+    });
+  }, [toasts]);
+
   if (toasts.length === 0) return null;
 
   const iconForTone = {
@@ -445,31 +482,88 @@ export function ToastViewport({
     error: <AlertCircle className="h-4 w-4 shrink-0 text-[var(--danger)]" />,
   };
 
+  const frontToast = toasts[toasts.length - 1];
+  const frontHeight = heights[frontToast.id] ?? TOAST_FALLBACK_HEIGHT;
+  const collapsedHeight = frontHeight + Math.max(0, toasts.length - 1) * TOAST_STACK_PEEK;
+
+  const expandedOffsets = new Map<number, number>();
+  let runningOffset = 0;
+  for (let i = toasts.length - 1; i >= 0; i -= 1) {
+    const item = toasts[i];
+    expandedOffsets.set(item.id, runningOffset);
+    runningOffset += (heights[item.id] ?? frontHeight) + TOAST_EXPAND_GAP;
+  }
+  const expandedTotalHeight = Math.max(frontHeight, runningOffset - TOAST_EXPAND_GAP);
+
   return (
     <div
       aria-live="polite"
-      className="pointer-events-none fixed right-4 bottom-10 z-40 flex flex-col gap-2 max-w-[380px]"
+      onMouseEnter={() => {
+        setExpanded(true);
+        onHoverChange?.(true);
+      }}
+      onMouseLeave={() => {
+        setExpanded(false);
+        onHoverChange?.(false);
+      }}
+      style={{ height: expanded ? expandedTotalHeight : collapsedHeight }}
+      className="fixed right-4 bottom-10 z-40 w-[340px] max-w-[calc(100vw-2rem)] transition-[height] duration-200 ease-out"
     >
-      {toasts.map((item) => (
-        <div
-          key={item.id}
-          style={{ boxShadow: 'var(--shadow-popover)' }}
-          className={cn(
-            'pointer-events-auto flex items-start gap-2.5 rounded-xl bg-[var(--surface)] border border-[var(--border-strong)] px-3.5 py-2.5 text-[12.5px] text-[var(--text-primary)]'
-          )}
-        >
-          <span className="mt-0.5">{iconForTone[item.tone]}</span>
-          <span className="flex-1 leading-snug break-words">{item.message}</span>
-          <button
-            type="button"
-            aria-label="关闭提示"
-            onClick={() => onDismiss(item.id)}
-            className="mt-0.5 rounded p-0.5 text-[var(--text-muted)] hover:bg-[var(--hover)] hover:text-[var(--text-primary)] transition-colors cursor-pointer"
+      {toasts.map((item, idx) => {
+        const depth = toasts.length - 1 - idx;
+        const isFront = depth === 0;
+        const isCollapsedBack = !expanded && !isFront;
+        const offsetY = expanded ? (expandedOffsets.get(item.id) ?? 0) : depth * TOAST_STACK_PEEK;
+        const scale = expanded ? 1 : Math.max(0.86, 1 - depth * 0.05);
+
+        return (
+          <div
+            key={item.id}
+            style={{
+              zIndex: 40 - depth,
+              height: isCollapsedBack ? frontHeight : heights[item.id],
+              transformOrigin: 'top center',
+              transform: `translateY(${-offsetY}px) scale(${scale})`,
+              boxShadow:
+                expanded || isFront
+                  ? 'var(--shadow-popover)'
+                  : '0 4px 12px -4px rgba(0, 0, 0, 0.22)',
+            }}
+            className={cn(
+              'animate-toast-in absolute bottom-0 right-0 w-full rounded-xl border overflow-hidden',
+              'transition-[transform,height,background-color,border-color,box-shadow] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)]',
+              isCollapsedBack
+                ? depth === 1
+                  ? 'bg-[var(--surface-alt)] border-[var(--border-strong)] pointer-events-none'
+                  : 'bg-[var(--surface-sunken)] border-[var(--border)] pointer-events-none'
+                : 'bg-[var(--surface)] border-[var(--border-strong)]'
+            )}
           >
-            <X className="h-3.5 w-3.5" />
-          </button>
-        </div>
-      ))}
+            <div
+              ref={(node) => {
+                if (node) contentRefs.current.set(item.id, node);
+                else contentRefs.current.delete(item.id);
+              }}
+              className={cn(
+                'flex items-start gap-2.5 px-3.5 py-2.5 text-[12.5px] text-[var(--text-primary)] transition-opacity duration-150',
+                isCollapsedBack && 'opacity-0'
+              )}
+            >
+              <span className="mt-0.5">{iconForTone[item.tone]}</span>
+              <span className="flex-1 leading-snug break-words">{item.message}</span>
+              <button
+                type="button"
+                aria-label="关闭提示"
+                tabIndex={isCollapsedBack ? -1 : undefined}
+                onClick={() => onDismiss(item.id)}
+                className="mt-0.5 rounded p-0.5 text-[var(--text-muted)] hover:bg-[var(--hover)] hover:text-[var(--text-primary)] transition-colors cursor-pointer"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          </div>
+        );
+      })}
     </div>
   );
 }

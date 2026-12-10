@@ -315,20 +315,97 @@ export function App() {
 
   // 统一弹窗
   const [modal, setModal] = React.useState<NoticeModalSpec | null>(null);
+  const toastTimersRef = React.useRef<
+    Map<number, { remaining: number; startedAt: number | null; timeoutId: number | null }>
+  >(new Map());
+  const toastHoverRef = React.useRef(false);
 
-  const dismissToast = React.useCallback((id: number) => {
-    setToasts((prev) => prev.filter((t) => t.id !== id));
+  const clearToastTimer = React.useCallback((id: number) => {
+    const entry = toastTimersRef.current.get(id);
+    if (entry?.timeoutId !== null && entry?.timeoutId !== undefined) {
+      window.clearTimeout(entry.timeoutId);
+    }
+    toastTimersRef.current.delete(id);
   }, []);
+
+  const scheduleToastTimer = React.useCallback((id: number, delay: number) => {
+    const timeoutId = window.setTimeout(() => {
+      toastTimersRef.current.delete(id);
+      setToasts((prev) => prev.filter((t) => t.id !== id));
+    }, delay);
+    toastTimersRef.current.set(id, {
+      remaining: delay,
+      startedAt: Date.now(),
+      timeoutId,
+    });
+  }, []);
+
+  const handleToastHoverChange = React.useCallback(
+    (hovered: boolean) => {
+      if (toastHoverRef.current === hovered) return;
+      toastHoverRef.current = hovered;
+      const now = Date.now();
+      if (hovered) {
+        for (const entry of toastTimersRef.current.values()) {
+          if (entry.timeoutId !== null) {
+            window.clearTimeout(entry.timeoutId);
+            entry.timeoutId = null;
+          }
+          if (entry.startedAt !== null) {
+            entry.remaining = Math.max(900, entry.remaining - (now - entry.startedAt));
+            entry.startedAt = null;
+          }
+        }
+      } else {
+        for (const [id, entry] of toastTimersRef.current.entries()) {
+          if (entry.timeoutId === null) {
+            scheduleToastTimer(id, entry.remaining);
+          }
+        }
+      }
+    },
+    [scheduleToastTimer]
+  );
+
+  React.useEffect(() => {
+    const activeIds = new Set(toasts.map((t) => t.id));
+    for (const id of toastTimersRef.current.keys()) {
+      if (!activeIds.has(id)) clearToastTimer(id);
+    }
+  }, [clearToastTimer, toasts]);
+
+  React.useEffect(() => {
+    return () => {
+      for (const entry of toastTimersRef.current.values()) {
+        if (entry.timeoutId !== null) window.clearTimeout(entry.timeoutId);
+      }
+      toastTimersRef.current.clear();
+    };
+  }, []);
+
+  const dismissToast = React.useCallback(
+    (id: number) => {
+      clearToastTimer(id);
+      setToasts((prev) => prev.filter((t) => t.id !== id));
+    },
+    [clearToastTimer]
+  );
 
   const pushToast = React.useCallback(
     (message: string, tone: ToastTone = 'info', durationMs = 3400) => {
       const id = toastSeqRef.current++;
       setToasts((prev) => [...prev.slice(-2), { id, tone, message }]);
-      window.setTimeout(() => {
-        setToasts((prev) => prev.filter((t) => t.id !== id));
-      }, durationMs);
+      if (toastHoverRef.current) {
+        toastTimersRef.current.set(id, {
+          remaining: durationMs,
+          startedAt: null,
+          timeoutId: null,
+        });
+      } else {
+        scheduleToastTimer(id, durationMs);
+      }
     },
-    []
+    [scheduleToastTimer]
   );
 
   const appendLog = React.useCallback((message: string, level: LogLevel = 'info') => {
@@ -2856,7 +2933,11 @@ export function App() {
         }
         onRestore={handleRestoreBackup}
       />
-      <ToastViewport toasts={toasts} onDismiss={dismissToast} />
+      <ToastViewport
+        toasts={toasts}
+        onDismiss={dismissToast}
+        onHoverChange={handleToastHoverChange}
+      />
       <NoticeDialog spec={modal} />
     </div>
   );
