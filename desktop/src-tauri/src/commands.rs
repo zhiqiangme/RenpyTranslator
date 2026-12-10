@@ -33,7 +33,7 @@ use renpy_translator_core::updates::{self, ReleaseInfo};
 use renpy_translator_core::{CoreError, CoreResult};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
-use tauri::{AppHandle, Emitter, State, WebviewWindow};
+use tauri::{AppHandle, Emitter, State, Window};
 
 use crate::local_commands::{LocalModelPageSnapshot, build_local_snapshot};
 use crate::{tray, window_chrome};
@@ -412,8 +412,10 @@ pub fn bootstrap(state: State<'_, AppState>) -> Result<BootstrapPayload, String>
     })
 }
 
+// 主窗口在打开 Magpie 页后会通过 add_child 挂载子 WebView，不再满足单 WebView 的 WebviewWindow 判定；
+// 窗口级命令必须注入 Window，否则会触发 `current webview is not a WebviewWindow`。
 #[tauri::command]
-pub fn window_ready(window: WebviewWindow, state: State<'_, AppState>) -> Result<(), String> {
+pub fn window_ready(window: Window, state: State<'_, AppState>) -> Result<(), String> {
     state.window_shown_once.store(true, Ordering::SeqCst);
     window.show().map_err(|e| e.to_string())?;
     let _ = window.set_focus();
@@ -423,7 +425,7 @@ pub fn window_ready(window: WebviewWindow, state: State<'_, AppState>) -> Result
 #[tauri::command]
 pub async fn finish_window_close(
     app: AppHandle,
-    window: WebviewWindow,
+    window: Window,
     state: State<'_, AppState>,
 ) -> Result<CloseWindowResult, String> {
     if state.busy.load(Ordering::SeqCst) {
@@ -468,7 +470,7 @@ pub async fn finish_window_close(
 
 #[tauri::command]
 pub fn set_theme_mode(
-    window: WebviewWindow,
+    window: Window,
     state: State<'_, AppState>,
     mode: String,
 ) -> Result<ThemeState, String> {
@@ -488,7 +490,7 @@ pub fn set_theme_mode(
 
 #[tauri::command]
 pub fn refresh_system_theme(
-    window: WebviewWindow,
+    window: Window,
     state: State<'_, AppState>,
 ) -> Result<ThemeState, String> {
     let mode = {

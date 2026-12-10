@@ -155,7 +155,7 @@ fn main() {
                 });
             }
 
-            if let Some(window) = app.get_webview_window("main") {
+            if let Some(window) = app.get_window("main") {
                 window_chrome::apply_dwm_chrome(&window, initial_dark);
                 // 兜底防隐藏：仅当首屏 2 秒内既未 window_ready 也未主动收进托盘时才强制显示，避免把刚关进托盘的窗口弹回。
                 let fallback = window.clone();

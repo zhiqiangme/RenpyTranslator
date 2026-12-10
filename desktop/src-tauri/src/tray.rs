@@ -76,7 +76,8 @@ fn build_tray_menu(
 }
 
 pub fn show_main_window(app: &AppHandle) {
-    if let Some(window) = app.get_webview_window("main") {
+    // 主窗口可能已挂载 Magpie 子 WebView，get_webview_window 会返回 None，需通过 get_window 获取。
+    if let Some(window) = app.get_window("main") {
         let _ = window.unminimize();
         let _ = window.show();
         let _ = window.set_focus();

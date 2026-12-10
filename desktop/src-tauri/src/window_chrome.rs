@@ -1,4 +1,4 @@
-use tauri::WebviewWindow;
+use tauri::Window;
 
 /// 持有单实例命名互斥体句柄，进程存活期间不释放。
 #[cfg(windows)]
@@ -183,7 +183,7 @@ pub fn show_fatal_dialog(_title: &str, _message: &str) {}
 
 /// 应用 Windows 10/11 原生 DWM 深浅色、圆角与 1px 外框描边，保持无边框窗口的原生系统质感。
 #[cfg(windows)]
-pub fn apply_dwm_chrome(window: &WebviewWindow, dark: bool) {
+pub fn apply_dwm_chrome(window: &Window, dark: bool) {
     use windows_sys::Win32::Graphics::Dwm::DwmSetWindowAttribute;
 
     const DWMWA_USE_IMMERSIVE_DARK_MODE_BEFORE_20H1: u32 = 19;
@@ -240,4 +240,4 @@ pub fn apply_dwm_chrome(window: &WebviewWindow, dark: bool) {
 }
 
 #[cfg(not(windows))]
-pub fn apply_dwm_chrome(_window: &WebviewWindow, _dark: bool) {}
+pub fn apply_dwm_chrome(_window: &Window, _dark: bool) {}
