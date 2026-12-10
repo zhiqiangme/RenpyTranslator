@@ -220,7 +220,7 @@ export function ApiPage({
               : '本地托管总开关尚未开启。请打开本地模型设置开启并选择模型。'}
           </Hint>
           <div className="flex flex-wrap items-center gap-2">
-            <Button size="sm" disabled={busy} onClick={onNavigateLocal}>
+            <Button variant="primary" size="sm" disabled={busy} onClick={onNavigateLocal}>
               <HardDrive className="h-3.5 w-3.5" />
               在软件内配置本机模型
             </Button>

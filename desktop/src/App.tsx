@@ -1418,8 +1418,6 @@ export function App() {
     }
     if (providerId === LOCAL_PROVIDER_ID) {
       syncFormToLocalModel(localPort);
-      setActivePage('local');
-      pushToast('已切换为使用本机模型，请在此页完成配置', 'info');
       return;
     }
     setSelectedProviderId(providerId);

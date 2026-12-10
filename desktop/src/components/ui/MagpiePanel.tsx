@@ -93,7 +93,7 @@ export function MagpiePanel({
           </Button>
         )}
         {(status?.cli_available || status?.web_available) && (
-          <Button size="sm" disabled={busy} onClick={onOpenConfig}>
+          <Button variant="primary" size="sm" disabled={busy} onClick={onOpenConfig}>
             <ExternalLink className="h-3.5 w-3.5" />
             在软件内配置 Magpie
           </Button>
