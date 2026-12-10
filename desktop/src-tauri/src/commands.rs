@@ -1,4 +1,3 @@
-use std::collections::HashMap;
 use std::fs;
 use std::future::Future;
 use std::path::Path;
@@ -29,9 +28,6 @@ use renpy_translator_core::local_model::gateway::LocalModelManager;
 use renpy_translator_core::local_model::hardware::HardwareInfo;
 use renpy_translator_core::local_model::{is_local_gateway_url, save_settings as save_local_settings};
 use renpy_translator_core::magpie;
-use renpy_translator_core::providers::{
-    self, CatalogRefreshResult, ModelOption, ProviderCatalog, REMOTE_URLS,
-};
 use renpy_translator_core::regex_check::parse_string_array;
 use renpy_translator_core::updates::{self, ReleaseInfo};
 use renpy_translator_core::{CoreError, CoreResult};
@@ -50,7 +46,6 @@ pub struct BackendState {
     pub theme_mode: AppThemeMode,
     pub loaded_root: String,
     pub config: Map<String, Value>,
-    pub catalog: ProviderCatalog,
     pub latest_release: Option<ReleaseInfo>,
     pub local_hardware: HardwareInfo,
     pub local_catalog: LocalModelCatalog,
@@ -115,7 +110,6 @@ pub struct BootstrapPayload {
     pub theme: ThemeState,
     pub notice_install_success: bool,
     pub games_history: Vec<String>,
-    pub catalog: ProviderCatalog,
     pub config: ConfigView,
     pub local_snapshot: LocalModelPageSnapshot,
 }
@@ -396,11 +390,10 @@ pub(crate) fn build_validated_config(
 
 #[tauri::command]
 pub fn bootstrap(state: State<'_, AppState>) -> Result<BootstrapPayload, String> {
-    let (theme, catalog, config) = {
+    let (theme, config) = {
         let inner = state.inner.lock().map_err(|_| "内部状态锁定失败。")?;
         (
             make_theme_state(inner.theme_mode),
-            inner.catalog.clone(),
             config_view_from_map(&inner.config),
         )
     };
@@ -414,7 +407,6 @@ pub fn bootstrap(state: State<'_, AppState>) -> Result<BootstrapPayload, String>
         theme,
         notice_install_success,
         games_history,
-        catalog,
         config,
         local_snapshot,
     })
@@ -763,35 +755,14 @@ pub async fn uninstall_mod(
 }
 
 #[tauri::command]
-pub async fn refresh_catalog(
-    state: State<'_, AppState>,
-    force: bool,
-) -> Result<CatalogRefreshResult, String> {
-    let home = state.paths.home.clone();
-    let bundled = state.paths.bundled_providers_path();
-    let result = run_cancellable(&state, async move {
-        providers::refresh_catalog(&home, &bundled, &REMOTE_URLS, force, false)
-            .await
-            .map_err(to_err)
-    })
-    .await?;
-
-    if let Some(ref cat) = result.catalog {
-        let mut inner = state.inner.lock().map_err(|_| "内部状态锁定失败。")?;
-        inner.catalog = cat.clone();
-    }
-    Ok(result)
-}
-
-#[tauri::command]
 pub async fn fetch_models(
     state: State<'_, AppState>,
     input: FetchModelsInput,
-) -> Result<Vec<ModelOption>, String> {
+) -> Result<Vec<String>, String> {
     let normalized_url = validate_api_base_url(&input.base_url).map_err(to_err)?;
-    let (saved_config, catalog) = {
+    let saved_config = {
         let inner = state.inner.lock().map_err(|_| "内部状态锁定失败。")?;
-        (inner.config.clone(), inner.catalog.clone())
+        inner.config.clone()
     };
     let mut api_key = resolve_api_key_for_url(
         &saved_config,
@@ -806,7 +777,7 @@ pub async fn fetch_models(
     let timeout: u64 = input.timeout_seconds.trim().parse().unwrap_or(20);
     let url_for_req = normalized_url.clone();
 
-    let fetched = run_cancellable(&state, async move {
+    run_cancellable(&state, async move {
         if input.use_magpie {
             magpie::probe(&url_for_req).await.map_err(to_err)?;
         }
@@ -814,38 +785,7 @@ pub async fn fetch_models(
             .await
             .map_err(to_err)
     })
-    .await?;
-
-    // 命中的推荐模型优先排在列表前列，便于快速定位常用翻译模型。
-    let recommended: HashMap<String, String> = catalog
-        .items
-        .iter()
-        .find(|p| !p.url.is_empty() && p.url.eq_ignore_ascii_case(&normalized_url))
-        .map(|p| {
-            p.models
-                .iter()
-                .map(|m| (m.id.clone(), m.label.clone()))
-                .collect()
-        })
-        .unwrap_or_default();
-
-    let mut options: Vec<ModelOption> = fetched
-        .into_iter()
-        .map(|id| {
-            let label = recommended.get(&id).cloned().unwrap_or_default();
-            ModelOption::new(id, label)
-        })
-        .collect();
-
-    options.sort_by(|a, b| {
-        let a_rec = recommended.contains_key(&a.id);
-        let b_rec = recommended.contains_key(&b.id);
-        b_rec
-            .cmp(&a_rec)
-            .then_with(|| a.id.to_ascii_lowercase().cmp(&b.id.to_ascii_lowercase()))
-    });
-
-    Ok(options)
+    .await
 }
 
 #[tauri::command]

@@ -1,6 +1,7 @@
 export type PageId =
   | 'games'
   | 'api'
+  | 'magpie'
   | 'local'
   | 'pretranslate'
   | 'advanced'
@@ -32,7 +33,6 @@ export type BusyTask =
   | 'uninstall'
   | 'save-config'
   | 'restore-defaults'
-  | 'refresh-catalog'
   | 'fetch-models'
   | 'test-api'
   | 'check-update'
@@ -80,29 +80,6 @@ export interface ModelOption {
   label: string;
 }
 
-export interface Provider {
-  id: string;
-  name: string;
-  url: string;
-  model: string;
-  models: ModelOption[];
-}
-
-export interface ProviderCatalog {
-  schema_version: number;
-  updated_at: string;
-  items: Provider[];
-  source: string;
-  from_cache: boolean;
-}
-
-export interface CatalogRefreshResult {
-  updated: boolean;
-  skipped: boolean;
-  catalog: ProviderCatalog | null;
-  message: string;
-}
-
 export interface ParamsView {
   batch_size: string;
   batch_wait_ms: string;
@@ -142,7 +119,6 @@ export interface BootstrapPayload {
   theme: ThemeState;
   notice_install_success: boolean;
   games_history: string[];
-  catalog: ProviderCatalog;
   config: ConfigView;
   local_snapshot: LocalModelPageSnapshot;
 }

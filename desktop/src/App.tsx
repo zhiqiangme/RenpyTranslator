@@ -35,7 +35,6 @@ import {
   type ParsePreview,
   type PretranslateBatchProgress,
   type PretranslateSessionView,
-  type ProviderCatalog,
   type ReleaseInfo,
   type RuntimeBackend,
   type ThemeMode,
@@ -46,7 +45,6 @@ import {
 } from '@/lib/types';
 import {
   copyTextToClipboard,
-  findProviderByUrl,
   formatTimeStamp,
   isLocalGatewayUrl,
   samePathIgnoreCase,
@@ -64,6 +62,7 @@ import { ApiPage } from '@/pages/ApiPage';
 import { DataLogPage } from '@/pages/DataLogPage';
 import { GamesPage } from '@/pages/GamesPage';
 import { LocalModelPage } from '@/pages/LocalModelPage';
+import { MagpiePage } from '@/pages/MagpiePage';
 import { PretranslatePage } from '@/pages/PretranslatePage';
 import { UpdatePage } from '@/pages/UpdatePage';
 
@@ -85,14 +84,6 @@ const EMPTY_PARAMS: ParamsView = {
 };
 
 const CLOSE_BLOCKED_MESSAGE = '正在执行任务，请等待当前操作完成后再关闭窗口';
-
-const DEFAULT_CATALOG: ProviderCatalog = {
-  schema_version: 1,
-  updated_at: '内置',
-  items: [{ id: 'custom', name: '自定义', url: '', model: '', models: [] }],
-  source: '内置',
-  from_cache: false,
-};
 
 function paramsEqual(a: ParamsView, b: ParamsView): boolean {
   return (
@@ -160,12 +151,10 @@ export function App() {
 
   // 模型 API 与高级参数状态 + 已保存基准快照（用于计算未保存更改）
   const [savedConfig, setSavedConfig] = React.useState<ConfigView | null>(null);
-  const [catalog, setCatalog] = React.useState<ProviderCatalog>(DEFAULT_CATALOG);
   const [selectedProviderId, setSelectedProviderId] = React.useState(MAGPIE_PROVIDER_ID);
   const [baseUrl, setBaseUrl] = React.useState(MAGPIE_BASE_URL);
   const [model, setModel] = React.useState('');
   const [modelOptions, setModelOptions] = React.useState<ModelOption[]>([]);
-  const [liveModelsLoaded, setLiveModelsLoaded] = React.useState(false);
   const [modelFetchStatus, setModelFetchStatus] = React.useState('');
   const [modelOpenToken, setModelOpenToken] = React.useState(0);
   const [draftKey, setDraftKey] = React.useState(EMPTY_KEY);
@@ -184,6 +173,9 @@ export function App() {
   const localPortRef = React.useRef(localPort);
   localPortRef.current = localPort;
   const localEnabled = Boolean(localSnapshot?.settings.enabled);
+  const hasLegacyApi = Boolean(
+    savedConfig && !savedConfig.use_magpie && !isLocalGatewayUrl(savedConfig.base_url, localPort)
+  );
   const gameUsesLocal = selectedProviderId !== MAGPIE_PROVIDER_ID && isLocalGatewayUrl(baseUrl, localPort);
   const localActiveModelName = React.useMemo(() => {
     if (!localSnapshot) return '';
@@ -258,22 +250,14 @@ export function App() {
   }, []);
 
   const applyConfigToForm = React.useCallback(
-    (cfg: ConfigView, activeCatalog: ProviderCatalog, portForLocal?: number) => {
+    (cfg: ConfigView, portForLocal?: number) => {
       const effectivePort = portForLocal ?? localPortRef.current;
       const usesLocal = !cfg.use_magpie && isLocalGatewayUrl(cfg.base_url, effectivePort);
-      const matched = usesLocal ? null : findProviderByUrl(activeCatalog, cfg.base_url);
       setSavedConfig(cfg);
-      setSelectedProviderId(cfg.use_magpie ? MAGPIE_PROVIDER_ID : usesLocal ? LOCAL_PROVIDER_ID : matched?.id ?? 'custom');
+      setSelectedProviderId(cfg.use_magpie ? MAGPIE_PROVIDER_ID : usesLocal ? LOCAL_PROVIDER_ID : 'custom');
       setBaseUrl(cfg.base_url);
       setModel(cfg.model);
-      setModelOptions(
-        usesLocal
-          ? [{ id: LOCAL_MODEL_ID, label: '本机托管' }]
-          : matched
-            ? matched.models
-            : []
-      );
-      setLiveModelsLoaded(false);
+      setModelOptions(usesLocal ? [{ id: LOCAL_MODEL_ID, label: '本机托管' }] : []);
       setModelFetchStatus('');
       setDraftKey(EMPTY_KEY);
       setClearKey(false);
@@ -289,7 +273,6 @@ export function App() {
   const applyLoadedGame = React.useCallback(
     (
       loaded: LoadedGamePayload,
-      activeCatalog: ProviderCatalog,
       { refreshConfig = true, refreshPack = true, portForLocal = localPortRef.current } = {}
     ) => {
       setGameRoot(loaded.root);
@@ -301,7 +284,7 @@ export function App() {
         setCustomPackDir(loaded.installation.custom_directory);
         setPackIndex(loaded.installation.bundled ? 1 : loaded.installation.custom_pack ? 2 : 0);
       }
-      if (refreshConfig) applyConfigToForm(loaded.config, activeCatalog, portForLocal);
+      if (refreshConfig) applyConfigToForm(loaded.config, portForLocal);
       appendLog(loaded.installation.status);
     },
     [appendLog, applyConfigToForm]
@@ -313,7 +296,6 @@ export function App() {
     setBaseUrl(targetUrl);
     setModel(LOCAL_MODEL_ID);
     setModelOptions([{ id: LOCAL_MODEL_ID, label: '本机托管' }]);
-    setLiveModelsLoaded(false);
     setModelFetchStatus('');
     setDraftKey(EMPTY_KEY);
     // 后端保存本机网关地址时会自动忽略密钥；这里绝不能把 clearKey 置 true，否则用户切回云端 API 保存时会永久删除已加密的云端 Key。
@@ -343,24 +325,16 @@ export function App() {
   const handleDiscardApiChanges = React.useCallback(() => {
     if (!savedConfig) return;
     const usesLocal = !savedConfig.use_magpie && isLocalGatewayUrl(savedConfig.base_url, localPort);
-    const matched = usesLocal ? null : findProviderByUrl(catalog, savedConfig.base_url);
-    setSelectedProviderId(savedConfig.use_magpie ? MAGPIE_PROVIDER_ID : usesLocal ? LOCAL_PROVIDER_ID : matched?.id ?? 'custom');
+    setSelectedProviderId(savedConfig.use_magpie ? MAGPIE_PROVIDER_ID : usesLocal ? LOCAL_PROVIDER_ID : 'custom');
     setBaseUrl(savedConfig.base_url);
     setModel(savedConfig.model);
-    if (!liveModelsLoaded) {
-      setModelOptions(
-        usesLocal
-          ? [{ id: LOCAL_MODEL_ID, label: '本机托管' }]
-          : matched
-            ? matched.models
-            : []
-      );
-    }
+    setModelOptions(usesLocal ? [{ id: LOCAL_MODEL_ID, label: '本机托管' }] : []);
+    setModelFetchStatus('');
     setDraftKey(EMPTY_KEY);
     setClearKey(false);
     setLastTestResult(null);
     pushToast('已还原未保存的 API 改动', 'info');
-  }, [catalog, liveModelsLoaded, localPort, pushToast, savedConfig]);
+  }, [localPort, pushToast, savedConfig]);
 
   const handleDiscardAdvancedChanges = React.useCallback(() => {
     if (!savedConfig) return;
@@ -368,7 +342,7 @@ export function App() {
     pushToast('已还原未保存的高级设置改动', 'info');
   }, [pushToast, savedConfig]);
 
-  // 启动初始化 + 后台静默刷新模型清单 + 监听更新进度、本地模型事件和系统深浅色变化
+  // 启动初始化并监听更新进度、本地模型事件和系统深浅色变化。
   React.useEffect(() => {
     let mounted = true;
     let unlistenProgress: (() => void) | undefined;
@@ -397,16 +371,15 @@ export function App() {
         applyThemeClass(data.theme);
         setNoticeInstallSuccess(data.notice_install_success);
         setGamesHistory(data.games_history);
-        setCatalog(data.catalog);
         setLocalSnapshot(data.local_snapshot);
-        applyConfigToForm(data.config, data.catalog, data.local_snapshot.settings.port);
+        applyConfigToForm(data.config, data.local_snapshot.settings.port);
 
         const lastRoot = data.games_history.at(-1);
         if (lastRoot) {
           try {
             const loaded = await api.loadGame(lastRoot);
             if (mounted) {
-              applyLoadedGame(loaded, data.catalog, { portForLocal: data.local_snapshot.settings.port });
+              applyLoadedGame(loaded, { portForLocal: data.local_snapshot.settings.port });
             }
           } catch (err) {
             if (mounted) appendLog(`无法恢复上次选择的游戏：${errorMessage(err)}`, 'error');
@@ -415,32 +388,6 @@ export function App() {
         if (!mounted) return;
         finishStartup();
 
-        // 后台静默刷新模型清单（24h 冷却，失败不打扰用户）。
-        try {
-          const refreshed = await api.refreshCatalog(false);
-          if (mounted && refreshed.updated && refreshed.catalog) {
-            const nextCat = refreshed.catalog;
-            setCatalog(nextCat);
-            const port = data.local_snapshot.settings.port;
-            setBaseUrl((curUrl) => {
-              const usesLocal = isLocalGatewayUrl(curUrl, port);
-              const matched = usesLocal ? null : findProviderByUrl(nextCat, curUrl);
-              setSelectedProviderId((current) => current === MAGPIE_PROVIDER_ID
-                ? current
-                : usesLocal ? LOCAL_PROVIDER_ID : matched?.id ?? 'custom');
-              setLiveModelsLoaded((isLive) => {
-                if (!isLive && !usesLocal) {
-                  setModelOptions(matched ? matched.models : []);
-                }
-                return isLive;
-              });
-              return curUrl;
-            });
-            appendLog(refreshed.message);
-          }
-        } catch {
-          // 后台静默失败忽略
-        }
       } catch (err) {
         if (mounted) appendLog(errorMessage(err), 'error');
         finishStartup();
@@ -667,10 +614,10 @@ export function App() {
       if (!(await confirmDiscardIfDirty('读取游戏配置'))) return false;
       const target = overrideRoot ?? gameRoot;
       const loaded = await api.loadGame(target);
-      applyLoadedGame(loaded, catalog);
+      applyLoadedGame(loaded);
       return true;
     },
-    [applyLoadedGame, catalog, confirmDiscardIfDirty, gameRoot]
+    [applyLoadedGame, confirmDiscardIfDirty, gameRoot]
   );
 
   const handleReloadOrSelectGame = (overrideRoot?: string) => {
@@ -1062,7 +1009,7 @@ export function App() {
         return;
       }
 
-      applyLoadedGame(result.loaded, catalog);
+      applyLoadedGame(result.loaded);
       await refreshPretranslateSessionForCurrentGame(result.loaded.root);
       const imported =
         result.imported_count > 0
@@ -1112,7 +1059,7 @@ export function App() {
 
       if (purgeAll && !(await confirmDiscardIfDirty('卸载并清除游戏数据'))) return;
       const loaded = await api.uninstallMod(gameRoot, purgeAll);
-      applyLoadedGame(loaded, catalog, { refreshConfig: purgeAll });
+      applyLoadedGame(loaded, { refreshConfig: purgeAll });
       appendLog('汉化已卸载，原始游戏文件和存档未修改。', 'success');
       pushToast('汉化已卸载', 'success');
     });
@@ -1121,7 +1068,7 @@ export function App() {
   const handleSaveConfig = () => {
     void runTask('save-config', async () => {
       const updated = await api.saveConfig(buildFormInput());
-      applyConfigToForm(updated, catalog);
+      applyConfigToForm(updated);
       if (loadedRoot) {
         void api
           .getCacheStats(loadedRoot)
@@ -1148,8 +1095,6 @@ export function App() {
     }
     setSelectedProviderId(providerId);
     setClearKey(false);
-    const provider = catalog.items.find((p) => p.id === providerId);
-    setLiveModelsLoaded(false);
     setModelFetchStatus('');
     setLastTestResult(null);
     if (providerId === MAGPIE_PROVIDER_ID) {
@@ -1158,13 +1103,11 @@ export function App() {
       setModelOptions([]);
       return;
     }
-    if (!provider || !provider.url) {
-      setModelOptions([]);
-      return;
+    if (savedConfig && hasLegacyApi) {
+      changeApiAddress(savedConfig.base_url);
+      setModel(savedConfig.model);
     }
-    changeApiAddress(provider.url);
-    setModel(provider.model);
-    setModelOptions(provider.models);
+    setModelOptions([]);
   };
 
   // ─── 本地模型托管交互 ────────────────────────────────────────────────────────
@@ -1210,7 +1153,7 @@ export function App() {
         new_api_key: EMPTY_KEY,
         clear_key: true,
       });
-      applyConfigToForm(updated, catalog, currentSnap.settings.port);
+      applyConfigToForm(updated, currentSnap.settings.port);
       await refreshPretranslateSessionForCurrentGame(loadedRoot);
       appendLog('已将当前游戏切换为使用本机模型并保存配置，重启游戏生效。', 'success');
       pushToast('已应用本机模型到当前游戏并保存', 'success');
@@ -1957,26 +1900,6 @@ export function App() {
     pushToast('已设为自定义汉化包，点击「安装 / 升级」即可带备份事务写入游戏', 'success');
   };
 
-  const handleRefreshCatalog = () => {
-    void runTask('refresh-catalog', async () => {
-      appendLog('正在刷新远程模型清单…');
-      const result = await api.refreshCatalog(true);
-      if (result.catalog) {
-        const nextCat = result.catalog;
-        setCatalog(nextCat);
-        const usesMagpie = selectedProviderId === MAGPIE_PROVIDER_ID;
-        const usesLocal = !usesMagpie && isLocalGatewayUrl(baseUrl, localPort);
-        const matched = usesLocal ? null : findProviderByUrl(nextCat, baseUrl);
-        if (!usesMagpie) setSelectedProviderId(usesLocal ? LOCAL_PROVIDER_ID : matched?.id ?? 'custom');
-        if (!liveModelsLoaded && !usesLocal) {
-          setModelOptions(matched ? matched.models : []);
-        }
-      }
-      appendLog(result.message, 'success');
-      pushToast(result.message, result.updated ? 'success' : 'info');
-    });
-  };
-
   const handleFetchModels = () => {
     void runTask('fetch-models', async () => {
       appendLog('正在从服务商获取可用模型列表…');
@@ -1987,11 +1910,10 @@ export function App() {
         clear_key: clearKey,
         timeout_seconds: params.request_timeout_seconds,
       });
-      setModelOptions(fetched);
+      setModelOptions(fetched.map((id) => ({ id, label: '' })));
       if (selectedProviderId !== MAGPIE_PROVIDER_ID && !model.trim() && fetched.length > 0) {
-        setModel(fetched[0].id);
+        setModel(fetched[0]);
       }
-      setLiveModelsLoaded(true);
       setModelFetchStatus(
         `已从服务商获取 ${fetched.length} 个可用模型，可在输入框中直接打字过滤或点选。`
       );
@@ -2162,7 +2084,7 @@ export function App() {
       setRestoringBackupId(entry.id);
       try {
         const res = await api.restoreBackup(loadedRoot, entry.id);
-        applyLoadedGame(res.loaded, catalog, { refreshConfig, refreshPack });
+        applyLoadedGame(res.loaded, { refreshConfig, refreshPack });
         await refreshPretranslateSessionForCurrentGame(loadedRoot);
         setRestoreDialogOpen(false);
         const msg = `已从快照（${entry.created_at}）恢复 ${res.restored_files} 个文件的状态。`;
@@ -2241,7 +2163,9 @@ export function App() {
 
         {/* 右侧 DSH 风格左上圆角独立工作区；scroll-pb-20 防止高级页粘性底栏遮挡 Tab 聚焦控件 */}
         <main className="flex-1 min-w-0 bg-[var(--canvas)] rounded-tl-xl border-t border-l border-[var(--border)] overflow-y-auto scroll-pb-20">
-          {activePage === 'advanced' ? (
+          {activePage === 'magpie' ? (
+            <MagpiePage paused={modal !== null} onBack={() => setActivePage('api')} />
+          ) : activePage === 'advanced' ? (
             <AdvancedPage
               busy={busy}
               busyTask={busyTask}
@@ -2307,7 +2231,7 @@ export function App() {
                 pendingRoot={gameRoot}
                 gameStatus={gameStatus}
                 dirty={apiDirty}
-                catalog={catalog}
+                hasLegacyApi={hasLegacyApi}
                 selectedProviderId={selectedProviderId}
                 baseUrl={baseUrl}
                 model={model}
@@ -2323,33 +2247,14 @@ export function App() {
                 localActiveModelName={localActiveModelName}
                 onNavigateGames={() => setActivePage('games')}
                 onNavigateLocal={() => setActivePage('local')}
+                onNavigateMagpie={() => setActivePage('magpie')}
                 onLoadPendingRoot={() => handleReloadOrSelectGame()}
                 onSelectProvider={handleSelectProvider}
-                onRefreshCatalog={handleRefreshCatalog}
                 onBaseUrlChange={(v) => {
                   changeApiAddress(v);
                   setLastTestResult(null);
-                  if (selectedProviderId === MAGPIE_PROVIDER_ID) {
-                    setLiveModelsLoaded(false);
-                    setModelOptions([]);
-                    setModelFetchStatus('');
-                    return;
-                  }
-                  const usesLocal = isLocalGatewayUrl(v, localPort);
-                  const matched = usesLocal ? null : findProviderByUrl(catalog, v);
-                  setSelectedProviderId(usesLocal ? LOCAL_PROVIDER_ID : matched ? matched.id : 'custom');
-                  if (!usesLocal) {
-                    setClearKey(false);
-                  }
-                  if (!liveModelsLoaded) {
-                    setModelOptions(
-                      usesLocal
-                        ? [{ id: LOCAL_MODEL_ID, label: '本机托管' }]
-                        : matched
-                          ? matched.models
-                          : []
-                    );
-                  }
+                  setModelOptions([]);
+                  setModelFetchStatus('');
                 }}
                 onModelChange={(v) => {
                   setModel(v);

@@ -13,7 +13,7 @@ use zip::ZipArchive;
 
 use crate::config::manager_version;
 use crate::fs_guard::{atomic_write, is_inside, no_links, normalize_absolute};
-use crate::providers::read_bounded_utf8;
+use crate::catalog_http::read_bounded_utf8;
 use crate::{CoreError, CoreResult};
 
 use super::catalog::LocalModelPreset;

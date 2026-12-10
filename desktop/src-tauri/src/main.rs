@@ -3,6 +3,7 @@
 mod commands;
 mod local_commands;
 mod magpie_commands;
+mod magpie_embed;
 mod pretranslate_commands;
 mod tray;
 mod window_chrome;
@@ -21,7 +22,6 @@ use renpy_translator_core::local_model::catalog::{
 use renpy_translator_core::local_model::gateway::LocalModelManager;
 use renpy_translator_core::local_model::hardware::detect_hardware;
 use renpy_translator_core::local_model::load_settings as load_local_settings;
-use renpy_translator_core::providers;
 use renpy_translator_core::updates::prune_updates;
 use tauri::{Emitter, Manager, RunEvent, WindowEvent};
 
@@ -97,7 +97,6 @@ fn main() {
         AppThemeMode::parse(Some(&saved))
     });
     let initial_dark = initial_mode.resolve_dark(renpy_translator_core::config::system_prefers_dark());
-    let catalog = providers::load_catalog(&paths.home, &paths.bundled_providers_path());
     let default_cfg =
         renpy_translator_core::config::default_config(&paths).unwrap_or_default();
     let local_catalog = load_local_catalog(&paths.home, &paths.bundled_local_models_path());
@@ -122,7 +121,6 @@ fn main() {
             theme_mode: initial_mode,
             loaded_root: String::new(),
             config: default_cfg,
-            catalog,
             latest_release: None,
             local_hardware,
             local_catalog,
@@ -136,6 +134,7 @@ fn main() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .manage(state)
+        .manage(magpie_embed::MagpieEmbed::default())
         .on_menu_event(|app_handle, event| {
             tray::handle_menu_event(app_handle, event.id().as_ref());
         })
@@ -179,7 +178,8 @@ fn main() {
                 }
             }
         })
-        .invoke_handler(tauri::generate_handler![
+        .invoke_handler({
+            let handler: fn(tauri::ipc::Invoke<tauri::Wry>) -> bool = tauri::generate_handler![
             commands::bootstrap,
             commands::window_ready,
             commands::finish_window_close,
@@ -197,12 +197,13 @@ fn main() {
             commands::save_config,
             commands::install_mod,
             commands::uninstall_mod,
-            commands::refresh_catalog,
             commands::fetch_models,
             commands::test_api,
             magpie_commands::magpie_status,
             magpie_commands::magpie_install_cli,
-            magpie_commands::magpie_open_config,
+            magpie_embed::magpie_prepare_embed,
+            magpie_embed::magpie_show_embed,
+            magpie_embed::magpie_hide_embed,
             commands::validate_translations,
             commands::export_cache,
             commands::clear_cache,
@@ -253,7 +254,11 @@ fn main() {
             pretranslate_commands::pretranslate_read_skill,
             pretranslate_commands::pretranslate_export_skill,
             pretranslate_commands::pretranslate_open_dir,
-        ])
+            ];
+            move |invoke: tauri::ipc::Invoke<tauri::Wry>| {
+                invoke.message.webview().label() == "main" && handler(invoke)
+            }
+        })
         .build(tauri::generate_context!())
         .expect("启动 Ren'Py 汉化管理器失败");
 
@@ -281,16 +286,15 @@ fn run_smoke_self_test(paths: &AppPaths) -> bool {
         }
         log.push(format!("PASS Manager and resource versions match ({ver})"));
 
-        // 严格读取内置清单，禁止回退 %LOCALAPPDATA% 缓存或硬编码兜底表。
-        let catalog = providers::load_bundled_catalog_strict(&paths.bundled_providers_path())
-            .map_err(|e| e.explain())?;
-        if catalog.items.len() < 4 {
-            return Err("Bundled providers catalog is unexpectedly small".into());
+        let default_config = renpy_translator_core::config::default_config(paths)
+            .map_err(|err| err.explain())?;
+        if default_config.get("use_magpie").and_then(serde_json::Value::as_bool) != Some(true) {
+            return Err("Bundled default config must select Magpie".into());
         }
-        log.push(format!(
-            "PASS Providers catalog loaded ({} entries)",
-            catalog.items.len()
-        ));
+        let address = renpy_translator_core::config::read_string(&default_config, "base_url")
+            .map_err(|err| err.explain())?;
+        renpy_translator_core::magpie::validate_base_url(&address).map_err(|err| err.explain())?;
+        log.push("PASS Bundled default Magpie config".to_string());
 
         let (_, count) =
             renpy_translator_core::install::merge_translations(&paths.bundled_translations_dir(), false)

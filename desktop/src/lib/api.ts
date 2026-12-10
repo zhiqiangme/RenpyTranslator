@@ -5,7 +5,6 @@ import type {
   BackupEntry,
   BootstrapPayload,
   CacheStats,
-  CatalogRefreshResult,
   ChunkDetail,
   CloseWindowResult,
   CommitDraftResult,
@@ -26,7 +25,6 @@ import type {
   LocalModelPageSnapshot,
   LocalModelSettings,
   MagpieStatus,
-  ModelOption,
   ParamsView,
   ParsePreview,
   PretranslateSessionView,
@@ -41,7 +39,10 @@ import type {
 export const api = {
   magpieStatus: (address: string) => invoke<MagpieStatus>('magpie_status', { address }),
   magpieInstallCli: () => invoke<void>('magpie_install_cli'),
-  magpieOpenConfig: () => invoke<void>('magpie_open_config'),
+  magpiePrepareEmbed: () => invoke<void>('magpie_prepare_embed'),
+  magpieShowEmbed: (bounds: { x: number; y: number; width: number; height: number }) =>
+    invoke<void>('magpie_show_embed', { bounds }),
+  magpieHideEmbed: () => invoke<void>('magpie_hide_embed'),
   bootstrap: () => invoke<BootstrapPayload>('bootstrap'),
   windowReady: () => invoke<void>('window_ready'),
   finishWindowClose: () => invoke<CloseWindowResult>('finish_window_close'),
@@ -68,10 +69,8 @@ export const api = {
   uninstallMod: (root: string, removeData: boolean) =>
     invoke<LoadedGamePayload>('uninstall_mod', { root, removeData }),
 
-  refreshCatalog: (force: boolean) =>
-    invoke<CatalogRefreshResult>('refresh_catalog', { force }),
   fetchModels: (input: FetchModelsInput) =>
-    invoke<ModelOption[]>('fetch_models', { input }),
+    invoke<string[]>('fetch_models', { input }),
   testApi: (input: ConfigFormInput) => invoke<ApiTestResult>('test_api', { input }),
 
   validateTranslations: (customPack: boolean, customDirectory: string) =>

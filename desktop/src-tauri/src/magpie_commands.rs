@@ -5,8 +5,6 @@ use std::process::{Command, Stdio};
 
 use renpy_translator_core::magpie;
 use serde::Serialize;
-use tauri::AppHandle;
-use tauri_plugin_opener::OpenerExt;
 
 const WINGET_PACKAGE: &str = "yetone.Magpie.CLI";
 
@@ -55,7 +53,7 @@ fn path_command(names: &[&str]) -> Option<PathBuf> {
         })
 }
 
-fn magpie_cli() -> Option<PathBuf> {
+pub(crate) fn magpie_cli() -> Option<PathBuf> {
     const CLI_FILES: &[&str] = &[
         "magpie-cli-windows-amd64.exe",
         "magpie-cli-windows-arm64.exe",
@@ -90,7 +88,7 @@ fn magpie_cli() -> Option<PathBuf> {
     path_command(CLI_FILES)
 }
 
-fn background_command(executable: PathBuf) -> Command {
+pub(crate) fn background_command(executable: PathBuf) -> Command {
     let mut command = Command::new(executable);
     command
         .stdin(Stdio::null())
@@ -162,45 +160,4 @@ pub async fn magpie_install_cli() -> Result<(), String> {
     })
     .await
     .map_err(|err| format!("无法完成 WinGet 安装：{err}"))?
-}
-
-#[tauri::command]
-pub async fn magpie_open_config(app: AppHandle) -> Result<(), String> {
-    let web_was_running = magpie::web_is_running().await;
-    let Some(exe) = magpie_cli() else {
-        if web_was_running {
-            return open_existing_page(&app);
-        }
-        return Err("未找到 Magpie CLI。可通过 WinGet 安装，或打开已有的 Magpie 应用。".into());
-    };
-    // 由官方命令打开含登录信息的页面，翻译器无需读取、保存或转发网页密钥。
-    let mut child = background_command(exe)
-        .arg("web")
-        .spawn()
-        .map_err(|err| format!("启动 Magpie 网页配置失败：{err}"))?;
-    for _ in 0..20 {
-        if let Some(status) = child.try_wait().map_err(|err| err.to_string())? {
-            return if status.success() {
-                Ok(())
-            } else if web_was_running {
-                open_existing_page(&app)
-            } else {
-                Err("Magpie 网页启动失败。可在终端运行 magpie web 查看原因。".into())
-            };
-        }
-        if !web_was_running && magpie::web_is_running().await {
-            return Ok(());
-        }
-        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
-    }
-    if web_was_running {
-        return open_existing_page(&app);
-    }
-    Err("Magpie 网页正在启动。稍后可重新检测，或在终端运行 magpie web 查看状态。".into())
-}
-
-fn open_existing_page(app: &AppHandle) -> Result<(), String> {
-    app.opener()
-        .open_url(magpie::WEB_URL, None::<&str>)
-        .map_err(|err| format!("打开 Magpie 配置失败：{err}"))
 }

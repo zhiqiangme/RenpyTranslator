@@ -1,6 +1,6 @@
 import { clsx, type ClassValue } from 'clsx';
 import { twMerge } from 'tailwind-merge';
-import type { ParsePreview, Provider, ProviderCatalog, QualityWarning } from './types';
+import type { ParsePreview, QualityWarning } from './types';
 
 export function cn(...inputs: ClassValue[]): string {
   return twMerge(clsx(inputs));
@@ -47,46 +47,6 @@ export function samePathIgnoreCase(a: string, b: string): boolean {
   const na = norm(a);
   const nb = norm(b);
   return na.length > 0 && na === nb;
-}
-
-/**
- * 归一化 API 地址用于服务商预设匹配：
- * 用户填写到 /chat/completions、/messages 或多加 /v1 时仍能正确识别对应服务商与预设模型。
- */
-function canonicalApiOriginPath(rawUrl: string): { exact: string; baseWithoutV1: string } {
-  let u = rawUrl.trim().replace(/\/+$/, '').toLowerCase();
-  for (const suffix of ['/chat/completions', '/messages', '/models']) {
-    if (u.endsWith(suffix)) {
-      u = u.slice(0, -suffix.length).replace(/\/+$/, '');
-      break;
-    }
-  }
-  const baseWithoutV1 = u.endsWith('/v1') ? u.slice(0, -3).replace(/\/+$/, '') : u;
-  return { exact: u, baseWithoutV1 };
-}
-
-export function findProviderByUrl(
-  catalog: ProviderCatalog,
-  baseUrl: string
-): Provider | null {
-  const target = canonicalApiOriginPath(baseUrl);
-  if (!target.exact) return null;
-
-  for (const item of catalog.items) {
-    if (!item.url) continue;
-    const cand = canonicalApiOriginPath(item.url);
-    if (cand.exact === target.exact) {
-      return item;
-    }
-  }
-  for (const item of catalog.items) {
-    if (!item.url) continue;
-    const cand = canonicalApiOriginPath(item.url);
-    if (cand.baseWithoutV1 && cand.baseWithoutV1 === target.baseWithoutV1) {
-      return item;
-    }
-  }
-  return null;
 }
 
 export interface ProviderSpecialRules {

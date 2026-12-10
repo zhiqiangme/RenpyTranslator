@@ -5,12 +5,11 @@ use serde::Deserialize;
 use url::Url;
 
 use crate::api::validate_api_base_url;
-use crate::providers::read_bounded_utf8;
+use crate::catalog_http::read_bounded_utf8;
 use crate::{CoreError, CoreResult};
 
 pub const DEFAULT_PORT: u16 = 3425;
 pub const CLIENT_KEY: &str = "magpie-renpytranslator";
-pub const WEB_URL: &str = "http://127.0.0.1:3430/";
 
 pub fn base_url(port: u16) -> String {
     format!("http://127.0.0.1:{port}/v1")
@@ -61,14 +60,18 @@ pub async fn probe(address: &str) -> CoreResult<String> {
 }
 
 pub async fn web_is_running() -> bool {
-    async fn check() -> CoreResult<bool> {
+    web_available(3430).await
+}
+
+pub async fn web_available(port: u16) -> bool {
+    async fn check(port: u16) -> CoreResult<bool> {
         // Magpie 的网页清单可在未登录时访问，能够区分同端口上的其他服务。
         let response = reqwest::Client::builder()
             .no_proxy()
             .redirect(Policy::none())
             .timeout(Duration::from_millis(500))
             .build()?
-            .get(format!("{WEB_URL}manifest.json"))
+            .get(format!("http://127.0.0.1:{port}/manifest.json"))
             .send()
             .await?;
         if !response.status().is_success() {
@@ -79,7 +82,30 @@ pub async fn web_is_running() -> bool {
             serde_json::from_str(&body).map_err(|err| CoreError::user(err.to_string()))?;
         Ok(manifest["name"].as_str() == Some("magpie"))
     }
-    check().await.unwrap_or(false)
+    check(port).await.unwrap_or(false)
+}
+
+pub async fn web_key_accepted(port: u16, key: &str) -> bool {
+    if !web_available(port).await {
+        return false;
+    }
+    let Ok(client) = reqwest::Client::builder()
+        .no_proxy()
+        .redirect(Policy::none())
+        .timeout(Duration::from_millis(700))
+        .build()
+    else {
+        return false;
+    };
+    client
+        .get(format!("http://127.0.0.1:{port}/"))
+        .query(&[("k", key)])
+        .send()
+        .await
+        .is_ok_and(|response| {
+            response.status() == reqwest::StatusCode::SEE_OTHER
+                && response.headers().contains_key(reqwest::header::SET_COOKIE)
+        })
 }
 
 #[cfg(test)]

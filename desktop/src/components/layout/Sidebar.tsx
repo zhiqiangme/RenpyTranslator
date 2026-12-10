@@ -7,6 +7,7 @@ import {
   DownloadCloud,
   FolderCog,
   HardDrive,
+  Network,
   SlidersHorizontal,
 } from 'lucide-react';
 import type { PageId } from '@/lib/types';
@@ -15,6 +16,7 @@ import { cn } from '@/lib/utils';
 const NAV_ITEMS: { id: PageId; label: string; icon: React.ComponentType<{ className?: string }> }[] = [
   { id: 'games', label: '游戏管理', icon: FolderCog },
   { id: 'api', label: '模型 API', icon: Cpu },
+  { id: 'magpie', label: 'Magpie', icon: Network },
   { id: 'local', label: '本地模型', icon: HardDrive },
   { id: 'pretranslate', label: '预译文', icon: BookOpenText },
   { id: 'advanced', label: '高级设置', icon: SlidersHorizontal },

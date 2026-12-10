@@ -17,7 +17,7 @@ Windows x64 桌面程序：用图形界面安装、升级和卸载汉化，配�
 2. 选择资源：通用模式不导入游戏专属译文，并保留游戏原确认屏幕；内置专属译文与确认屏幕仅适用于 **Camp Buddy Scoutmaster Season**。切回通用模式会移除专属确认屏幕及编译缓存，不会删除游戏已有的预译文。
    - 选择“自定义汉化包”后，点击“选择文件夹”，程序会读取该目录及子目录中的全部 `.jsonl` 文件。每行需包含字符串 `source` 和 `translation`；空包、无效 JSON、空译文或重复原文会在写入前拒绝。
    - 安装时合并为游戏的 `game/live_translator/pretranslated.jsonl`，替换前备份，不修改源文件夹。自定义模式只导入译文，不安装 Camp Buddy 专属确认屏幕；可保留或自行配置保护人名。文件夹选择会随游戏安装记录保存，源目录移动后需重新选择。“数据与日志”的译文校验会使用当前选择的自定义文件夹；其他模式校验内置译文。
-3. 新游戏首选 Magpie。在“模型 API”连接 Magpie、获取可用模型并选定模型或路由组。也可以选择 OpenCode 等 API 服务商，或用“使用本机模型”配置离线翻译。点击“安装 / 升级 / 修复汉化”。只使用预译文时，保留默认的空模型即可安装汉化。
+3. 新游戏首选 Magpie。在侧边栏“Magpie”配置供应商和路由，回到“模型 API”获取模型并选定模型或路由组。离线翻译可选择“使用本机模型”。点击“安装 / 升级 / 修复汉化”。只使用预译文时，保留默认的空模型即可安装汉化。
 4. 使用 Magpie 时，请保持 Magpie 网关运行，安装完成即可关闭管理器。直连云端 API 时也可关闭管理器。启用“本地模型”托管后，关闭窗口会缩入系统托盘待机，退出游戏 1 分钟后释放显存与内存，下次开游戏自动唤醒。游戏中的实时翻译由 `game/zz_live_translator.rpy` 执行。F9 开关翻译，F10 查看状态。配置更改后需重新启动游戏。
 
 管理器不会启动游戏。原模组已有的兼容性范围仍适用；尚未实测的 Ren'Py 版本不能保证兼容。图片内的英文不在文本翻译范围内。
@@ -28,13 +28,11 @@ Windows x64 桌面程序：用图形界面安装、升级和卸载汉化，配�
 
 ## API 与配置
 
-- **Magpie 网关**。如果已有桌面版或 CLI，直接使用其运行中的网关。也可在“模型 API”通过 WinGet 安装 `yetone.Magpie.CLI`，再选择“打开 Magpie 配置”，或从终端运行 `magpie web`。在浏览器中添加供应商后，回到管理器获取模型和路由组，选择后测试并保存。默认 API 地址是 `http://127.0.0.1:3425/v1`，可修改端口，本机 API Key 可留空。已有游戏继续使用各自保存的配置。[Magpie 接入文档](https://usemagpie.ai/docs/integrate)
-- **OpenCode Console（原 Zen）**。使用 OpenCode Console API Key，通过 `https://opencode.ai/inference/openai/v1` 调用支持外部客户端的文本模型。模型列表可在输入密钥前获取，测试和翻译需填写密钥。[OpenCode Console 模型](https://opencode.ai/docs/console/models/#endpoints)
-- 支持自定义 OpenAI 兼容 `/chat/completions` 接口，地址可填写到端点或其上一级。
-- 服务商预设沿用旧版，模型名、端点与账户可用性需以服务商实际支持为准；订阅端点也可手动填写。
+- **Magpie 网关**。在“模型 API”可通过 WinGet 安装 `yetone.Magpie.CLI`。侧边栏的“Magpie”打开内嵌配置页，可在其中添加 OpenCode 等供应商、填写 API Key 并配置路由组。需要供应商登录时，外部登录页面通过系统浏览器打开。“模型 API”直接从 Magpie 获取可用模型和路由组。默认网关地址为 `http://127.0.0.1:3425/v1`，可修改端口。[Magpie 接入文档](https://usemagpie.ai/docs/integrate)
+- **旧配置直连**。已有游戏保留保存过的 API 地址、模型和密钥，可在“模型 API”切换到 Magpie。旧版发行包仍可读取仓库里的历史供应商清单快照。
 - API 地址相同时，API Key 留空会保留已保存的密钥。更换地址请填写新地址的密钥，或勾选清除已保存的密钥。密钥通过 Windows DPAPI CurrentUser 加密，与旧 PowerShell 配置兼容，跨用户或跨机器需重新填写。
 - “测试连接 / 翻译”发送一条 Hello 请求，可能产生少量费用；不会保存测试译文到游戏缓存。
-- 支持 Anthropic Claude：选择“Anthropic Claude”预设即使用 `https://api.anthropic.com/v1` 与默认模型 `claude-haiku-5-5`（Claude Haiku 5.5），按 Messages API（`/v1/messages`、`x-api-key` 鉴权）请求。Claude 不发送温度参数（当前模型拒绝非默认值）；未启用思考模式时以 `effort: low` 降低思考开销，开启后使用模型默认深度；“请求 JSON 格式”对应结构化输出，保证返回 `translations` 数组。仅识别官方地址，第三方中转请使用其 OpenAI 兼容地址。
+- 旧配置若使用 Anthropic 官方地址，仍按 Messages API 请求。直连 Claude 会省略温度，关闭思考时使用 `effort: low`，开启 JSON 格式时请求结构化的 `translations` 数组。
 - 思考模式开关只对 DeepSeek、智谱、豆包等已确认支持的服务商显式发送；其他兼容接口仅在勾选启用时发送 `thinking` 字段，避免严格接口拒绝未知参数。OpenAI 官方地址自动改用 `max_completion_tokens`，且不发送 `temperature` 与 `thinking` 字段以兼容各代模型。
 - 高级设置支持批量大小、等待、超时、冷却、输出 token、温度、提示词、人名和跳过规则。恢复默认值仅修改编辑区，点击保存后才写入游戏。
 - 每个游戏独立保存配置。未知配置字段会保留。地址要求 HTTPS，本机回环服务可用 HTTP。
@@ -76,7 +74,7 @@ Windows x64 桌面程序：用图形界面安装、升级和卸载汉化，配�
 | --- | --- |
 | `games.json` | 已添加游戏目录 |
 | `settings.json` | 外观主题（跟随系统 / 浅色 / 深色）与界面提示开关 |
-| `providers.cache.json` | 远程同步的服务商与模型清单缓存 |
+| `magpie-web.json`、`magpie-webview/` | 内嵌网页的本机端口、DPAPI 加密的网页登录密钥和独立 WebView 数据 |
 | `local_model.json` | 本地模型托管开关、端口、路径、已导入 GGUF 与自动释放显存设置 |
 | `local-models.cache.json` | 远程同步的本地推荐模型清单缓存 |
 | `models/`、`runtime/` | 默认本地模型与 `llama-server` 存放目录（模型目录可在界面中改到其他磁盘） |

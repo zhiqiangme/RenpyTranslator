@@ -188,10 +188,6 @@ impl AppPaths {
         self.resources.join("config.default.json")
     }
 
-    pub fn bundled_providers_path(&self) -> PathBuf {
-        self.resources.join("providers.json")
-    }
-
     pub fn bundled_local_models_path(&self) -> PathBuf {
         self.resources.join("local-models.json")
     }

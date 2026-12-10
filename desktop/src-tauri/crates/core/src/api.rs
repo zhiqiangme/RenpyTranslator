@@ -9,7 +9,7 @@ use url::Url;
 
 use crate::config::{manager_version, normalize_key, read_bool, read_string};
 use crate::local_model::{LOCAL_MODEL_ID, gateway::MANAGED_CHAT_TIMEOUT_SECS};
-use crate::providers::read_bounded_utf8;
+use crate::catalog_http::read_bounded_utf8;
 use crate::magpie;
 use crate::secret;
 use crate::{CoreError, CoreResult};

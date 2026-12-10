@@ -11,17 +11,19 @@ export function MagpiePanel({
   address,
   disabled,
   onAddressChange,
+  onOpenConfig,
 }: {
   address: string;
   disabled: boolean;
   onAddressChange: (address: string) => void;
+  onOpenConfig: () => void;
 }) {
   const [status, setStatus] = React.useState<MagpieStatus | null>(null);
-  const [action, setAction] = React.useState<'install' | 'open' | null>(null);
+  const [installing, setInstalling] = React.useState(false);
   const [probeCount, setProbeCount] = React.useState(0);
   const [checking, setChecking] = React.useState(true);
   const [message, setMessage] = React.useState('');
-  const busy = disabled || Boolean(action);
+  const busy = disabled || installing;
 
   React.useEffect(() => {
     let current = true;
@@ -43,21 +45,16 @@ export function MagpiePanel({
     };
   }, [address, probeCount]);
 
-  async function handleAction(kind: 'install' | 'open') {
-    setAction(kind);
+  async function install() {
+    setInstalling(true);
     setMessage('');
     try {
-      if (kind === 'install') {
-        await api.magpieInstallCli();
-        setMessage('Magpie CLI 已安装，可以打开网页配置。');
-      } else {
-        await api.magpieOpenConfig();
-        setMessage('请在浏览器的 Magpie 页面配置供应商，然后回来获取模型。');
-      }
+      await api.magpieInstallCli();
+      setMessage('Magpie CLI 已安装，可以在软件内配置。');
     } catch (err) {
       setMessage(errorMessage(err));
     } finally {
-      setAction(null);
+      setInstalling(false);
       setProbeCount((count) => count + 1);
     }
   }
@@ -83,13 +80,13 @@ export function MagpiePanel({
           </Button>
         )}
         {(status?.cli_available || status?.web_available) && (
-          <Button size="sm" disabled={busy} loading={action === 'open'} onClick={() => void handleAction('open')}>
+          <Button size="sm" disabled={busy} onClick={onOpenConfig}>
             <ExternalLink className="h-3.5 w-3.5" />
-            打开 Magpie 配置
+            在软件内配置 Magpie
           </Button>
         )}
         {status && !status.cli_available && !status.web_available && !status.version && status.winget_available && (
-          <Button size="sm" disabled={busy} loading={action === 'install'} onClick={() => void handleAction('install')}>
+          <Button size="sm" disabled={busy} loading={installing} onClick={() => void install()}>
             通过 WinGet 安装 CLI
           </Button>
         )}

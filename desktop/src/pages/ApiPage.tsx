@@ -6,14 +6,12 @@ import {
   FlaskConical,
   HardDrive,
   ListFilter,
-  RefreshCw,
   Save,
   X,
 } from 'lucide-react';
 import { GameContextBar, UnsavedChangesHint } from '@/components/ui/editors';
 import { MagpiePanel } from '@/components/ui/MagpiePanel';
 import {
-  Badge,
   Button,
   Card,
   Checkbox,
@@ -33,7 +31,6 @@ import {
   type ApiTestResult,
   type BusyTask,
   type ModelOption,
-  type ProviderCatalog,
 } from '@/lib/types';
 
 export interface ApiPageProps {
@@ -43,7 +40,7 @@ export interface ApiPageProps {
   pendingRoot: string;
   gameStatus: string;
   dirty: boolean;
-  catalog: ProviderCatalog;
+  hasLegacyApi: boolean;
   selectedProviderId: string;
   baseUrl: string;
   model: string;
@@ -59,9 +56,9 @@ export interface ApiPageProps {
   localActiveModelName: string;
   onNavigateGames: () => void;
   onNavigateLocal: () => void;
+  onNavigateMagpie: () => void;
   onLoadPendingRoot: () => void;
   onSelectProvider: (providerId: string) => void;
-  onRefreshCatalog: () => void;
   onBaseUrlChange: (value: string) => void;
   onModelChange: (value: string) => void;
   onFetchModels: () => void;
@@ -80,7 +77,7 @@ export function ApiPage({
   pendingRoot,
   gameStatus,
   dirty,
-  catalog,
+  hasLegacyApi,
   selectedProviderId,
   baseUrl,
   model,
@@ -96,9 +93,9 @@ export function ApiPage({
   localActiveModelName,
   onNavigateGames,
   onNavigateLocal,
+  onNavigateMagpie,
   onLoadPendingRoot,
   onSelectProvider,
-  onRefreshCatalog,
   onBaseUrlChange,
   onModelChange,
   onFetchModels,
@@ -121,11 +118,6 @@ export function ApiPage({
       badge: '首选',
       description: MAGPIE_BASE_URL,
     },
-    ...catalog.items.map((p) => ({
-      value: p.id,
-      label: p.name,
-      description: p.url || undefined,
-    })),
     {
       value: LOCAL_PROVIDER_ID,
       label: '使用本机模型',
@@ -133,6 +125,9 @@ export function ApiPage({
       description: `http://127.0.0.1:${localPort}/v1${localActiveModelName ? ` · ${localActiveModelName}` : ''}`,
     },
   ];
+  if (hasLegacyApi || selectedProviderId === 'custom') {
+    providerSelectOptions.push({ value: 'custom', label: '旧配置直连' });
+  }
 
   const modelSelectOptions: SelectOption[] = modelOptions.map((m) => ({
     value: m.id,
@@ -160,49 +155,31 @@ export function ApiPage({
       />
 
       <Card>
-        <div className="flex items-center justify-between gap-2 mb-1.5">
-          <FieldLabel htmlFor="api-provider-select" className="mb-0">
-            服务商
-          </FieldLabel>
-          <Badge tone="neutral">
-            清单 {catalog.updated_at} · {catalog.from_cache ? '云端缓存' : '内置'}
-          </Badge>
-        </div>
+        <FieldLabel htmlFor="api-provider-select">翻译渠道</FieldLabel>
         <div className="flex items-center gap-2">
           <div className="flex-1 min-w-0">
             <SelectDropdown
               id="api-provider-select"
               value={selectedProviderId}
               options={providerSelectOptions}
-              searchable
-              searchPlaceholder="搜索服务商名称或地址…"
               disabled={busy}
-              placeholder="选择预设服务商或保持自定义"
+              placeholder="选择翻译渠道"
               onChange={onSelectProvider}
             />
           </div>
-          <Button
-            disabled={busy}
-            loading={busyTask === 'refresh-catalog'}
-            onClick={onRefreshCatalog}
-          >
-            <RefreshCw className="h-3.5 w-3.5" />
-            刷新模型清单
-          </Button>
-          {busyTask === 'refresh-catalog' && (
-            <Button variant="ghost" size="sm" onClick={onCancelNetwork}>
-              <X className="h-3.5 w-3.5" />
-              取消
-            </Button>
-          )}
         </div>
         <Hint className="mt-2.5">
-          首选 Magpie 网关，可集中管理模型和路由组。也可直连 OpenCode 等服务商，或选用离线本机模型。
+          供应商、API Key 和路由组在 Magpie 中配置。需要离线翻译时可使用本机模型。
         </Hint>
       </Card>
 
       {isMagpieSelected && (
-        <MagpiePanel address={baseUrl} disabled={busy} onAddressChange={onBaseUrlChange} />
+        <MagpiePanel
+          address={baseUrl}
+          disabled={busy}
+          onAddressChange={onBaseUrlChange}
+          onOpenConfig={onNavigateMagpie}
+        />
       )}
 
       {isLocalSelected && (
@@ -232,7 +209,7 @@ export function ApiPage({
 
         <div className="space-y-4">
           <div>
-            <FieldLabel htmlFor="api-base-url">API 地址</FieldLabel>
+            <FieldLabel htmlFor="api-base-url">{isMagpieSelected ? '网关地址' : 'API 地址'}</FieldLabel>
             <Input
               id="api-base-url"
               value={baseUrl}
@@ -277,7 +254,7 @@ export function ApiPage({
             )}
           </div>
 
-          <div>
+          {selectedProviderId === 'custom' && <div>
             <FieldLabel htmlFor="api-key-input">API Key</FieldLabel>
             <div className="relative">
               <Input
@@ -286,13 +263,7 @@ export function ApiPage({
                 value={newApiKey}
                 disabled={busy || clearKey}
                 autoComplete="off"
-                placeholder={
-                  isLocalSelected
-                    ? '本机模型无需填写 API Key'
-                    : hasEncryptedKey
-                      ? '••••••••••••••••（地址相同时可留空）'
-                      : isMagpieSelected ? '本机 Magpie 可留空' : '请输入 API Key'
-                }
+                placeholder={hasEncryptedKey ? '••••••••••••••••（地址相同时可留空）' : '请输入 API Key'}
                 className="pr-9"
                 onChange={(e) => onNewApiKeyChange(e.target.value)}
               />
@@ -325,7 +296,7 @@ export function ApiPage({
                       : '尚未保存密钥'}
               </span>
             </div>
-          </div>
+          </div>}
 
           {lastTestResult && (
             <div className="flex items-center justify-between gap-3 rounded-lg bg-[var(--success-subtle)] px-3.5 py-2.5 text-[12.5px] text-[var(--success)]">

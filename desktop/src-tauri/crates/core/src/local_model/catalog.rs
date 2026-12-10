@@ -11,7 +11,7 @@ use serde_json::{Map, Value};
 
 use crate::config::{manager_version, read_string};
 use crate::fs_guard::{atomic_write, no_links, read_json_object, write_json_object};
-use crate::providers::{
+use crate::catalog_http::{
     MAX_CATALOG_BYTES, REFRESH_INTERVAL_SECS, is_trusted_catalog_url, read_bounded_utf8,
 };
 use crate::{CoreError, CoreResult};
