@@ -33,7 +33,7 @@ const NAV_GROUPS: { id: string; title: string; items: NavItem[] }[] = [
     id: 'providers',
     title: '翻译渠道',
     items: [
-      { id: 'api', label: '模型 API', icon: Cpu },
+      { id: 'api', label: '翻译方式', icon: Cpu },
       { id: 'magpie', label: 'Magpie', icon: Network },
       { id: 'local', label: '本地模型', icon: HardDrive },
     ],
