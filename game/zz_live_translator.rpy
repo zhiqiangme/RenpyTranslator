@@ -690,7 +690,10 @@ init 999 python:
         if _live_translator_exit_notified.get("done"):
             return
         _live_translator_exit_notified["done"] = True
-        if not _live_translator_is_loopback():
+        if (
+            not _live_translator_is_loopback()
+            or _live_translator_config.get("use_magpie") is True
+        ):
             return
         url = _live_translator_local_exit_endpoint()
         if not url:
@@ -942,6 +945,10 @@ init 999 python:
         model = _live_translator_config.get("model", "")
         api_key = _live_translator_api_key()
         is_loopback = _live_translator_is_loopback()
+        uses_magpie = _live_translator_config.get("use_magpie") is True
+        if is_loopback and not api_key and uses_magpie:
+            # Magpie 按应用标记统计用量，上游供应商密钥由 Magpie 保管。
+            api_key = "magpie-renpytranslator"
         if not model or model == "your-model-name":
             raise RuntimeError(u"config.json 尚未填写 model")
         if not api_key and not is_loopback:
@@ -1008,7 +1015,7 @@ init 999 python:
             }
             if api_key:
                 headers["Authorization"] = "Bearer " + api_key
-            if is_loopback:
+            if is_loopback and not uses_magpie:
                 # 向本机托管网关上报当前游戏 PID，供退出游戏后自动释放显存。
                 headers["X-Renpy-Pid"] = str(_live_translator_os_module.getpid())
         timeout_seconds = float(

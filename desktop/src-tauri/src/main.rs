@@ -2,6 +2,7 @@
 
 mod commands;
 mod local_commands;
+mod magpie_commands;
 mod pretranslate_commands;
 mod tray;
 mod window_chrome;
@@ -199,6 +200,9 @@ fn main() {
             commands::refresh_catalog,
             commands::fetch_models,
             commands::test_api,
+            magpie_commands::magpie_status,
+            magpie_commands::magpie_install_cli,
+            magpie_commands::magpie_open_config,
             commands::validate_translations,
             commands::export_cache,
             commands::clear_cache,

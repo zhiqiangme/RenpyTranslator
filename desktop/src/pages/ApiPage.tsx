@@ -11,6 +11,7 @@ import {
   X,
 } from 'lucide-react';
 import { GameContextBar, UnsavedChangesHint } from '@/components/ui/editors';
+import { MagpiePanel } from '@/components/ui/MagpiePanel';
 import {
   Badge,
   Button,
@@ -27,6 +28,8 @@ import {
 } from '@/components/ui/primitives';
 import {
   LOCAL_PROVIDER_ID,
+  MAGPIE_BASE_URL,
+  MAGPIE_PROVIDER_ID,
   type ApiTestResult,
   type BusyTask,
   type ModelOption,
@@ -109,19 +112,26 @@ export function ApiPage({
   const [showKey, setShowKey] = React.useState(false);
 
   const isLocalSelected = selectedProviderId === LOCAL_PROVIDER_ID;
+  const isMagpieSelected = selectedProviderId === MAGPIE_PROVIDER_ID;
 
   const providerSelectOptions: SelectOption[] = [
     {
-      value: LOCAL_PROVIDER_ID,
-      label: '使用本机模型',
-      badge: localEnabled ? '已启用' : '离线免费',
-      description: `http://127.0.0.1:${localPort}/v1${localActiveModelName ? ` · ${localActiveModelName}` : ''}`,
+      value: MAGPIE_PROVIDER_ID,
+      label: 'Magpie 网关',
+      badge: '首选',
+      description: MAGPIE_BASE_URL,
     },
     ...catalog.items.map((p) => ({
       value: p.id,
       label: p.name,
       description: p.url || undefined,
     })),
+    {
+      value: LOCAL_PROVIDER_ID,
+      label: '使用本机模型',
+      badge: localEnabled ? '已启用' : '离线备选',
+      description: `http://127.0.0.1:${localPort}/v1${localActiveModelName ? ` · ${localActiveModelName}` : ''}`,
+    },
   ];
 
   const modelSelectOptions: SelectOption[] = modelOptions.map((m) => ({
@@ -136,7 +146,7 @@ export function ApiPage({
     <div className="space-y-5">
       <PageHeader
         title="模型 API"
-        subtitle="配置 OpenAI 兼容接口或 Anthropic Claude 接口，供游戏内实时翻译调用"
+        subtitle="为当前游戏选择实时翻译和自动批翻使用的模型"
       />
 
       <GameContextBar
@@ -187,9 +197,13 @@ export function ApiPage({
           )}
         </div>
         <Hint className="mt-2.5">
-          预设仅作填写参考，实际可用地址与模型以服务商账户支持情况为准。选择「使用本机模型」将直接跳转到本地模型配置页。
+          首选 Magpie 网关，可集中管理模型和路由组。也可直连 OpenCode 等服务商，或选用离线本机模型。
         </Hint>
       </Card>
+
+      {isMagpieSelected && (
+        <MagpiePanel address={baseUrl} disabled={busy} onAddressChange={onBaseUrlChange} />
+      )}
 
       {isLocalSelected && (
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-[var(--accent-subtle)] border border-[var(--accent-border)] px-4 py-3 text-[12.5px]">
@@ -223,7 +237,7 @@ export function ApiPage({
               id="api-base-url"
               value={baseUrl}
               disabled={busy}
-              placeholder="https://api.deepseek.com"
+              placeholder={isMagpieSelected ? MAGPIE_BASE_URL : 'https://api.deepseek.com'}
               onChange={(e) => onBaseUrlChange(e.target.value)}
             />
           </div>
@@ -277,7 +291,7 @@ export function ApiPage({
                     ? '本机模型无需填写 API Key'
                     : hasEncryptedKey
                       ? '••••••••••••••••（地址相同时可留空）'
-                      : '请输入 API Key'
+                      : isMagpieSelected ? '本机 Magpie 可留空' : '请输入 API Key'
                 }
                 className="pr-9"
                 onChange={(e) => onNewApiKeyChange(e.target.value)}
@@ -343,9 +357,9 @@ export function ApiPage({
               保存配置
             </Button>
             <Button
-              disabled={busy || !hasGame}
+              disabled={busy || !hasGame || !model.trim()}
               loading={busyTask === 'test-api'}
-              title={!hasGame ? '请先在「游戏管理」读取目标游戏目录' : undefined}
+              title={!hasGame ? '请先在「游戏管理」读取目标游戏目录' : !model.trim() ? '请先选择模型' : undefined}
               onClick={onTestApi}
             >
               <FlaskConical className="h-3.5 w-3.5" />

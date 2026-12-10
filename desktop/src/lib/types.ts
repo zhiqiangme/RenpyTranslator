@@ -9,6 +9,16 @@ export type PageId =
 
 export const LOCAL_PROVIDER_ID = '__local_managed__';
 export const LOCAL_MODEL_ID = 'local-managed';
+export const MAGPIE_PROVIDER_ID = 'magpie-local';
+export const MAGPIE_BASE_URL = 'http://127.0.0.1:3425/v1';
+
+export interface MagpieStatus {
+  base_url: string;
+  version: string | null;
+  cli_available: boolean;
+  web_available: boolean;
+  winget_available: boolean;
+}
 
 export type ThemeMode = 'system' | 'light' | 'dark';
 
@@ -111,6 +121,7 @@ export interface ParamsView {
 
 export interface ConfigView {
   base_url: string;
+  use_magpie: boolean;
   model: string;
   has_encrypted_key: boolean;
   font: string;
@@ -193,6 +204,7 @@ export interface ApiKeyDraft {
 export interface ConfigFormInput {
   root: string;
   base_url: string;
+  use_magpie: boolean;
   model: string;
   new_api_key: ApiKeyDraft;
   clear_key: boolean;
@@ -228,6 +240,7 @@ export interface InstallResult {
 
 export interface FetchModelsInput {
   base_url: string;
+  use_magpie: boolean;
   new_api_key: ApiKeyDraft;
   clear_key: boolean;
   timeout_seconds: string;

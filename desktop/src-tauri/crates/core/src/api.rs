@@ -10,6 +10,7 @@ use url::Url;
 use crate::config::{manager_version, normalize_key, read_bool, read_string};
 use crate::local_model::{LOCAL_MODEL_ID, gateway::MANAGED_CHAT_TIMEOUT_SECS};
 use crate::providers::read_bounded_utf8;
+use crate::magpie;
 use crate::secret;
 use crate::{CoreError, CoreResult};
 
@@ -534,13 +535,25 @@ pub async fn translate_texts_batch(
     let host = parsed.host_str().unwrap_or("");
     let anthropic = is_anthropic(host);
     let loopback = is_loopback_url(&parsed);
+    let model = read_string(config, "model")?;
+    if model.trim().is_empty() {
+        return Err(CoreError::user("请先选择或填写翻译模型。"));
+    }
+    let uses_magpie = config.get("use_magpie").and_then(Value::as_bool) == Some(true);
+    if uses_magpie {
+        magpie::validate_base_url(&validated_base)?;
+    }
 
     let secret_b64 = read_string(config, "api_key_encrypted")?;
     let api_key = if secret_b64.is_empty() {
         if !loopback {
             return Err(CoreError::user("请填写 API Key。"));
         }
-        String::new()
+        if uses_magpie {
+            magpie::CLIENT_KEY.to_owned()
+        } else {
+            String::new()
+        }
     } else {
         secret::unprotect(&secret_b64)?
     };
@@ -573,7 +586,7 @@ pub async fn translate_texts_batch(
             req = req.header(AUTHORIZATION, format!("Bearer {api_key}"));
         }
         let mut p = Map::new();
-        p.insert("model".into(), Value::String(read_string(config, "model")?));
+        p.insert("model".into(), Value::String(model));
         p.insert(
             "messages".into(),
             json!([

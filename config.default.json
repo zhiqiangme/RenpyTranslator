@@ -1,7 +1,8 @@
 {
   "enabled": true,
-  "base_url": "https://api.deepseek.com",
-  "model": "deepseek-flash",
+  "base_url": "http://127.0.0.1:3425/v1",
+  "use_magpie": true,
+  "model": "",
   "font": "C:/Windows/Fonts/msyh.ttc",
   "batch_size": 8,
   "batch_wait_ms": 180,

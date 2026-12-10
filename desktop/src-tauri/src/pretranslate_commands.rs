@@ -6,6 +6,7 @@ use std::time::Duration;
 
 use renpy_translator_core::CoreError;
 use renpy_translator_core::api::{is_fatal_batch_error, translate_texts_batch};
+use renpy_translator_core::magpie;
 use renpy_translator_core::config::{game_data_dir, read_string, validate_game_root};
 use renpy_translator_core::fs_guard::{is_inside, no_links, normalize_absolute, read_json_object};
 use renpy_translator_core::local_model::is_local_gateway_url;
@@ -398,7 +399,12 @@ pub async fn pretranslate_auto_batch(
             .map_err(to_err)?;
 
     let base_url = read_string(&batch_cfg, "base_url").map_err(to_err)?;
-    if is_local_gateway_url(&base_url, local_settings.port) {
+    if read_string(&batch_cfg, "model").map_err(to_err)?.trim().is_empty() {
+        return Err("请先在「模型 API」选择翻译模型。".to_string());
+    }
+    if form.use_magpie {
+        magpie::probe(&base_url).await.map_err(to_err)?;
+    } else if is_local_gateway_url(&base_url, local_settings.port) {
         if !local_settings.enabled {
             return Err("当前指向本机托管网关，请先在「本地模型」页开启本机模型托管并选好模型。".to_string());
         }

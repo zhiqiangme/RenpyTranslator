@@ -439,7 +439,7 @@ export function LocalModelPage({
     <div className="space-y-5">
       <PageHeader
         title="本地模型"
-        subtitle="托管本机无审查英译中小模型：离线免费、按硬件自动推荐、退出游戏自动释放显存"
+        subtitle="离线翻译备选，可在本机托管英译中模型，退出游戏后自动释放显存"
       />
 
       <GameContextBar

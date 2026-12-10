@@ -9,6 +9,8 @@ import {
   CUSTOM_FONT_PRESET,
   LOCAL_MODEL_ID,
   LOCAL_PROVIDER_ID,
+  MAGPIE_BASE_URL,
+  MAGPIE_PROVIDER_ID,
   type ApiKeyDraft,
   type ApiTestResult,
   type BackupEntry,
@@ -159,8 +161,8 @@ export function App() {
   // 模型 API 与高级参数状态 + 已保存基准快照（用于计算未保存更改）
   const [savedConfig, setSavedConfig] = React.useState<ConfigView | null>(null);
   const [catalog, setCatalog] = React.useState<ProviderCatalog>(DEFAULT_CATALOG);
-  const [selectedProviderId, setSelectedProviderId] = React.useState('custom');
-  const [baseUrl, setBaseUrl] = React.useState('');
+  const [selectedProviderId, setSelectedProviderId] = React.useState(MAGPIE_PROVIDER_ID);
+  const [baseUrl, setBaseUrl] = React.useState(MAGPIE_BASE_URL);
   const [model, setModel] = React.useState('');
   const [modelOptions, setModelOptions] = React.useState<ModelOption[]>([]);
   const [liveModelsLoaded, setLiveModelsLoaded] = React.useState(false);
@@ -182,6 +184,7 @@ export function App() {
   const localPortRef = React.useRef(localPort);
   localPortRef.current = localPort;
   const localEnabled = Boolean(localSnapshot?.settings.enabled);
+  const gameUsesLocal = selectedProviderId !== MAGPIE_PROVIDER_ID && isLocalGatewayUrl(baseUrl, localPort);
   const localActiveModelName = React.useMemo(() => {
     if (!localSnapshot) return '';
     const activeId = localSnapshot.settings.active_model_id;
@@ -257,10 +260,10 @@ export function App() {
   const applyConfigToForm = React.useCallback(
     (cfg: ConfigView, activeCatalog: ProviderCatalog, portForLocal?: number) => {
       const effectivePort = portForLocal ?? localPortRef.current;
-      const usesLocal = isLocalGatewayUrl(cfg.base_url, effectivePort);
+      const usesLocal = !cfg.use_magpie && isLocalGatewayUrl(cfg.base_url, effectivePort);
       const matched = usesLocal ? null : findProviderByUrl(activeCatalog, cfg.base_url);
       setSavedConfig(cfg);
-      setSelectedProviderId(usesLocal ? LOCAL_PROVIDER_ID : matched ? matched.id : 'custom');
+      setSelectedProviderId(cfg.use_magpie ? MAGPIE_PROVIDER_ID : usesLocal ? LOCAL_PROVIDER_ID : matched?.id ?? 'custom');
       setBaseUrl(cfg.base_url);
       setModel(cfg.model);
       setModelOptions(
@@ -323,11 +326,12 @@ export function App() {
     if (!loadedRoot || !savedConfig) return false;
     return (
       baseUrl !== savedConfig.base_url ||
+      (selectedProviderId === MAGPIE_PROVIDER_ID) !== savedConfig.use_magpie ||
       model !== savedConfig.model ||
       newApiKey.trim().length > 0 ||
       clearKey
     );
-  }, [baseUrl, clearKey, loadedRoot, model, newApiKey, savedConfig]);
+  }, [baseUrl, clearKey, loadedRoot, model, newApiKey, savedConfig, selectedProviderId]);
 
   const advancedDirty = React.useMemo(() => {
     if (!loadedRoot || !savedConfig) return false;
@@ -338,9 +342,9 @@ export function App() {
 
   const handleDiscardApiChanges = React.useCallback(() => {
     if (!savedConfig) return;
-    const usesLocal = isLocalGatewayUrl(savedConfig.base_url, localPort);
+    const usesLocal = !savedConfig.use_magpie && isLocalGatewayUrl(savedConfig.base_url, localPort);
     const matched = usesLocal ? null : findProviderByUrl(catalog, savedConfig.base_url);
-    setSelectedProviderId(usesLocal ? LOCAL_PROVIDER_ID : matched ? matched.id : 'custom');
+    setSelectedProviderId(savedConfig.use_magpie ? MAGPIE_PROVIDER_ID : usesLocal ? LOCAL_PROVIDER_ID : matched?.id ?? 'custom');
     setBaseUrl(savedConfig.base_url);
     setModel(savedConfig.model);
     if (!liveModelsLoaded) {
@@ -421,7 +425,9 @@ export function App() {
             setBaseUrl((curUrl) => {
               const usesLocal = isLocalGatewayUrl(curUrl, port);
               const matched = usesLocal ? null : findProviderByUrl(nextCat, curUrl);
-              setSelectedProviderId(usesLocal ? LOCAL_PROVIDER_ID : matched ? matched.id : 'custom');
+              setSelectedProviderId((current) => current === MAGPIE_PROVIDER_ID
+                ? current
+                : usesLocal ? LOCAL_PROVIDER_ID : matched?.id ?? 'custom');
               setLiveModelsLoaded((isLive) => {
                 if (!isLive && !usesLocal) {
                   setModelOptions(matched ? matched.models : []);
@@ -634,12 +640,13 @@ export function App() {
     (overrideRoot?: string): ConfigFormInput => ({
       root: overrideRoot ?? (loadedRoot || gameRoot),
       base_url: baseUrl,
+      use_magpie: selectedProviderId === MAGPIE_PROVIDER_ID,
       model,
       new_api_key: draftKey,
       clear_key: clearKey,
       ...params,
     }),
-    [baseUrl, clearKey, draftKey, gameRoot, loadedRoot, model, params]
+    [baseUrl, clearKey, draftKey, gameRoot, loadedRoot, model, params, selectedProviderId]
   );
 
   const confirmDiscardIfDirty = React.useCallback(async (operation: string): Promise<boolean> => {
@@ -1064,13 +1071,16 @@ export function App() {
       appendLog(`汉化成功。${imported}`, 'success');
 
       if (noticeInstallSuccess) {
-        const usesLocal = isLocalGatewayUrl(result.loaded.config.base_url, localPort);
+        const usesMagpie = result.loaded.config.use_magpie;
+        const usesLocal = !usesMagpie && isLocalGatewayUrl(result.loaded.config.base_url, localPort);
         const { neverAgain } = await showNotice({
           mode: 'alert',
           tone: 'success',
           title: '汉化成功！',
           body: `${imported}\n请重新启动游戏后生效。`,
-          tip: usesLocal
+          tip: usesMagpie && result.loaded.config.model
+            ? '实时翻译需要保持 Magpie 网关运行。你可以关闭汉化管理器。'
+            : usesLocal
             ? '当前游戏使用本机模型翻译，玩游戏时请保持本管理器在系统托盘运行（退出游戏后将自动释放显存）。'
             : '游戏运行时无需打开本管理器，它只在安装、升级或修复汉化时使用。',
           showNeverAgain: true,
@@ -1142,6 +1152,12 @@ export function App() {
     setLiveModelsLoaded(false);
     setModelFetchStatus('');
     setLastTestResult(null);
+    if (providerId === MAGPIE_PROVIDER_ID) {
+      changeApiAddress(MAGPIE_BASE_URL);
+      setModel('');
+      setModelOptions([]);
+      return;
+    }
     if (!provider || !provider.url) {
       setModelOptions([]);
       return;
@@ -1159,7 +1175,8 @@ export function App() {
       const snap = await api.localSaveSettings(next);
       setLocalSnapshot(snap);
       const currentlyUsingLocal =
-        selectedProviderId === LOCAL_PROVIDER_ID || isLocalGatewayUrl(baseUrl, prevPort);
+        selectedProviderId === LOCAL_PROVIDER_ID ||
+        (selectedProviderId !== MAGPIE_PROVIDER_ID && isLocalGatewayUrl(baseUrl, prevPort));
       if (syncGameMode) {
         syncFormToLocalModel(snap.settings.port);
       } else if (currentlyUsingLocal && snap.settings.port !== prevPort) {
@@ -1188,6 +1205,7 @@ export function App() {
       const updated = await api.saveConfig({
         ...buildFormInput(loadedRoot),
         base_url: localUrl,
+        use_magpie: false,
         model: LOCAL_MODEL_ID,
         new_api_key: EMPTY_KEY,
         clear_key: true,
@@ -1835,18 +1853,17 @@ export function App() {
   const handlePretranslateAutoBatch = (onlyCurrentChunk: boolean) => {
     if (!loadedRoot) return;
     void runTask('pretranslate-auto-batch', async () => {
-      const isLocal =
-        selectedProviderId === LOCAL_PROVIDER_ID || isLocalGatewayUrl(baseUrl, localPort);
+      const isMagpie = selectedProviderId === MAGPIE_PROVIDER_ID;
       const scopeDesc = onlyCurrentChunk
         ? `当前第 ${pretranslateChunkIndex + 1} 片中的未译条目`
         : '全部未译条目';
       const { confirmed } = await showNotice({
         mode: 'confirm',
         tone: 'info',
-        title: '开始自动离线批翻',
-        body: isLocal
+        title: '开始自动批翻',
+        body: gameUsesLocal
           ? `将使用本机托管模型顺序批翻${scopeDesc}，每批完成后自动写入草稿（可随时暂停续翻）。是否开始？`
-          : `将使用当前配置的云端模型（${model || '未填'}）顺序批翻${scopeDesc}，可能产生 API 费用，每批完成后自动写入草稿（可随时暂停）。是否开始？`,
+          : `将使用${isMagpie ? ' Magpie 中选择的模型' : '当前 API 模型'}（${model || '未填'}）顺序批翻${scopeDesc}。上游模型可能产生费用，译文将按批写入草稿。是否开始？`,
         confirmText: '开始批翻',
       });
       if (!confirmed) return;
@@ -1947,9 +1964,10 @@ export function App() {
       if (result.catalog) {
         const nextCat = result.catalog;
         setCatalog(nextCat);
-        const usesLocal = isLocalGatewayUrl(baseUrl, localPort);
+        const usesMagpie = selectedProviderId === MAGPIE_PROVIDER_ID;
+        const usesLocal = !usesMagpie && isLocalGatewayUrl(baseUrl, localPort);
         const matched = usesLocal ? null : findProviderByUrl(nextCat, baseUrl);
-        setSelectedProviderId(usesLocal ? LOCAL_PROVIDER_ID : matched ? matched.id : 'custom');
+        if (!usesMagpie) setSelectedProviderId(usesLocal ? LOCAL_PROVIDER_ID : matched?.id ?? 'custom');
         if (!liveModelsLoaded && !usesLocal) {
           setModelOptions(matched ? matched.models : []);
         }
@@ -1964,12 +1982,13 @@ export function App() {
       appendLog('正在从服务商获取可用模型列表…');
       const fetched = await api.fetchModels({
         base_url: baseUrl,
+        use_magpie: selectedProviderId === MAGPIE_PROVIDER_ID,
         new_api_key: draftKey,
         clear_key: clearKey,
         timeout_seconds: params.request_timeout_seconds,
       });
       setModelOptions(fetched);
-      if (!model.trim() && fetched.length > 0) {
+      if (selectedProviderId !== MAGPIE_PROVIDER_ID && !model.trim() && fetched.length > 0) {
         setModel(fetched[0].id);
       }
       setLiveModelsLoaded(true);
@@ -1984,12 +2003,11 @@ export function App() {
 
   const handleTestApi = () => {
     void runTask('test-api', async () => {
-      const isLocal = selectedProviderId === LOCAL_PROVIDER_ID || isLocalGatewayUrl(baseUrl, localPort);
       const { confirmed } = await showNotice({
         mode: 'confirm',
         tone: 'info',
         title: '测试连接',
-        body: isLocal
+        body: gameUsesLocal
           ? '将向本机托管模型发送一条 Hello 翻译请求（如模型处于待机将自动加载），是否继续？'
           : '将向所填接口发送一条 Hello 翻译请求，可能产生少量费用，是否继续？',
         confirmText: '开始测试',
@@ -2311,6 +2329,12 @@ export function App() {
                 onBaseUrlChange={(v) => {
                   changeApiAddress(v);
                   setLastTestResult(null);
+                  if (selectedProviderId === MAGPIE_PROVIDER_ID) {
+                    setLiveModelsLoaded(false);
+                    setModelOptions([]);
+                    setModelFetchStatus('');
+                    return;
+                  }
                   const usesLocal = isLocalGatewayUrl(v, localPort);
                   const matched = usesLocal ? null : findProviderByUrl(catalog, v);
                   setSelectedProviderId(usesLocal ? LOCAL_PROVIDER_ID : matched ? matched.id : 'custom');
@@ -2354,9 +2378,7 @@ export function App() {
                 loadedRoot={loadedRoot}
                 pendingRoot={gameRoot}
                 gameStatus={gameStatus}
-                gameUsesLocal={
-                  selectedProviderId === LOCAL_PROVIDER_ID || isLocalGatewayUrl(baseUrl, localPort)
-                }
+                gameUsesLocal={gameUsesLocal}
                 snapshot={localSnapshot}
                 downloadProgress={localDownloadProgress}
                 lastLocalTest={lastLocalTest}
@@ -2401,10 +2423,10 @@ export function App() {
                 pendingRoot={gameRoot}
                 gameStatus={gameStatus}
                 activeModelLabel={
-                  selectedProviderId === LOCAL_PROVIDER_ID || isLocalGatewayUrl(baseUrl, localPort)
+                  gameUsesLocal
                     ? `本机模型 · ${localActiveModelName || '未选定模型'}`
                     : model.trim()
-                      ? `云端 API · ${model.trim()}`
+                      ? `${selectedProviderId === MAGPIE_PROVIDER_ID ? 'Magpie' : 'API'} · ${model.trim()}`
                       : '未配置模型'
                 }
                 session={pretranslateSession}

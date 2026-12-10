@@ -308,7 +308,10 @@ class RuntimeTests(unittest.TestCase):
         self.scope["_live_translator_config"].update(
             {"base_url": "https://api.anthropic.com/v1", "model": "claude-haiku-5-5"}
         )
-        # setUp 用桩替换了地址函数；Claude 用例需要真实的地址拼接规则。
+        self.use_real_endpoint()
+
+    def use_real_endpoint(self):
+        # setUp 用桩替换了地址函数，请求协议用例直接验证真实的地址拼接规则。
         self.scope["_live_translator_endpoint"] = load_functions()["_live_translator_endpoint"]
         self.scope["_live_translator_endpoint"].__globals__.update(self.scope)
 
@@ -645,6 +648,24 @@ class RuntimeTests(unittest.TestCase):
         self.assertIs(self.local_session.trust_env, False)
         self.requests.post.assert_not_called()
         self.assertEqual(self.scope["_live_translator_runtime_cache"], {"Hello": "你好"})
+
+    def test_magpie_sends_its_client_label_and_the_selected_routing_group(self):
+        self.scope["_live_translator_config"].update(
+            base_url="http://127.0.0.1:3425/v1",
+            use_magpie=True,
+            model="group/translation",
+        )
+        self.scope["_live_translator_api_key"] = lambda: ""
+        self.use_real_endpoint()
+        self.response({"translations": ["你好"]})
+
+        self.assertEqual(self.scope["_live_translator_request_batch"](["Hello"]), ["你好"])
+        request = self.local_session.post.call_args
+        self.assertEqual(request.args[0], "http://127.0.0.1:3425/v1/chat/completions")
+        self.assertEqual(request.kwargs["headers"]["Authorization"], "Bearer magpie-renpytranslator")
+        self.assertEqual(json.loads(request.kwargs["data"])["model"], "group/translation")
+        self.scope["_live_translator_notify_local_exit"]()
+        self.local_session.post.assert_called_once()
 
     def test_loopback_exit_uses_direct_session(self):
         self.scope["_live_translator_config"]["base_url"] = "http://[::1]:18321/v1/chat/completions"

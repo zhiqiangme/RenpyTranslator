@@ -753,8 +753,14 @@ pub fn load_game_config(paths: &AppPaths, root: &Path) -> CoreResult<Map<String,
         return default_config(paths);
     }
     let mut config = read_json_object(&path)?;
+    if config.get("use_magpie").and_then(Value::as_bool) != Some(true) {
+        // 旧版部分配置可能依赖先前的默认接口和模型补齐。
+        config.entry("base_url").or_insert_with(|| Value::String("https://api.deepseek.com".into()));
+        config.entry("model").or_insert_with(|| Value::String("deepseek-flash".into()));
+    }
     for (key, value) in default_config(paths)? {
-        if key != "api_key" && key != "api_key_encrypted" {
+        // 旧配置未选过 Magpie 时仍按自己的 API 地址识别服务商。
+        if key != "api_key" && key != "api_key_encrypted" && key != "use_magpie" {
             config.entry(key).or_insert(value);
         }
     }

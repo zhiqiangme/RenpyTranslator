@@ -1117,6 +1117,8 @@ fn api_protocol_models_and_mock_server() {
         });
 
         let mut sample = default_config(&paths).unwrap();
+        sample.remove("use_magpie");
+        sample.insert("model".into(), json!("mock-model"));
         sample.insert("base_url".into(), Value::String(format!("http://127.0.0.1:{port}")));
         normalize_key(&mut sample, "mock-key", false).unwrap();
 

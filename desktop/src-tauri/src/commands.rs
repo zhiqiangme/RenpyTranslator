@@ -28,6 +28,7 @@ use renpy_translator_core::local_model::catalog::LocalModelCatalog;
 use renpy_translator_core::local_model::gateway::LocalModelManager;
 use renpy_translator_core::local_model::hardware::HardwareInfo;
 use renpy_translator_core::local_model::{is_local_gateway_url, save_settings as save_local_settings};
+use renpy_translator_core::magpie;
 use renpy_translator_core::providers::{
     self, CatalogRefreshResult, ModelOption, ProviderCatalog, REMOTE_URLS,
 };
@@ -99,6 +100,7 @@ pub struct ParamsView {
 #[derive(Debug, Clone, Serialize)]
 pub struct ConfigView {
     pub base_url: String,
+    pub use_magpie: bool,
     pub model: String,
     pub has_encrypted_key: bool,
     pub font: String,
@@ -138,6 +140,8 @@ pub struct LoadedGamePayload {
 pub struct ConfigFormInput {
     pub root: String,
     pub base_url: String,
+    #[serde(default)]
+    pub use_magpie: bool,
     pub model: String,
     pub new_api_key: ApiKeyDraft,
     pub clear_key: bool,
@@ -182,6 +186,8 @@ pub struct RestoreBackupResult {
 #[derive(Debug, Clone, Deserialize)]
 pub struct FetchModelsInput {
     pub base_url: String,
+    #[serde(default)]
+    pub use_magpie: bool,
     pub new_api_key: ApiKeyDraft,
     pub clear_key: bool,
     pub timeout_seconds: String,
@@ -270,6 +276,7 @@ fn config_view_from_map(obj: &Map<String, Value>) -> ConfigView {
     let font = read_string(obj, "font").unwrap_or_default();
     ConfigView {
         base_url: read_string(obj, "base_url").unwrap_or_default(),
+        use_magpie: obj.get("use_magpie").and_then(Value::as_bool) == Some(true),
         model: read_string(obj, "model").unwrap_or_default(),
         has_encrypted_key,
         font_preset: font_preset(&font),
@@ -293,8 +300,15 @@ pub(crate) fn build_validated_config(
     }
 
     let mut next = base_config.clone();
-    if input.model.trim().is_empty() {
+    // 新游戏可以先安装预译文，稍后在 Magpie 中选择实时翻译模型。
+    if input.model.trim().is_empty() && !input.use_magpie {
         return Err(CoreError::user("请填写模型名称。"));
+    }
+    if input.use_magpie {
+        magpie::validate_base_url(&input.base_url)?;
+        next.insert("use_magpie".into(), Value::Bool(true));
+    } else {
+        next.remove("use_magpie");
     }
     next.insert("model".into(), Value::String(input.model.trim().to_string()));
 
@@ -370,8 +384,12 @@ pub(crate) fn build_validated_config(
 
     let entered_key = input.new_api_key.for_address(&input.base_url)?;
     // 切换至本机托管网关且未填新密钥时，自动清除旧云端密钥，既避免跨端点报错又防止旧密钥残留。
-    let effective_clear_key =
-        input.clear_key || (is_local_gateway_url(&input.base_url, local_port) && entered_key.trim().is_empty());
+    let switched_to_magpie = input.use_magpie
+        && read_string(base_config, "base_url")?.trim_end_matches('/')
+            != input.base_url.trim().trim_end_matches('/');
+    let effective_clear_key = input.clear_key
+        || ((switched_to_magpie || is_local_gateway_url(&input.base_url, local_port))
+            && entered_key.trim().is_empty());
     api::set_api_credentials(&mut next, &input.base_url, entered_key, effective_clear_key)?;
     Ok((root_str, next))
 }
@@ -775,17 +793,23 @@ pub async fn fetch_models(
         let inner = state.inner.lock().map_err(|_| "内部状态锁定失败。")?;
         (inner.config.clone(), inner.catalog.clone())
     };
-    let api_key = resolve_api_key_for_url(
+    let mut api_key = resolve_api_key_for_url(
         &saved_config,
         &normalized_url,
         input.new_api_key.for_address(&normalized_url).map_err(to_err)?,
         input.clear_key,
     )
     .map_err(to_err)?;
+    if input.use_magpie && api_key.is_empty() {
+        api_key = magpie::CLIENT_KEY.to_owned();
+    }
     let timeout: u64 = input.timeout_seconds.trim().parse().unwrap_or(20);
     let url_for_req = normalized_url.clone();
 
     let fetched = run_cancellable(&state, async move {
+        if input.use_magpie {
+            magpie::probe(&url_for_req).await.map_err(to_err)?;
+        }
         core_fetch_models(&url_for_req, &api_key, timeout)
             .await
             .map_err(to_err)
@@ -838,6 +862,9 @@ pub async fn test_api(
         build_validated_config(&loaded_root, &base_cfg, &input, local_port).map_err(to_err)?;
     let started = std::time::Instant::now();
     let translation = run_cancellable(&state, async move {
+        if input.use_magpie && !input.model.trim().is_empty() {
+            magpie::probe(&input.base_url).await.map_err(to_err)?;
+        }
         api::test_connection(&next).await.map_err(to_err)
     })
     .await?;

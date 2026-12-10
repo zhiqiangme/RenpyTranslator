@@ -612,7 +612,7 @@ export function PretranslatePage({
               </Button>
             </div>
 
-            {/* 路径 C（可选）：使用当前已配模型/API 自动离线批翻 */}
+            {/* 使用当前已配置的网关、远程 API 或本机模型批翻。 */}
             <div className="pt-2.5 border-t border-[var(--border)] flex flex-wrap items-center justify-between gap-2.5">
               <div className="flex items-center gap-2 text-[12px] text-[var(--text-secondary)] min-w-0">
                 <Sparkles className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]" />

@@ -25,6 +25,7 @@ import type {
   LocalEngineKind,
   LocalModelPageSnapshot,
   LocalModelSettings,
+  MagpieStatus,
   ModelOption,
   ParamsView,
   ParsePreview,
@@ -38,6 +39,9 @@ import type {
 } from './types';
 
 export const api = {
+  magpieStatus: (address: string) => invoke<MagpieStatus>('magpie_status', { address }),
+  magpieInstallCli: () => invoke<void>('magpie_install_cli'),
+  magpieOpenConfig: () => invoke<void>('magpie_open_config'),
   bootstrap: () => invoke<BootstrapPayload>('bootstrap'),
   windowReady: () => invoke<void>('window_ready'),
   finishWindowClose: () => invoke<CloseWindowResult>('finish_window_close'),
