@@ -513,6 +513,9 @@ export interface ExtractStats {
   rpa_files_scanned: number;
   rpa_rpy_files: number;
   rpyc_files_found: number;
+  compiled_read: number;
+  compiled_failed: number;
+  compiled_texts: number;
   rpyc_only: boolean;
   characters_found: number;
   total_candidates: number;

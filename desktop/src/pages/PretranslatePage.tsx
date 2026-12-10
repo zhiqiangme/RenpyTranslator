@@ -361,21 +361,21 @@ export function PretranslatePage({
         </div>
 
         <Hint className="mt-3">
-          支持直接只读解析游戏目录中的 <code className="font-mono">.rpy</code> 与标准{' '}
-          <code className="font-mono">.rpa</code>（RPA-3.0）封包，自动识别角色说话人并排除已有译文，绝不修改原游戏任何文件。
+          支持只读解析 <code className="font-mono">.rpy</code> 源码、<code className="font-mono">.rpyc</code> 编译语句以及
+          <code className="font-mono">.rpa</code>（标准 RPA-3.0 或已声明索引格式）封包，自动识别角色说话人并排除已有译文，绝不修改原游戏任何文件。
         </Hint>
 
         {session?.exists && (
           <div className="mt-4 pt-4 border-t border-[var(--border)] space-y-3">
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
               <div className="rounded-lg bg-[var(--surface-sunken)] border border-[var(--border)] px-3 py-2.5">
-                <div className="text-[11.5px] text-[var(--text-muted)]">扫描源码</div>
+                <div className="text-[11.5px] text-[var(--text-muted)]">已读取脚本</div>
                 <div className="mt-1 text-[15px] font-semibold text-[var(--text-primary)] tabular-nums">
-                  {session.stats.disk_rpy_files + session.stats.rpa_rpy_files}
-                  <span className="ml-1 text-[12px] font-normal text-[var(--text-secondary)]">个 .rpy</span>
+                  {session.stats.disk_rpy_files + session.stats.rpa_rpy_files + session.stats.compiled_read}
+                  <span className="ml-1 text-[12px] font-normal text-[var(--text-secondary)]">个</span>
                 </div>
                 <div className="mt-0.5 text-[11px] text-[var(--text-muted)] tabular-nums">
-                  磁盘 {session.stats.disk_rpy_files} · RPA {session.stats.rpa_rpy_files}
+                  源码 {session.stats.disk_rpy_files + session.stats.rpa_rpy_files} · 编译 {session.stats.compiled_read} · 读取失败 {session.stats.compiled_failed}
                 </div>
               </div>
 
@@ -448,10 +448,10 @@ export function PretranslatePage({
                   <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5 text-[var(--warning)]" />
                   <div className="space-y-1 text-[12.5px]">
                     <div className="font-semibold text-[var(--text-primary)]">
-                      该游戏仅包含已编译的 .rpyc 字节码（共 {session.stats.rpyc_files_found} 个），未找到明文 .rpy 源码
+                      本次没有可读取的脚本，发现 {session.stats.rpyc_files_found} 个编译文件
                     </div>
                     <p className="text-[var(--text-secondary)] leading-relaxed">
-                      本软件保持零 Python 依赖，不直接反编译字节码。您可以通过以下两种方式照常制作高质量预译文：
+                      请查看扫描警告。仍可从已有缓存或外部文件导入原文。
                     </p>
                   </div>
                 </div>

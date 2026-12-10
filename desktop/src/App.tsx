@@ -2091,7 +2091,7 @@ export function App() {
       setPretranslateImportText('');
       await refreshPretranslateChunkDetail(loadedRoot, 0, session);
       const msg = session.stats.rpyc_only
-        ? `扫描完成：仅检测到 ${session.stats.rpyc_files_found} 个 .rpyc 字节码，未找到明文 .rpy 源码。`
+        ? `扫描完成：发现 ${session.stats.rpyc_files_found} 个编译文件，未能读取，请查看警告。`
         : `扫描完成：待译 ${session.total_items} 条（已跳过已译 ${session.stats.skipped_existing} 条），共分 ${session.chunks.length} 片。`;
       appendLog(msg, session.stats.rpyc_only ? 'info' : 'success');
       pushToast(msg, session.stats.rpyc_only ? 'warning' : 'success');
