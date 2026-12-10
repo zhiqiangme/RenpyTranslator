@@ -6,6 +6,8 @@ from __future__ import print_function
 import argparse
 import codecs
 import io
+import json
+from pathlib import Path
 import os
 import pickle
 import zlib
@@ -41,7 +43,9 @@ def parse_arguments():
     parser = argparse.ArgumentParser(description="提取 Ren'Py RPA-3.0 封包")
     parser.add_argument("archive", help="RPA 封包路径")
     parser.add_argument("output", help="输出目录")
-    parser.add_argument(
+    key_group = parser.add_mutually_exclusive_group()
+    key_group.add_argument("--pack", help="使用 translations/packs.json 中该游戏包声明的归档格式")
+    key_group.add_argument(
         "--xor-key",
         type=int,
         default=None,
@@ -57,12 +61,15 @@ def parse_arguments():
 
 
 def load_index(archive_file):
-    header = archive_file.read(40)
-    if not header.startswith(b"RPA-3.0 "):
-        raise RuntimeError("仅支持 RPA-3.0，实际头部为 %r" % header[:16])
+    header = archive_file.readline(256)
+    fields = header.split()
+    if len(fields) < 3 or fields[0] != b"RPA-3.0" or not header.endswith(b"\n"):
+        raise RuntimeError("不支持的 RPA 文件头")
 
-    index_offset = int(header[8:24], 16)
-    header_key = int(header[25:33], 16)
+    index_offset = int(fields[1], 16)
+    header_key = 0
+    for part in fields[2:]:
+        header_key ^= int(part, 16)
     archive_file.seek(index_offset)
     compressed_index = archive_file.read()
     index = load_pickle(zlib.decompress(compressed_index))
@@ -87,12 +94,24 @@ def safe_target_path(output_directory, archive_name):
     return target_path
 
 
-def extract_archive(archive_path, output_directory, xor_key, suffixes):
+def pack_layouts(pack):
+    if not pack:
+        return {}
+    manifest = Path(__file__).resolve().parents[1] / "translations/packs.json"
+    packs = json.loads(manifest.read_text(encoding="utf-8"))["packs"]
+    profile = next((p for p in packs if p["id"] == pack), None)
+    if profile is None:
+        raise ValueError("找不到内置包 %s" % pack)
+    return {p["header_xor"]: p["index_xor"]
+            for p in profile.get("extraction", {}).get("archive_layouts", [])}
+
+
+def extract_archive(archive_path, output_directory, xor_key, suffixes, layouts=None):
     extracted_count = 0
     extracted_bytes = 0
     with open(archive_path, "rb") as archive_file:
         index, header_key = load_index(archive_file)
-        effective_key = header_key if xor_key is None else xor_key
+        effective_key = (layouts or {}).get(header_key, header_key) if xor_key is None else xor_key
 
         for archive_name in sorted(index):
             if suffixes and not any(
@@ -142,6 +161,7 @@ def main():
         arguments.output,
         arguments.xor_key,
         arguments.suffix,
+        pack_layouts(arguments.pack),
     )
 
 
