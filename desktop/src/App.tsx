@@ -1454,10 +1454,10 @@ export function App() {
           tip: usesMagpie && result.loaded.config.model
             ? magpieHosted
               ? '当前由管理器托管 Magpie CLI，关闭窗口将自动收进系统托盘以保持游戏实时翻译；右键托盘图标可完全退出。'
-              : '实时翻译需要保持 Magpie 网关运行。使用 Magpie 桌面版时可直接关闭管理器；若由管理器拉起 CLI，关闭窗口会自动收进系统托盘。'
+              : '实时翻译需要保持 Magpie 网关运行；由管理器拉起 CLI 后，关闭窗口会自动收进系统托盘。'
             : usesLocal
             ? '当前游戏使用本机模型翻译，玩游戏时请保持本管理器在系统托盘运行（退出游戏后将自动释放显存）。'
-            : '游戏运行时无需打开本管理器，它只在安装、升级或修复汉化时使用。',
+            : undefined,
           showNeverAgain: true,
         });
         if (neverAgain) {
