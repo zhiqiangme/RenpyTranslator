@@ -699,6 +699,20 @@ export function App() {
   }, [appendLog, applyConfigToForm, applyLoadedGame, applyThemeClass]);
 
   const closePendingRef = React.useRef(false);
+  const askMagpieExitDecision = async (): Promise<boolean | undefined> => {
+    const action = await api.magpieExitAction();
+    if (action !== 'prompt_orphan') return undefined;
+    const { confirmed } = await showNotice({
+      mode: 'confirm',
+      tone: 'info',
+      title: '关闭 Magpie CLI（无界面版）',
+      body: '请问 Magpie CLI（无界面版）是否正在使用？\n如果没在使用的话，点击「是」来关闭 Magpie CLI。',
+      confirmText: '是',
+      cancelText: '否（保持运行）',
+    });
+    return confirmed;
+  };
+
   const handleCloseRequest = React.useEffectEvent(async () => {
     if (closePendingRef.current) return;
     if (busy || magpieInstalling) {
@@ -711,19 +725,23 @@ export function App() {
     closePendingRef.current = true;
     try {
       // 开启本地模型托管时点关闭直接缩入托盘，不丢失窗口内未保存的编辑态；
-      // 仅在真正退出（未开启本地模型）时提醒未保存更改。
-      if (!localEnabled && anyConfigDirty) {
-        const { confirmed } = await showNotice({
-          mode: 'confirm',
-          tone: 'info',
-          title: '有未保存的配置更改',
-          body: '当前游戏的模型 API 或高级设置尚未保存，确认放弃这些更改并退出管理器？',
-          confirmText: '放弃并退出',
-          cancelText: '继续编辑',
-        });
-        if (!confirmed) return;
+      // 仅在真正退出（未开启本地模型）时提醒未保存更改与遗留 Magpie CLI。
+      let stopMagpieCli: boolean | undefined;
+      if (!localEnabled) {
+        if (anyConfigDirty) {
+          const { confirmed } = await showNotice({
+            mode: 'confirm',
+            tone: 'info',
+            title: '有未保存的配置更改',
+            body: '当前游戏的模型 API 或高级设置尚未保存，确认放弃这些更改并退出管理器？',
+            confirmText: '放弃并退出',
+            cancelText: '继续编辑',
+          });
+          if (!confirmed) return;
+        }
+        stopMagpieCli = await askMagpieExitDecision();
       }
-      const res = await api.finishWindowClose();
+      const res = await api.finishWindowClose(stopMagpieCli);
       if (res.minimized_to_tray) {
         if (res.show_tray_hint) {
           setLocalSnapshot((prev) =>
@@ -743,10 +761,30 @@ export function App() {
     }
   });
 
+  const handleTrayExitRequest = React.useEffectEvent(async () => {
+    if (closePendingRef.current) return;
+    if (busy || magpieInstalling) {
+      pushToast(CLOSE_BLOCKED_MESSAGE, 'warning');
+      return;
+    }
+    if (modal) return;
+
+    closePendingRef.current = true;
+    try {
+      const stopMagpieCli = await askMagpieExitDecision();
+      await api.localExitApp(stopMagpieCli);
+    } catch (err) {
+      pushToast(`退出管理器失败：${errorMessage(err)}`, 'error');
+    } finally {
+      closePendingRef.current = false;
+    }
+  });
+
   React.useEffect(() => {
     const win = getCurrentWindow();
     let disposed = false;
     let unlisten: (() => void) | undefined;
+    let unlistenTrayExit: (() => void) | undefined;
     win
       .onCloseRequested((event) => {
         // 阻止 Tauri 前端自动销毁窗口，最终关闭由 Rust 再检查一次任务状态。
@@ -759,9 +797,19 @@ export function App() {
       })
       .catch(() => {});
 
+    listen('request-app-exit', () => {
+      if (!disposed) void handleTrayExitRequest();
+    })
+      .then((fn) => {
+        if (disposed) fn();
+        else unlistenTrayExit = fn;
+      })
+      .catch(() => {});
+
     return () => {
       disposed = true;
       unlisten?.();
+      unlistenTrayExit?.();
     };
   }, []);
 
@@ -2478,7 +2526,16 @@ export function App() {
         {/* 右侧 DSH 风格左上圆角独立工作区；scroll-pb-20 防止高级页粘性底栏遮挡 Tab 聚焦控件 */}
         <main className="flex-1 min-w-0 bg-[var(--canvas)] rounded-tl-xl border-t border-l border-[var(--border)] overflow-y-auto scroll-pb-20">
           {activePage === 'magpie' ? (
-            <MagpiePage paused={modal !== null} onBack={() => setActivePage('api')} />
+            <MagpiePage
+              paused={modal !== null}
+              baseUrl={baseUrl}
+              installing={magpieInstalling}
+              installProgress={magpieInstallProgress}
+              installMessage={magpieInstallMessage}
+              probeToken={magpieProbeToken}
+              onInstallCli={handleInstallMagpieCli}
+              onBack={() => setActivePage('api')}
+            />
           ) : activePage === 'advanced' ? (
             <AdvancedPage
               busy={busy}

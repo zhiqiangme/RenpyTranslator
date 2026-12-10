@@ -24,6 +24,7 @@ import type {
   LocalEngineKind,
   LocalModelPageSnapshot,
   LocalModelSettings,
+  MagpieExitAction,
   MagpieStatus,
   ParamsView,
   ParsePreview,
@@ -44,9 +45,13 @@ export const api = {
   magpieShowEmbed: (bounds: { x: number; y: number; width: number; height: number }) =>
     invoke<void>('magpie_show_embed', { bounds }),
   magpieHideEmbed: () => invoke<void>('magpie_hide_embed'),
+  magpieExitAction: () => invoke<MagpieExitAction>('magpie_exit_action'),
   bootstrap: () => invoke<BootstrapPayload>('bootstrap'),
   windowReady: () => invoke<void>('window_ready'),
-  finishWindowClose: () => invoke<CloseWindowResult>('finish_window_close'),
+  finishWindowClose: (stopMagpieCli?: boolean) =>
+    invoke<CloseWindowResult>('finish_window_close', {
+      stopMagpieCli: stopMagpieCli ?? null,
+    }),
   setThemeMode: (mode: ThemeMode) => invoke<ThemeState>('set_theme_mode', { mode }),
   refreshSystemTheme: () => invoke<ThemeState>('refresh_system_theme'),
   setInstallSuccessNotice: (enabled: boolean) =>
@@ -128,7 +133,10 @@ export const api = {
   localTestTranslation: () => invoke<ApiTestResult>('local_test_translation'),
   localClearLogs: () => invoke<LocalModelPageSnapshot>('local_clear_logs'),
   localOpenDir: (kind: 'models' | 'runtime') => invoke<void>('local_open_dir', { kind }),
-  localExitApp: () => invoke<void>('local_exit_app'),
+  localExitApp: (stopMagpieCli?: boolean) =>
+    invoke<void>('local_exit_app', {
+      stopMagpieCli: stopMagpieCli ?? null,
+    }),
 
   pretranslateGetSession: (root: string) =>
     invoke<PretranslateSessionView>('pretranslate_get_session', { root }),

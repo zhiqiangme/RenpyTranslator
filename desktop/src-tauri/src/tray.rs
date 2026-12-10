@@ -5,9 +5,10 @@ use std::sync::atomic::Ordering;
 use renpy_translator_core::local_model::gateway::{LocalModelManager, LocalRuntimeSnapshot};
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-use tauri::{AppHandle, Manager};
+use tauri::{AppHandle, Emitter, Manager};
 
 use crate::commands::AppState;
+use crate::magpie_embed::{MagpieEmbed, MagpieExitAction};
 
 pub const TRAY_ID: &str = "renpy-local-model-tray";
 
@@ -109,6 +110,13 @@ pub fn handle_menu_event(app_handle: &AppHandle, event_id: &str) {
                 show_main_window(app_handle);
                 return;
             }
+            let embed = app_handle.state::<MagpieEmbed>();
+            if embed.exit_action() == MagpieExitAction::PromptOrphan {
+                show_main_window(app_handle);
+                let _ = app_handle.emit("request-app-exit", ());
+                return;
+            }
+            embed.shutdown_on_exit(&state.paths.home, None);
             mgr.shutdown_sync();
             remove_tray(app_handle);
             app_handle.exit(0);

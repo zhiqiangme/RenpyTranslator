@@ -42,6 +42,8 @@ export interface MagpieInstallProgress {
   percent: number | null;
 }
 
+export type MagpieExitAction = 'none' | 'auto_stop' | 'prompt_orphan';
+
 export type ThemeMode = 'system' | 'light' | 'dark';
 
 export type BusyTask =

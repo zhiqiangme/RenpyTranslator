@@ -39,6 +39,7 @@ use serde_json::{Map, Value};
 use tauri::{AppHandle, Emitter, State, Window};
 
 use crate::local_commands::{LocalModelPageSnapshot, build_local_snapshot};
+use crate::magpie_embed::MagpieEmbed;
 use crate::{tray, window_chrome};
 
 pub const CANCELLED_ERR_MSG: &str = "已取消当前网络请求。";
@@ -444,6 +445,8 @@ pub async fn finish_window_close(
     app: AppHandle,
     window: Window,
     state: State<'_, AppState>,
+    embed: State<'_, MagpieEmbed>,
+    stop_magpie_cli: Option<bool>,
 ) -> Result<CloseWindowResult, String> {
     if state.busy.load(Ordering::SeqCst) {
         return Ok(CloseWindowResult {
@@ -474,7 +477,8 @@ pub async fn finish_window_close(
         });
     }
 
-    // 未开启本地模型时点击关闭直接彻底退出。
+    // 未开启本地模型时点击关闭直接彻底退出，按归属策略清理 Magpie CLI。
+    embed.shutdown_on_exit(&state.paths.home, stop_magpie_cli);
     state.local_manager.shutdown_sync();
     tray::remove_tray(&app);
     window.destroy().map_err(|e| e.to_string())?;
@@ -1031,7 +1035,11 @@ pub async fn check_update(state: State<'_, AppState>) -> Result<ReleaseInfo, Str
 }
 
 #[tauri::command]
-pub async fn apply_update(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
+pub async fn apply_update(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    embed: State<'_, MagpieEmbed>,
+) -> Result<(), String> {
     let release = {
         let inner = state.inner.lock().map_err(|_| "内部状态锁定失败。")?;
         inner.latest_release.clone()
@@ -1046,7 +1054,8 @@ pub async fn apply_update(app: AppHandle, state: State<'_, AppState>) -> Result<
     .map_err(to_err)?;
 
     state.busy.store(false, Ordering::SeqCst);
-    // 更新前彻底关闭本地模型子进程与托盘，避免更新器等待退出或文件占用。
+    // 更新前彻底关闭托管的 Magpie CLI、本地模型子进程与托盘，避免更新器等待退出或文件占用。
+    embed.shutdown_on_exit(&state.paths.home, None);
     state.local_manager.shutdown_sync();
     tray::remove_tray(&app);
     app.exit(0);

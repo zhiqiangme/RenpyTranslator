@@ -130,12 +130,14 @@ fn main() {
 
     let startup_local_settings = local_settings;
     let startup_local_manager = Arc::clone(&local_manager);
+    let magpie_embed = magpie_embed::MagpieEmbed::default();
+    magpie_embed.init_on_startup(&state.paths.home);
 
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .manage(state)
-        .manage(magpie_embed::MagpieEmbed::default())
+        .manage(magpie_embed)
         .on_menu_event(|app_handle, event| {
             tray::handle_menu_event(app_handle, event.id().as_ref());
         })
@@ -205,6 +207,7 @@ fn main() {
             magpie_embed::magpie_prepare_embed,
             magpie_embed::magpie_show_embed,
             magpie_embed::magpie_hide_embed,
+            magpie_embed::magpie_exit_action,
             commands::validate_translations,
             commands::export_cache,
             commands::clear_cache,

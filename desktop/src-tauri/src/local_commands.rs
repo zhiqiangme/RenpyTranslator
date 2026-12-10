@@ -41,6 +41,7 @@ use serde_json::Value;
 use tauri::{AppHandle, Emitter, State};
 
 use crate::commands::{ApiTestResult, AppState};
+use crate::magpie_embed::MagpieEmbed;
 use crate::tray;
 
 static NEXT_LOCAL_DL_ID: AtomicU64 = AtomicU64::new(1);
@@ -1415,10 +1416,16 @@ pub fn local_open_dir(state: State<'_, AppState>, kind: String) -> Result<(), St
 }
 
 #[tauri::command]
-pub fn local_exit_app(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
+pub fn local_exit_app(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    embed: State<'_, MagpieEmbed>,
+    stop_magpie_cli: Option<bool>,
+) -> Result<(), String> {
     if state.busy.load(Ordering::SeqCst) {
         return Err("当前有安装、备份或更新任务正在执行，请等待完成后再退出。".to_string());
     }
+    embed.shutdown_on_exit(&state.paths.home, stop_magpie_cli);
     state.local_manager.shutdown_sync();
     tray::remove_tray(&app);
     app.exit(0);
