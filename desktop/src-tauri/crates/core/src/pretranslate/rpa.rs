@@ -6,6 +6,10 @@ use std::path::Path;
 use flate2::read::ZlibDecoder;
 
 use crate::fs_guard::no_links;
+use crate::packs::ArchiveLayout;
+
+#[path = "rpyc.rs"]
+pub(crate) mod rpyc;
 use crate::{CoreError, CoreResult};
 
 /// 限制索引压缩体积、解压体积、单文件体积与总提取体积，防止恶意或损坏 RPA 耗尽内存。
@@ -53,6 +57,13 @@ enum PickleNode {
     Tuple(Vec<NodeId>),
     Dict(Vec<(NodeId, NodeId)>),
     Global(SafeGlobal),
+    // Compiled-script mode only. Symbols and constructors are inert data, never loaded or called.
+    Symbol(String, String),
+    Object {
+        class: NodeId,
+        args: NodeId,
+        state: Option<NodeId>,
+    },
 }
 
 struct PickleArena {
@@ -306,6 +317,49 @@ fn apply_safe_reduce(
     }
 }
 
+fn read_global(arena: &mut PickleArena, module: &str, name: &str, ast: bool) -> CoreResult<NodeId> {
+    if module.len().saturating_add(name.len()) > 512 {
+        return Err(CoreError::user("Pickle 类型名过长。"));
+    }
+    if ast
+        && (module.starts_with("renpy.")
+            || module == "store"
+            || module.starts_with("store.")
+            || (module == "collections" && matches!(name, "OrderedDict" | "defaultdict"))
+            || (matches!(module, "builtins" | "__builtin__")
+                && matches!(name, "list" | "dict" | "tuple" | "set" | "frozenset")))
+    {
+        arena.alloc(
+            PickleNode::Symbol(module.into(), name.into()),
+            0,
+            module.len() + name.len(),
+        )
+    } else {
+        arena.alloc(PickleNode::Global(resolve_safe_global(module, name)?), 0, 0)
+    }
+}
+
+fn ast_object(arena: &mut PickleArena, class: NodeId, args: NodeId) -> CoreResult<NodeId> {
+    let PickleNode::Symbol(module, name) = arena.get(class) else {
+        return Err(CoreError::user("RPYC 节点类型无效。"));
+    };
+    if !matches!(arena.get(args), PickleNode::Tuple(_)) {
+        return Err(CoreError::user("RPYC 构造参数无效。"));
+    }
+    let obj = match (module.as_str(), name.as_str()) {
+        ("collections", "defaultdict" | "OrderedDict")
+        | ("builtins" | "__builtin__", "dict")
+        | ("renpy.revertable" | "renpy.python", "RevertableDict") => PickleNode::Dict(Vec::new()),
+        ("renpy.revertable" | "renpy.python", "RevertableList") => PickleNode::List(Vec::new()),
+        _ => PickleNode::Object {
+            class,
+            args,
+            state: None,
+        },
+    };
+    arena.alloc(obj, 1, 0)
+}
+
 fn pop_val(stack: &mut Vec<StackItem>, err_msg: &str) -> CoreResult<NodeId> {
     match stack.pop() {
         Some(StackItem::Val(id)) => Ok(id),
@@ -473,6 +527,10 @@ fn decode_pickle_quoted_bytes(raw: &[u8]) -> Vec<u8> {
 /// - DUP/PUT/GET 仅复制索引，消除指数级内存炸弹并完整保留可变容器别名语义
 /// - 显式限制操作数、栈深、嵌套深度、节点数与总字节分配预算，消除递归栈溢出
 fn load_safe_pickle(data: &[u8]) -> CoreResult<(PickleArena, NodeId)> {
+    parse_pickle(data, false)
+}
+
+fn parse_pickle(data: &[u8], ast: bool) -> CoreResult<(PickleArena, NodeId)> {
     let mut reader = PickleReader::new(data);
     let mut arena = PickleArena::new();
     let mut stack: Vec<StackItem> = Vec::with_capacity(64);
@@ -928,28 +986,72 @@ fn load_safe_pickle(data: &[u8]) -> CoreResult<(PickleArena, NodeId)> {
                     .map_err(|_| CoreError::user("RPA 索引 GLOBAL 模块名无效。"))?;
                 let name = std::str::from_utf8(reader.read_line()?)
                     .map_err(|_| CoreError::user("RPA 索引 GLOBAL 符号名无效。"))?;
-                let safe = resolve_safe_global(module.trim(), name.trim())?;
-                let id = arena.alloc(PickleNode::Global(safe), 0, 0)?;
+                let id = read_global(&mut arena, module.trim(), name.trim(), ast)?;
                 stack.push(StackItem::Val(id));
             }
             // STACK_GLOBAL
             0x93 => {
                 let name_id = pop_val(&mut stack, "RPA 索引 STACK_GLOBAL 符号名无效。")?;
                 let module_id = pop_val(&mut stack, "RPA 索引 STACK_GLOBAL 模块名无效。")?;
-                let name = arena
-                    .as_string_lossy(name_id)
-                    .ok_or_else(|| CoreError::user("RPA 索引 STACK_GLOBAL 符号名无效。"))?;
-                let module = arena
-                    .as_string_lossy(module_id)
-                    .ok_or_else(|| CoreError::user("RPA 索引 STACK_GLOBAL 模块名无效。"))?;
-                let safe = resolve_safe_global(module.trim(), name.trim())?;
-                let id = arena.alloc(PickleNode::Global(safe), 0, 0)?;
+                // Symbol references may point at arbitrary memoized strings. Bound both names before copying.
+                let part = |id| match arena.get(id) {
+                    PickleNode::Str(s) if s.len() <= 512 => Some(s.as_str()),
+                    PickleNode::Bytes(b) if b.len() <= 512 => std::str::from_utf8(b).ok(),
+                    _ => None,
+                };
+                let name = part(name_id).ok_or_else(|| CoreError::user("Pickle 符号名无效。"))?.trim().to_owned();
+                let module = part(module_id).ok_or_else(|| CoreError::user("Pickle 模块名无效。"))?.trim().to_owned();
+                let id = read_global(&mut arena, &module, &name, ast)?;
                 stack.push(StackItem::Val(id));
+            }
+            0x81 if ast => {
+                let args = pop_val(&mut stack, "RPYC 缺少构造参数。")?;
+                let class = pop_val(&mut stack, "RPYC 缺少节点类型。")?;
+                let id = ast_object(&mut arena, class, args)?;
+                stack.push(StackItem::Val(id));
+            }
+            b'b' if ast => {
+                let state_id = pop_val(&mut stack, "RPYC 缺少状态。")?;
+                let Some(&StackItem::Val(id)) = stack.last() else {
+                    return Err(CoreError::user("RPYC 缺少状态节点。"));
+                };
+                match arena.get_mut(id) {
+                    PickleNode::Object { state, .. } => *state = Some(state_id),
+                    PickleNode::Dict(_) | PickleNode::List(_) => {}
+                    _ => return Err(CoreError::user("RPYC 状态目标无效。")),
+                }
+            }
+            // Sets are never invoked, only traversed as data.
+            0x8f if ast => {
+                let id = arena.alloc(PickleNode::List(Vec::new()), 1, 0)?;
+                stack.push(StackItem::Val(id));
+            }
+            0x90 | 0x91 if ast => {
+                let items = pop_to_mark(&mut stack)?;
+                let size = items.len() * std::mem::size_of::<NodeId>();
+                if op == 0x91 {
+                    let id = arena.alloc(PickleNode::Tuple(items), 1, size)?;
+                    stack.push(StackItem::Val(id));
+                } else {
+                    let Some(&StackItem::Val(id)) = stack.last() else {
+                        return Err(CoreError::user("RPYC 集合目标无效。"));
+                    };
+                    arena.charge_bytes(size)?;
+                    let PickleNode::List(list) = arena.get_mut(id) else {
+                        return Err(CoreError::user("RPYC 集合无效。"));
+                    };
+                    list.extend(items);
+                }
             }
             // REDUCE
             b'R' => {
                 let args_id = pop_val(&mut stack, "RPA 索引 REDUCE 缺少参数。")?;
                 let func_id = pop_val(&mut stack, "RPA 索引 REDUCE 缺少函数。")?;
+                if ast && matches!(arena.get(func_id), PickleNode::Symbol(..)) {
+                    let id = ast_object(&mut arena, func_id, args_id)?;
+                    stack.push(StackItem::Val(id));
+                    continue;
+                }
                 let &PickleNode::Global(func) = arena.get(func_id) else {
                     return Err(CoreError::user("RPA 索引 REDUCE 目标不受允许。"));
                 };
@@ -1169,6 +1271,20 @@ pub fn list_rpa_entry_names(archive_path: &Path) -> CoreResult<Vec<String>> {
 
 /// 只读扫描 RPA-3.0 封包中的 `.rpy` 文本并统计 `.rpyc` 数量；不向磁盘写入任何文件。
 pub fn read_rpa_scripts(archive_path: &Path) -> CoreResult<RpaScanResult> {
+    read_rpa_scripts_with_layout(archive_path, &[])
+}
+
+fn segment_key(header: u64, layouts: &[ArchiveLayout]) -> u64 {
+    layouts
+        .iter()
+        .find(|layout| u64::from(layout.header_xor) == header)
+        .map_or(header, |layout| u64::from(layout.index_xor))
+}
+
+pub fn read_rpa_scripts_with_layout(
+    archive_path: &Path,
+    layouts: &[ArchiveLayout],
+) -> CoreResult<RpaScanResult> {
     let ParsedRpaIndex {
         mut file,
         file_len,
@@ -1180,6 +1296,7 @@ pub fn read_rpa_scripts(archive_path: &Path) -> CoreResult<RpaScanResult> {
         return Err(CoreError::user("RPA-3.0 索引根节点不是字典。"));
     };
 
+    let header_key = segment_key(header_key, layouts);
     let mut result = RpaScanResult::default();
     let mut total_extracted_bytes = 0usize;
 
@@ -1202,7 +1319,7 @@ pub fn read_rpa_scripts(archive_path: &Path) -> CoreResult<RpaScanResult> {
         }
 
         if lower.ends_with(".rpyc") {
-            result.compiled_scripts.push(lower.trim_end_matches(".rpyc").to_string() + ".rpy");
+            result.compiled_scripts.push(rel_path);
             result.rpyc_count += 1;
             continue;
         }
@@ -1229,4 +1346,50 @@ pub fn read_rpa_scripts(archive_path: &Path) -> CoreResult<RpaScanResult> {
         .rpy_files
         .sort_by(|a, b| a.relative_path.cmp(&b.relative_path));
     Ok(result)
+}
+
+/// Read only winning bytecode entries, retaining the same segment bounds as plaintext.
+pub(crate) fn visit_compiled(
+    archive: &Path,
+    layouts: &[ArchiveLayout],
+    wanted: &std::collections::HashSet<String>,
+    mut visit: impl FnMut(String, CoreResult<Vec<u8>>),
+) -> CoreResult<()> {
+    let ParsedRpaIndex {
+        mut file,
+        file_len,
+        header_key,
+        arena,
+        root_id,
+    } = open_rpa_index(archive)?;
+    let key = segment_key(header_key, layouts);
+    let PickleNode::Dict(entries) = arena.get(root_id) else {
+        return Err(CoreError::user("RPA 索引无效。"));
+    };
+    let mut budget = MAX_TOTAL_RPY_BYTES;
+    for &(path, segs) in entries {
+        let Some(raw) = arena.as_string_lossy(path) else {
+            continue;
+        };
+        let Ok(rel) = normalize_archive_rel_path(&raw) else {
+            continue;
+        };
+        if !wanted.contains(&rel.to_ascii_lowercase()) {
+            continue;
+        }
+        let bytes = read_segments(
+            &mut file,
+            file_len,
+            key,
+            &arena,
+            segs,
+            &rel,
+            MAX_SINGLE_RPY_BYTES.min(budget),
+        );
+        if let Ok(ref data) = bytes {
+            budget -= data.len();
+        }
+        visit(rel, bytes);
+    }
+    Ok(())
 }

@@ -27,6 +27,7 @@
         ]
       },
       "extraction": {
+        "archive_layouts": [ { "header_xor": 1179992907, "index_xor": 1863002351 } ],
         "text_lists": [
           "details_info",
           "success_msg"

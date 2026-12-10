@@ -2053,6 +2053,186 @@ label start:
 }
 
 #[test]
+fn rpa_segment_encoding_is_profile_scoped_and_header_gated() {
+    use renpy_translator_core::packs::ArchiveLayout;
+    use renpy_translator_core::pretranslate::rpa::read_rpa_scripts_with_layout;
+    let folder = TempDirGuard::new("archive-layout");
+    let file = folder.path().join("renamed.rpa");
+    let body = b"label start:\n    \"A fixture line.\"\n";
+    let mut data = build_test_rpa3(&[("story.rpy", b"", body)], 0x79ab_cdef);
+    data[25..33].copy_from_slice(b"01234567");
+    fs::write(&file, &data).unwrap();
+    assert!(read_rpa_scripts_with_layout(&file, &[]).is_err());
+    let layout = ArchiveLayout {
+        header_xor: 0x0123_4567,
+        index_xor: 0x79ab_cdef,
+    };
+    assert_eq!(
+        read_rpa_scripts_with_layout(&file, std::slice::from_ref(&layout))
+            .unwrap()
+            .rpy_files[0]
+            .content
+            .as_bytes(),
+        body
+    );
+    data[25..33].copy_from_slice(b"79abcdef");
+    fs::write(&file, data).unwrap();
+    assert!(read_rpa_scripts_with_layout(&file, &[layout]).is_ok());
+}
+
+#[test]
+fn compiled_statement_trees_loose_archived_and_patch_order() {
+    use flate2::{Compression, write::ZlibEncoder};
+    use renpy_translator_core::pretranslate::extractor::extract_game_queue;
+    use std::io::Write;
+
+    // Synthetic protocol-2 statement tree. No Python installation or proprietary game assets required.
+    fn string(s: &str) -> Vec<u8> {
+        [
+            b"X".as_slice(),
+            &(s.len() as u32).to_le_bytes(),
+            s.as_bytes(),
+        ]
+        .concat()
+    }
+    fn list(nodes: &[Vec<u8>]) -> Vec<u8> {
+        [b"](".as_slice(), &nodes.concat(), b"e"].concat()
+    }
+    fn obj(module: &str, class: &str, fields: &[(&str, Vec<u8>)]) -> Vec<u8> {
+        let mut p = format!("c{module}\n{class}\n").into_bytes();
+        p.extend_from_slice(b")\x81}(");
+        for (n, v) in fields {
+            p.extend(string(n));
+            p.extend(v);
+        }
+        p.extend_from_slice(b"ub");
+        p
+    }
+    fn compiled(line: &str, rpc2: bool) -> Vec<u8> {
+        let say = |s: &str| {
+            obj(
+                "renpy.ast",
+                "Say",
+                &[
+                    ("who", string("alice")),
+                    ("what", string(s)),
+                    ("linenumber", vec![b'K', 42]),
+                ],
+            )
+        };
+        let menu = obj(
+            "renpy.ast",
+            "Menu",
+            &[(
+                "items",
+                list(&[[string("Open the door."), b"NN\x87".to_vec()].concat()]),
+            )],
+        );
+        let screen = obj(
+            "renpy.sl2.slast",
+            "SLDisplayable",
+            &[
+                ("name", string("text")),
+                ("positional", list(&[string("message_text")])),
+            ],
+        );
+        let trans = obj(
+            "renpy.ast",
+            "Translate",
+            &[
+                ("language", string("fr")),
+                ("block", list(&[say("Translated branch must stay hidden.")])),
+            ],
+        );
+        let block = list(&[say(line), menu, trans, screen]);
+        let label = obj(
+            "renpy.ast",
+            "Label",
+            &[
+                ("_name", string("chapter")),
+                ("block", block),
+                ("private", string("Internal debug message.")),
+            ],
+        );
+        let raw = [b"\x80\x02}".to_vec(), list(&[label]), b"\x86.".to_vec()].concat();
+        let mut z = ZlibEncoder::new(Vec::new(), Compression::default());
+        z.write_all(&raw).unwrap();
+        let body = z.finish().unwrap();
+        if !rpc2 {
+            return body;
+        }
+        // Slot 1 is not necessarily the first table entry.
+        let mut r = b"RENPY RPC2".to_vec();
+        for n in [2, 46, 1, 1, 47, body.len() as u32, 0, 0, 0] {
+            r.extend(n.to_le_bytes());
+        }
+        r.push(0);
+        r.extend(body);
+        r
+    }
+    let tmp = TempDirGuard::new("compiled-text");
+    let game = tmp.path().join("game");
+    fs::create_dir_all(game.join("sub")).unwrap();
+    fs::create_dir(tmp.path().join("renpy")).unwrap();
+    fs::write(
+        game.join("sub/dialogue.RPYC"),
+        compiled("Let's find Alice.", true),
+    )
+    .unwrap();
+    fs::write(game.join("defs.rpy"),"define alice = Character(\"Alice\")\ninit python:\n    message_text = u\"\"\"Visible message\\nSecond line.\"\"\"\n    private = \"Must stay hidden.\"\n").unwrap();
+    fs::write(
+        game.join("base.rpa"),
+        build_test_rpa3(&[("patch.rpy", b"", b"\"Obsolete source\"")], 0),
+    )
+    .unwrap();
+    fs::write(
+        game.join("patch.rpa"),
+        build_test_rpa3(
+            &[
+                ("patch.rpyc", b"", &compiled("New patch text.", false)),
+                ("sub/dialogue.rpy", b"", b"\"Shadowed archive line.\""),
+            ],
+            0,
+        ),
+    )
+    .unwrap();
+    fs::write(game.join("broken.rpyc"), b"RENPY RPC2").unwrap();
+    let output = extract_game_queue(tmp.path(), true).unwrap();
+    assert_eq!(
+        (output.stats.compiled_read, output.stats.compiled_failed),
+        (2, 1)
+    );
+    let find = |s: &str| output.items.iter().find(|r| r.source == s);
+    let line = find("Let's find Alice.").unwrap();
+    assert_eq!(
+        (
+            &line.file,
+            line.line,
+            line.label.as_str(),
+            line.speaker_name.as_str()
+        ),
+        (&"sub/dialogue.RPYC".to_string(), 42, "chapter", "Alice")
+    );
+    assert_eq!(find("Open the door.").unwrap().kind, "menu");
+    for s in ["Visible message\nSecond line.", "New patch text."] {
+        assert!(find(s).is_some(), "{s}");
+    }
+    for s in [
+        "Obsolete source",
+        "Shadowed archive line.",
+        "Must stay hidden.",
+        "Translated branch must stay hidden.",
+        "Internal debug message.",
+    ] {
+        assert!(find(s).is_none(), "{s}");
+    }
+    fs::write(game.join("sub/dialogue.rpy"), "\"Loose replacement.\"").unwrap();
+    let next = extract_game_queue(tmp.path(), true).unwrap();
+    assert_eq!(next.stats.compiled_read, 1);
+    assert!(!next.items.iter().any(|r| r.source == "Let's find Alice."));
+}
+
+#[test]
 fn extract_patched_scripts_and_monologues() {
     use renpy_translator_core::pretranslate::extractor::extract_game_queue;
 

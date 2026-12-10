@@ -81,9 +81,17 @@ pub struct PackDetectRules {
     pub name_phrases: Vec<String>,
 }
 
+/// A pack can declare a nonstandard RPA offset encoding, scoped to its exact header marker.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ArchiveLayout {
+    pub header_xor: u32,
+    pub index_xor: u32,
+}
+
 #[derive(Debug, Default, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(default)]
 pub struct ExtractionRules {
+    pub archive_layouts: Vec<ArchiveLayout>,
     pub text_lists: Vec<String>,
     pub text_screens: Vec<String>,
     pub reaction_prefixes: Vec<String>,

@@ -230,11 +230,91 @@ fn inspect_real_game_read_only() {
         .map(|(p, e)| (p.id, e))
         .unwrap_or(("-".into(), String::new()));
     assert_eq!(pack, expected);
+    if let Ok(reference) = std::env::var("RENPY_TEST_SOURCE_REFERENCE") {
+        let profile = packs::find_bundled_pack(&paths, &expected).unwrap();
+        let mut verified = 0;
+        for file in fs::read_dir(root.join("game"))
+            .unwrap()
+            .flatten()
+            .map(|e| e.path())
+        {
+            if file.extension().and_then(|s| s.to_str()) != Some("rpa") {
+                continue;
+            }
+            let scan = pretranslate::rpa::read_rpa_scripts_with_layout(
+                &file,
+                &profile.extraction.archive_layouts,
+            )
+            .unwrap();
+            if scan.rpy_files.is_empty() {
+                continue;
+            }
+            println!(
+                "{}: {} plaintext scripts",
+                file.file_name().unwrap().to_string_lossy(),
+                scan.rpy_files.len()
+            );
+            for script in scan.rpy_files {
+                let original =
+                    fs::read_to_string(PathBuf::from(&reference).join(&script.relative_path))
+                        .unwrap();
+                assert!(
+                    script.content == original.trim_start_matches('\u{feff}'),
+                    "{}",
+                    script.relative_path
+                );
+                verified += 1;
+            }
+        }
+        assert_eq!(
+            verified,
+            std::env::var("RENPY_TEST_REFERENCE_COUNT")
+                .unwrap()
+                .parse::<usize>()
+                .unwrap()
+        );
+    }
     let title = pretranslate::extract_game_display_name(&root);
     if expected != "-" {
         assert!(packs::display_title(&root).is_some());
     }
     let queue = pretranslate::extractor::extract_game_queue(&root, true).unwrap();
+    if let Ok(min) = std::env::var("RENPY_TEST_MIN_SOURCES") {
+        assert!(queue.items.len() >= min.parse::<usize>().unwrap());
+        assert!(
+            queue.stats.warnings.is_empty(),
+            "{:?}",
+            queue.stats.warnings
+        );
+    }
+    if let Ok(n) = std::env::var("RENPY_TEST_COMPILED") {
+        assert_eq!(queue.stats.compiled_read, n.parse::<usize>().unwrap());
+    }
+    // Optional local comparison with a separate extractor. Export only source fingerprints, never game text.
+    if let Ok(path) = std::env::var("RENPY_TEST_FINGERPRINTS") {
+        use sha2::{Digest, Sha256};
+        let rows: Vec<_> = queue
+            .items
+            .iter()
+            .map(|q| {
+                (
+                    hex::encode(Sha256::digest(q.source.as_bytes())),
+                    &q.file,
+                    q.line,
+                    &q.kind,
+                )
+            })
+            .collect();
+        fs::write(path, serde_json::to_vec(&rows).unwrap()).unwrap();
+    }
+    println!(
+        "plain disk={}, archive={}, compiled_read={}, compiled_failed={}, compiled_texts={}",
+        queue.stats.disk_rpy_files,
+        queue.stats.rpa_rpy_files,
+        queue.stats.compiled_read,
+        queue.stats.compiled_failed,
+        queue.stats.compiled_texts
+    );
     println!(
         "{title} | {pack} | {evidence} | {} sources | {}",
         queue.items.len(),

@@ -10,7 +10,7 @@ use serde_json::Value;
 
 use crate::config::{game_data_dir, validate_game_root};
 use crate::fs_guard::no_links;
-use crate::pretranslate::rpa::read_rpa_scripts;
+use crate::pretranslate::rpa::{read_rpa_scripts_with_layout, rpyc, visit_compiled};
 use crate::{CoreError, CoreResult};
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -28,6 +28,12 @@ pub struct QueueItem {
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct ExtractStats {
+    #[serde(default)]
+    pub compiled_read: usize,
+    #[serde(default)]
+    pub compiled_failed: usize,
+    #[serde(default)]
+    pub compiled_texts: usize,
     pub disk_rpy_files: usize,
     pub rpa_files_scanned: usize,
     pub rpa_rpy_files: usize,
@@ -51,6 +57,7 @@ struct ScriptSource {
     rel_path: String,
     file_name: String,
     content: String,
+    compiled: Option<rpyc::TextTree>,
 }
 
 struct Patterns {
@@ -501,7 +508,7 @@ fn walk_game_dir(
                     rpa_files.push(path);
                 }
                 Some("rpyc") => {
-                    rpyc_count.push(rel_lower.trim_end_matches(".rpyc").to_string() + ".rpy");
+                    rpyc_count.push(rel_str);
                 }
                 _ => {}
             }
@@ -637,6 +644,7 @@ pub(crate) fn extract_game_queue_with_paths(
         scripts_by_rel.insert(
             rel.to_ascii_lowercase(),
             ScriptSource {
+                compiled: None,
                 rel_path: rel,
                 file_name,
                 content,
@@ -644,19 +652,28 @@ pub(crate) fn extract_game_queue_with_paths(
         );
     }
 
+    // Select a single winner per script stem. Loose files override archives; within one
+    // layer, prefer source. A higher-priority patch can also contain compiled-only scripts.
+    let mut compiled_by_stem = HashMap::<String, (String, Option<PathBuf>)>::new();
+    for rel in disk_rpyc_count {
+        let stem = rel[..rel.len() - 1].to_ascii_lowercase();
+        if !scripts_by_rel.contains_key(&stem) {
+            compiled_by_stem.insert(stem, (rel, None));
+        }
+    }
     for rpa_path in &rpa_paths {
         stats.rpa_files_scanned += 1;
         let rpa_name = rpa_path
             .file_name()
             .and_then(|s| s.to_str())
             .unwrap_or("archive.rpa");
-        match read_rpa_scripts(rpa_path) {
+        match read_rpa_scripts_with_layout(rpa_path, &rules.archive_layouts) {
             Ok(scan) => {
                 stats.rpyc_files_found += scan.rpyc_count;
-                disk_rpyc_count.extend(scan.compiled_scripts);
+
                 for script in scan.rpy_files {
                     let key = script.relative_path.to_ascii_lowercase();
-                    if scripts_by_rel.contains_key(&key) {
+                    if scripts_by_rel.contains_key(&key) || compiled_by_stem.contains_key(&key) {
                         continue;
                     }
                     let file_name = Path::new(&script.relative_path)
@@ -668,11 +685,20 @@ pub(crate) fn extract_game_queue_with_paths(
                     scripts_by_rel.insert(
                         key,
                         ScriptSource {
+                            compiled: None,
                             rel_path: script.relative_path,
                             file_name,
                             content: script.content,
                         },
                     );
+                }
+                for rel in scan.compiled_scripts {
+                    let stem = rel[..rel.len() - 1].to_ascii_lowercase();
+                    if !scripts_by_rel.contains_key(&stem) {
+                        compiled_by_stem
+                            .entry(stem)
+                            .or_insert_with(|| (rel, Some(rpa_path.clone())));
+                    }
                 }
             }
             Err(err) => {
@@ -684,23 +710,62 @@ pub(crate) fn extract_game_queue_with_paths(
         }
     }
 
-    if !scripts_by_rel.is_empty() {
-        let mut missing: Vec<_> = disk_rpyc_count.into_iter().filter(|n| !scripts_by_rel.contains_key(n)).collect();
-        missing.sort();
-        missing.dedup();
-        if !missing.is_empty() {
-            stats.warnings.push(format!("另有 {} 个脚本仅有编译文件，未提取原文：{}", missing.len(),
-                missing.iter().map(|n| format!("{n}c")).collect::<Vec<_>>().join("、")));
+    let mut archives = std::collections::BTreeMap::<PathBuf, HashSet<String>>::new();
+    let mut read_compiled = |rel: String, bytes: CoreResult<Vec<u8>>| match bytes
+        .and_then(|data| rpyc::decode(&data))
+    {
+        Ok(tree) => {
+            stats.compiled_read += 1;
+            stats.compiled_texts += tree.rows.len();
+            let file_name = rel.rsplit('/').next().unwrap_or(&rel).to_owned();
+            scripts_by_rel.insert(
+                rel[..rel.len() - 1].to_ascii_lowercase(),
+                ScriptSource {
+                    rel_path: rel,
+                    file_name,
+                    content: String::new(),
+                    compiled: Some(tree),
+                },
+            );
+        }
+        Err(e) => {
+            stats.compiled_failed += 1;
+            stats
+                .warnings
+                .push(format!("无法读取编译脚本 {rel}：{}", e.explain()));
+        }
+    };
+    for (_, (rel, archive)) in compiled_by_stem {
+        if let Some(path) = archive {
+            archives
+                .entry(path)
+                .or_default()
+                .insert(rel.to_ascii_lowercase());
+        } else {
+            let path = game_dir.join(&rel);
+            let bytes = (|| {
+                no_links(&path)?;
+                if fs::metadata(&path)?.len() > 16 * 1024 * 1024 {
+                    return Err(CoreError::user("编译文件过大。"));
+                }
+                Ok(fs::read(path)?)
+            })();
+            read_compiled(rel, bytes);
         }
     }
-    if scripts_by_rel.is_empty() && stats.rpyc_files_found > 0 {
-        stats.rpyc_only = true;
-        return Ok(ExtractOutput {
-            items: Vec::new(),
-            stats,
-            detected_characters: Vec::new(),
-        });
+    for (archive, wanted) in archives {
+        if let Err(e) = visit_compiled(
+            &archive,
+            &rules.archive_layouts,
+            &wanted,
+            &mut read_compiled,
+        ) {
+            for rel in wanted {
+                read_compiled(rel, Err(CoreError::user(e.explain())));
+            }
+        }
     }
+    stats.rpyc_only = scripts_by_rel.is_empty() && stats.rpyc_files_found > 0;
 
     let mut existing_sources = HashSet::<String>::new();
     if !include_already_translated {
@@ -718,12 +783,21 @@ pub(crate) fn extract_game_queue_with_paths(
         file_priority(&a.rel_path, &a.file_name, &rules).cmp(&file_priority(&b.rel_path, &b.file_name, &rules))
     });
 
+    // A compiled screen can display a variable assigned by a different (even plaintext) script.
+    let refs: HashSet<_> = scripts
+        .iter()
+        .filter_map(|s| s.compiled.as_ref())
+        .flat_map(|s| s.display_vars.iter().cloned())
+        .collect();
     let p = patterns();
 
     // 第一遍：收集所有 Character(...) / DynamicCharacter / ADVCharacter / NVLCharacter 定义。
     let mut characters: HashMap<String, String> = HashMap::new();
     let mut inherited = HashMap::new();
     for script in &scripts {
+        if let Some(tree) = &script.compiled {
+            characters.extend(tree.characters.clone());
+        }
         for line in script.content.lines() {
             if let Some(caps) = p.character_named.captures(line)
                 && let (Some(var), Some(quoted)) = (caps.name("var"), caps.name("quoted"))
@@ -787,7 +861,49 @@ pub(crate) fn extract_game_queue_with_paths(
     let mut items = Vec::<QueueItem>::new();
     let mut seen_candidates = HashSet::<String>::new();
 
-    for script in &scripts {
+    for script in &mut scripts {
+        let mut tree = script.compiled.take().unwrap_or_default();
+        if !refs.is_empty() && !script.content.is_empty() {
+            let mut links = rpyc::TextTree::default();
+            rpyc::scan_code(&script.content, 1, Some(&refs), &mut links, "");
+            tree.assignments = links.assignments;
+        }
+        for (name, source, line) in tree.assignments {
+            if refs.contains(&name) {
+                tree.rows.push(rpyc::Row {
+                    source,
+                    kind: "ui",
+                    line,
+                    speaker: String::new(),
+                    label: String::new(),
+                });
+            }
+        }
+        tree.rows.sort_by_key(|r| r.line);
+        for row in tree.rows {
+            if !should_keep_source(&row.source) || !seen_candidates.insert(row.source.clone()) {
+                continue;
+            }
+            stats.total_candidates += 1;
+            if existing_sources.contains(&row.source) {
+                stats.skipped_existing += 1;
+                continue;
+            }
+            items.push(QueueItem {
+                index: items.len() + 1,
+                speaker_name: characters
+                    .get(&row.speaker)
+                    .cloned()
+                    .or_else(|| decode_python_string_literal(&row.speaker))
+                    .unwrap_or_default(),
+                source: row.source,
+                kind: row.kind.into(),
+                speaker: row.speaker,
+                file: script.rel_path.clone(),
+                line: row.line,
+                label: row.label,
+            });
+        }
         let mut label = String::new();
         let mut dynamic_list_name = String::new();
         let mut dynamic_list_depth = 0i32;
