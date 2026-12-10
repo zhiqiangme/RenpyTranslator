@@ -34,6 +34,7 @@ import type {
   ScanModelsResult,
   ThemeMode,
   ThemeState,
+  ValidateTranslationsResult,
 } from './types';
 
 export const api = {
@@ -62,8 +63,8 @@ export const api = {
     invoke<DroppedItem>('inspect_dropped_path', { path }),
   validateTranslationDir: (directory: string) =>
     invoke<string>('validate_translation_dir', { directory }),
-  restoreDefaultParams: (bundled: boolean, customDirectory?: string) =>
-    invoke<ParamsView>('restore_default_params', { bundled, customDirectory }),
+  restoreDefaultParams: (pack: string, customDirectory?: string) =>
+    invoke<ParamsView>('restore_default_params', { pack, customDirectory }),
   saveConfig: (input: ConfigFormInput) => invoke<ConfigView>('save_config', { input }),
   installMod: (input: InstallInput) => invoke<InstallResult>('install_mod', { input }),
   uninstallMod: (root: string, removeData: boolean) =>
@@ -73,8 +74,8 @@ export const api = {
     invoke<string[]>('fetch_models', { input }),
   testApi: (input: ConfigFormInput) => invoke<ApiTestResult>('test_api', { input }),
 
-  validateTranslations: (customPack: boolean, customDirectory: string) =>
-    invoke<number>('validate_translations', { customPack, customDirectory }),
+  validateTranslations: (pack: string, customDirectory: string) =>
+    invoke<ValidateTranslationsResult>('validate_translations', { pack, customDirectory }),
   exportCache: (root: string, destination: string) =>
     invoke<void>('export_cache', { root, destination }),
   clearCache: (root: string) => invoke<CacheStats>('clear_cache', { root }),

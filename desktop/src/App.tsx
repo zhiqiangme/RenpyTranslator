@@ -6,7 +6,9 @@ import { FolderInput } from 'lucide-react';
 import { api, errorMessage } from '@/lib/api';
 import {
   CANCELLED_ERR_MSG,
+  CUSTOM_FOLDER_PACK_ID,
   CUSTOM_FONT_PRESET,
+  GENERIC_PACK_ID,
   LOCAL_MODEL_ID,
   LOCAL_PROVIDER_ID,
   MAGPIE_BASE_URL,
@@ -14,6 +16,7 @@ import {
   type ApiKeyDraft,
   type ApiTestResult,
   type BackupEntry,
+  type BundledPackInfo,
   type BusyTask,
   type CacheStats,
   type ChunkDetail,
@@ -137,7 +140,11 @@ export function App() {
   const [loadedRoot, setLoadedRoot] = React.useState('');
   const [gamesHistory, setGamesHistory] = React.useState<string[]>([]);
   const [gameStatus, setGameStatus] = React.useState('选择游戏根目录，读取已有配置。');
-  const [packIndex, setPackIndex] = React.useState(0);
+  const [bundledPacks, setBundledPacks] = React.useState<BundledPackInfo[]>([]);
+  const bundledPacksRef = React.useRef<BundledPackInfo[]>([]);
+  bundledPacksRef.current = bundledPacks;
+  const [selectedPack, setSelectedPack] = React.useState<string>(GENERIC_PACK_ID);
+  const [detectedPackId, setDetectedPackId] = React.useState<string | null>(null);
   const [customPackDir, setCustomPackDir] = React.useState('');
   const [fontPreset, setFontPreset] = React.useState(0);
   const [customFontPath, setCustomFontPath] = React.useState('');
@@ -273,19 +280,48 @@ export function App() {
   const applyLoadedGame = React.useCallback(
     (
       loaded: LoadedGamePayload,
-      { refreshConfig = true, refreshPack = true, portForLocal = localPortRef.current } = {}
+      {
+        refreshConfig = true,
+        refreshPack = true,
+        portForLocal = localPortRef.current,
+        packsOverride,
+      }: {
+        refreshConfig?: boolean;
+        refreshPack?: boolean;
+        portForLocal?: number;
+        packsOverride?: BundledPackInfo[];
+      } = {}
     ) => {
+      const packs = packsOverride ?? bundledPacksRef.current;
       setGameRoot(loaded.root);
       setLoadedRoot(loaded.root);
       setGamesHistory(loaded.games_history);
       setCacheStats(loaded.cache_stats);
       setGameStatus(loaded.installation.status);
+      setDetectedPackId(loaded.installation.detected_pack_id);
       if (refreshPack) {
         setCustomPackDir(loaded.installation.custom_directory);
-        setPackIndex(loaded.installation.bundled ? 1 : loaded.installation.custom_pack ? 2 : 0);
+        const nextPack = loaded.installation.bundled_pack_id
+          ? loaded.installation.bundled_pack_id
+          : loaded.installation.custom_pack
+            ? CUSTOM_FOLDER_PACK_ID
+            : loaded.installation.detected_pack_id
+              ? loaded.installation.detected_pack_id
+              : GENERIC_PACK_ID;
+        setSelectedPack(nextPack);
       }
       if (refreshConfig) applyConfigToForm(loaded.config, portForLocal);
       appendLog(loaded.installation.status);
+      if (
+        refreshPack &&
+        !loaded.installation.bundled_pack_id &&
+        !loaded.installation.custom_pack &&
+        loaded.installation.detected_pack_id
+      ) {
+        const matched = packs.find((p) => p.id === loaded.installation.detected_pack_id);
+        const label = matched ? `${matched.name} 专属译文` : loaded.installation.detected_pack_id;
+        appendLog(`已根据游戏特征自动匹配：${label}`, 'success');
+      }
     },
     [appendLog, applyConfigToForm]
   );
@@ -371,6 +407,8 @@ export function App() {
         applyThemeClass(data.theme);
         setNoticeInstallSuccess(data.notice_install_success);
         setGamesHistory(data.games_history);
+        bundledPacksRef.current = data.bundled_packs;
+        setBundledPacks(data.bundled_packs);
         setLocalSnapshot(data.local_snapshot);
         applyConfigToForm(data.config, data.local_snapshot.settings.port);
 
@@ -379,7 +417,10 @@ export function App() {
           try {
             const loaded = await api.loadGame(lastRoot);
             if (mounted) {
-              applyLoadedGame(loaded, { portForLocal: data.local_snapshot.settings.port });
+              applyLoadedGame(loaded, {
+                portForLocal: data.local_snapshot.settings.port,
+                packsOverride: data.bundled_packs,
+              });
             }
           } catch (err) {
             if (mounted) appendLog(`无法恢复上次选择的游戏：${errorMessage(err)}`, 'error');
@@ -609,21 +650,35 @@ export function App() {
     return confirmed;
   }, [anyConfigDirty, showNotice]);
 
+  const describeAutoDetectedPack = React.useCallback((loaded: LoadedGamePayload): string | null => {
+    const id = loaded.installation.detected_pack_id;
+    if (!id || loaded.installation.bundled_pack_id || loaded.installation.custom_pack) {
+      return null;
+    }
+    const found = bundledPacksRef.current.find((p) => p.id === id);
+    return found ? `${found.name} 专属译文` : id;
+  }, []);
+
   const handleLoadGame = React.useCallback(
-    async (overrideRoot?: string) => {
-      if (!(await confirmDiscardIfDirty('读取游戏配置'))) return false;
+    async (overrideRoot?: string): Promise<LoadedGamePayload | null> => {
+      if (!(await confirmDiscardIfDirty('读取游戏配置'))) return null;
       const target = overrideRoot ?? gameRoot;
       const loaded = await api.loadGame(target);
       applyLoadedGame(loaded);
-      return true;
+      return loaded;
     },
     [applyLoadedGame, confirmDiscardIfDirty, gameRoot]
   );
 
   const handleReloadOrSelectGame = (overrideRoot?: string) => {
     void runTask('load-game', async () => {
-      if (!(await handleLoadGame(overrideRoot))) return;
-      pushToast('已读取游戏状态与配置', 'success');
+      const loaded = await handleLoadGame(overrideRoot);
+      if (!loaded) return;
+      const detected = describeAutoDetectedPack(loaded);
+      pushToast(
+        detected ? `已读取游戏，已自动匹配：${detected}` : '已读取游戏状态与配置',
+        'success'
+      );
     });
   };
 
@@ -635,8 +690,13 @@ export function App() {
         title: "选择 Ren'Py 游戏根目录",
       });
       if (typeof picked === 'string' && picked) {
-        if (!(await handleLoadGame(picked))) return;
-        pushToast('已加载所选游戏目录', 'success');
+        const loaded = await handleLoadGame(picked);
+        if (!loaded) return;
+        const detected = describeAutoDetectedPack(loaded);
+        pushToast(
+          detected ? `已加载游戏目录，已自动匹配：${detected}` : '已加载所选游戏目录',
+          'success'
+        );
       }
     });
   };
@@ -847,9 +907,14 @@ export function App() {
       void runTask('inspect-drop', async () => {
         const item = await api.inspectDroppedPath(firstPath);
         if (item.kind === 'game_root') {
-          if (!(await handleLoadGame(item.root))) return;
+          const loaded = await handleLoadGame(item.root);
+          if (!loaded) return;
           setActivePage('games');
-          pushToast('已加载拖入的游戏目录', 'success');
+          const detected = describeAutoDetectedPack(loaded);
+          pushToast(
+            detected ? `已加载拖入的游戏目录，已自动匹配：${detected}` : '已加载拖入的游戏目录',
+            'success'
+          );
         } else if (item.kind === 'font_file') {
           setFontPreset(CUSTOM_FONT_PRESET);
           setCustomFontPath(item.path);
@@ -895,7 +960,7 @@ export function App() {
           setActivePage('local');
         } else if (item.kind === 'translation_pack') {
           const valid = await api.validateTranslationDir(item.directory);
-          setPackIndex(2);
+          setSelectedPack(CUSTOM_FOLDER_PACK_ID);
           setCustomPackDir(valid);
           setActivePage('games');
           appendLog(`已拖入自定义汉化包目录：${valid}`, 'success');
@@ -906,6 +971,7 @@ export function App() {
     [
       activePage,
       appendLog,
+      describeAutoDetectedPack,
       handleLoadGame,
       loadedRoot,
       pretranslateChunkIndex,
@@ -955,15 +1021,15 @@ export function App() {
 
   const handleInstall = () => {
     void runTask('install', async () => {
-      const bundled = packIndex === 1;
-      const customMode = packIndex === 2;
+      const activeBundledPack = bundledPacks.find((p) => p.id === selectedPack) ?? null;
+      const customMode = selectedPack === CUSTOM_FOLDER_PACK_ID;
 
-      if (bundled) {
+      if (activeBundledPack) {
         const { confirmed } = await showNotice({
           mode: 'confirm',
           tone: 'info',
           title: '安装专属译文',
-          body: '确认所选游戏是 Camp Buddy Scoutmaster Season？专属译文将覆盖已有预译文，并保存备份。',
+          body: `确认所选游戏是 ${activeBundledPack.name}？专属译文将覆盖已有预译文，并保存备份。`,
           confirmText: '继续安装',
         });
         if (!confirmed) return;
@@ -992,7 +1058,7 @@ export function App() {
       try {
         result = await api.installMod({
           form: buildFormInput(),
-          pack_index: packIndex,
+          pack: selectedPack,
           custom_pack_directory: validatedCustomDir,
           font_preset: fontPreset,
           custom_font_path: fontPreset === CUSTOM_FONT_PRESET ? customFontPath : '',
@@ -1893,7 +1959,7 @@ export function App() {
     if (loadedRoot) {
       setGameRoot(loadedRoot);
     }
-    setPackIndex(2);
+    setSelectedPack(CUSTOM_FOLDER_PACK_ID);
     setCustomPackDir(packDir);
     setActivePage('games');
     appendLog(`已将预译文副本设为自定义汉化包：${packDir}`, 'success');
@@ -1961,8 +2027,8 @@ export function App() {
       if (!confirmed) return;
 
       const restored = await api.restoreDefaultParams(
-        packIndex === 1,
-        packIndex === 2 ? customPackDir.trim() || undefined : undefined,
+        selectedPack,
+        selectedPack === CUSTOM_FOLDER_PACK_ID ? customPackDir.trim() || undefined : undefined,
       );
       setParams(restored);
       appendLog('已载入默认参数，点保存后写入游戏目录。');
@@ -2013,9 +2079,8 @@ export function App() {
 
   const handleValidateTranslations = () => {
     void runTask('validate-pack', async () => {
-      const isCustom = packIndex === 2;
-      const count = await api.validateTranslations(isCustom, customPackDir);
-      const msg = `${isCustom ? '自定义汉化包' : '内置译文'}校验通过：${count} 条译文，无重复原文。`;
+      const res = await api.validateTranslations(selectedPack, customPackDir);
+      const msg = `${res.label}校验通过：${res.count} 条译文，无重复原文。`;
       appendLog(msg, 'success');
       pushToast(msg, 'success');
     });
@@ -2192,7 +2257,9 @@ export function App() {
                 loadedRoot={loadedRoot}
                 gamesHistory={gamesHistory}
                 gameStatus={gameStatus}
-                packIndex={packIndex}
+                bundledPacks={bundledPacks}
+                selectedPack={selectedPack}
+                detectedPackId={detectedPackId}
                 customPackDir={customPackDir}
                 fontPreset={fontPreset}
                 customFontPath={customFontPath}
@@ -2214,7 +2281,7 @@ export function App() {
                 onOpenGameDir={() =>
                   void runTask('open-dir', () => api.openDirectory('game', gameRoot))
                 }
-                onPackIndexChange={setPackIndex}
+                onPackChange={setSelectedPack}
                 onBrowseCustomPack={handleBrowseCustomPack}
                 onFontPresetChange={setFontPreset}
                 onBrowseCustomFont={handleBrowseCustomFont}

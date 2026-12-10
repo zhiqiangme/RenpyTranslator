@@ -16,6 +16,7 @@ use chrono::Local;
 use renpy_translator_core::config::{
     AppPaths, AppThemeMode, THEME_SETTING_KEY, bundled_protected_names, read_setting,
 };
+use renpy_translator_core::packs::load_bundled_packs;
 use renpy_translator_core::local_model::catalog::{
     load_bundled_local_catalog_strict, load_local_catalog,
 };
@@ -296,22 +297,38 @@ fn run_smoke_self_test(paths: &AppPaths) -> bool {
         renpy_translator_core::magpie::validate_base_url(&address).map_err(|err| err.explain())?;
         log.push("PASS Bundled default Magpie config".to_string());
 
-        let (_, count) =
-            renpy_translator_core::install::merge_translations(&paths.bundled_translations_dir(), false)
-                .map_err(|e| e.explain())?;
-        if count == 0 {
-            return Err("Bundled translations are empty".into());
+        let bundled_packs = load_bundled_packs(paths).map_err(|e| e.explain())?;
+        for pack in &bundled_packs {
+            let (_, count) = renpy_translator_core::install::merge_translations(
+                &paths.bundled_pack_dir(&pack.id),
+                true,
+            )
+            .map_err(|e| format!("{} ({}): {}", pack.name, pack.id, e.explain()))?;
+            if count == 0 {
+                return Err(format!("Bundled translations for {} are empty", pack.id));
+            }
+            let names = bundled_protected_names(paths, &pack.id)
+                .map_err(|e| format!("{} ({}): {}", pack.name, pack.id, e.explain()))?;
+            if names.is_empty() {
+                return Err(format!(
+                    "Bundled protected names for {} are empty",
+                    pack.id
+                ));
+            }
+            for extra in &pack.extra_scripts {
+                if !paths.bundled_game_script(extra).is_file() {
+                    return Err(format!(
+                        "Missing bundled extra script {extra} for {} in Resources",
+                        pack.id
+                    ));
+                }
+            }
+            log.push(format!(
+                "PASS Bundled pack {} valid ({count} lines, {} protected names)",
+                pack.id,
+                names.len()
+            ));
         }
-        log.push(format!("PASS Bundled translations valid ({count} lines)"));
-
-        let names = bundled_protected_names(paths).map_err(|e| e.explain())?;
-        if names.is_empty() {
-            return Err("Bundled Camp Buddy protected names are empty".into());
-        }
-        log.push(format!(
-            "PASS Bundled Camp Buddy protected names loaded ({} entries)",
-            names.len()
-        ));
 
         let enc = renpy_translator_core::secret::protect("self-test-secret")
             .map_err(|e| e.explain())?;

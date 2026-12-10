@@ -1,0 +1,52 @@
+{
+  "schema_version": 1,
+  "packs": [
+    {
+      "id": "camp-buddy-scoutmaster",
+      "name": "Camp Buddy Scoutmaster Season",
+      "extra_scripts": [
+        "zz_live_translator_camp_buddy.rpy"
+      ],
+      "detect": {
+        "script_stems": [
+          "aiden_1",
+          "aiden_ma1",
+          "goro_1",
+          "goro_mg1",
+          "daya01",
+          "dayg1",
+          "day06_aiden",
+          "day06_goro",
+          "yoshi_1"
+        ],
+        "name_phrases": [
+          "Camp Buddy Scoutmaster Season",
+          "Camp Buddy Scoutmaster",
+          "Camp Buddy SM",
+          "Scoutmaster Season"
+        ]
+      }
+    },
+    {
+      "id": "union-max",
+      "name": "Union Max",
+      "extra_scripts": [],
+      "detect": {
+        "script_stems": [
+          "script_anwu",
+          "script_makoa",
+          "script_raffael",
+          "script_xignis",
+          "script_kosmos_ending",
+          "script_anwu_ending",
+          "script_makoa_ending",
+          "script_raffy_ending",
+          "script_xignis_ending"
+        ],
+        "name_phrases": [
+          "Union Max"
+        ]
+      }
+    }
+  ]
+}

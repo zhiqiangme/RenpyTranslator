@@ -288,10 +288,12 @@ fn full_install_repair_custom_pack_uninstall_and_dpapi() {
     atomic_write(&data.join("cache.jsonl"), "private cache").unwrap();
 
     // 通用安装
-    let imported = install(&paths, &paths.backups, &root, config.clone(), false, &sys_font, None).unwrap();
+    let imported = install(&paths, &paths.backups, &root, config.clone(), None, &sys_font, None).unwrap();
     assert_eq!(imported, 0);
-    let state = inspect_installation(&root).unwrap();
+    let state = inspect_installation(&paths, &root).unwrap();
     assert!(state.status.contains("文件完整"));
+    assert_eq!(state.pack, "custom");
+    assert_eq!(state.detected_pack_id, None);
     assert!(!data.join("pretranslated.jsonl").exists());
 
     let installed_script = root.join("game").join("zz_live_translator.rpy");
@@ -316,15 +318,15 @@ fn full_install_repair_custom_pack_uninstall_and_dpapi() {
         r#"{"files":{"zz_live_translator.rpy":123}}"#,
     ] {
         atomic_write(&manifest, invalid).unwrap();
-        let st = inspect_installation(&root).unwrap();
+        let st = inspect_installation(&paths, &root).unwrap();
         assert!(st.status.contains("可直接安装 / 修复"));
         assert!(!st.status.contains("文件完整"));
     }
 
     // 修复损坏 manifest 同时保留有效密钥
     let loaded = load_game_config(&paths, &root).unwrap();
-    install(&paths, &paths.backups, &root, loaded, false, &sys_font, None).unwrap();
-    assert!(inspect_installation(&root).unwrap().status.contains("文件完整"));
+    install(&paths, &paths.backups, &root, loaded, None, &sys_font, None).unwrap();
+    assert!(inspect_installation(&paths, &root).unwrap().status.contains("文件完整"));
     let reloaded = load_game_config(&paths, &root).unwrap();
     assert_eq!(
         secret::unprotect(&read_string(&reloaded, "api_key_encrypted").unwrap()).unwrap(),
@@ -340,7 +342,7 @@ fn full_install_repair_custom_pack_uninstall_and_dpapi() {
         .unwrap()
         .remove("zz_live_translator.rpy");
     write_json_object(&manifest, &incomplete).unwrap();
-    assert!(!inspect_installation(&root).unwrap().status.contains("文件完整"));
+    assert!(!inspect_installation(&paths, &root).unwrap().status.contains("文件完整"));
     atomic_write(&manifest, &valid_manifest).unwrap();
 
     // 无效 JSON 产生中文诊断
@@ -369,26 +371,67 @@ fn full_install_repair_custom_pack_uninstall_and_dpapi() {
     assert_eq!(fs::read(data.join("config.json")).unwrap(), before);
     assert!(!root.join("game").join("failure.txt").exists());
 
-    // 内置专属译文安装
+    // 内置专属译文安装（Camp Buddy Scoutmaster Season）
     let bundled_count = install(
         &paths,
         &paths.backups,
         &root,
         load_game_config(&paths, &root).unwrap(),
-        true,
+        Some("camp-buddy-scoutmaster"),
         &sys_font,
         None,
     )
     .unwrap();
     assert!(bundled_count > 0);
     assert!(fs::read_to_string(&confirm_script).unwrap().contains("screen confirm("));
-    assert!(inspect_installation(&root).unwrap().status.contains("文件完整"));
-    let names = bundled_protected_names(&paths).unwrap();
+    let cb_state = inspect_installation(&paths, &root).unwrap();
+    assert!(cb_state.status.contains("文件完整"));
+    assert_eq!(cb_state.bundled_pack_id.as_deref(), Some("camp-buddy-scoutmaster"));
+    let names = bundled_protected_names(&paths, "camp-buddy-scoutmaster").unwrap();
     assert!(names.iter().any(|name| name == "Keitaro"));
     assert_eq!(
         load_game_config(&paths, &root).unwrap()["protected_names"],
         json!(names)
     );
+
+    // 切换到另一内置专属译文（Union Max，含 backend 子目录分卷，无 CB 专属屏幕）
+    fs::write(root.join("game").join("zz_live_translator_camp_buddy.rpyc"), "cb bytecode").unwrap();
+    let union_count = install(
+        &paths,
+        &paths.backups,
+        &root,
+        load_game_config(&paths, &root).unwrap(),
+        Some("union-max"),
+        &sys_font,
+        None,
+    )
+    .unwrap();
+    assert!(union_count > 0);
+    assert!(!confirm_script.exists());
+    assert!(!root.join("game").join("zz_live_translator_camp_buddy.rpyc").exists());
+    let union_state = inspect_installation(&paths, &root).unwrap();
+    assert!(union_state.status.contains("文件完整"));
+    assert!(union_state.bundled);
+    assert_eq!(union_state.bundled_pack_id.as_deref(), Some("union-max"));
+    assert_eq!(union_state.pack, "union-max");
+    let union_names = bundled_protected_names(&paths, "union-max").unwrap();
+    assert!(union_names.iter().any(|name| name == "Anwu"));
+    assert_eq!(
+        load_game_config(&paths, &root).unwrap()["protected_names"],
+        json!(union_names)
+    );
+    // 确认递归包含 backend/*.jsonl 的条目
+    let union_pretranslated = fs::read_to_string(data.join("pretranslated.jsonl")).unwrap();
+    assert!(union_pretranslated.contains("Union Max"));
+    let backend_sample = fs::read_to_string(
+        paths
+            .bundled_pack_dir("union-max")
+            .join("backend")
+            .join("controller_callbacks.jsonl"),
+    )
+    .unwrap();
+    let first_backend_line = backend_sample.lines().find(|l| !l.trim().is_empty()).unwrap();
+    assert!(union_pretranslated.contains(first_backend_line.trim()));
 
     // 自定义汉化包递归导入与错误隔离
     let custom_pack = tmp.path().join("custom-pack");
@@ -410,13 +453,13 @@ fn full_install_repair_custom_pack_uninstall_and_dpapi() {
         &paths.backups,
         &root,
         custom_config,
-        false,
+        None,
         &sys_font,
         Some(&custom_pack.to_string_lossy()),
     )
     .unwrap();
     assert_eq!(custom_count, 2);
-    let custom_state = inspect_installation(&root).unwrap();
+    let custom_state = inspect_installation(&paths, &root).unwrap();
     assert!(custom_state.custom_pack);
     assert_eq!(custom_state.custom_directory, custom_pack.to_string_lossy());
     assert!(custom_state.status.contains("文件完整"));
@@ -437,7 +480,7 @@ fn full_install_repair_custom_pack_uninstall_and_dpapi() {
             &paths.backups,
             &root,
             load_game_config(&paths, &root).unwrap(),
-            false,
+            None,
             &sys_font,
             Some(&custom_pack.to_string_lossy()),
         ),
@@ -450,7 +493,7 @@ fn full_install_repair_custom_pack_uninstall_and_dpapi() {
             &paths.backups,
             &root,
             load_game_config(&paths, &root).unwrap(),
-            false,
+            None,
             &sys_font,
             Some(&custom_pack.to_string_lossy()),
         ),
@@ -468,7 +511,7 @@ fn full_install_repair_custom_pack_uninstall_and_dpapi() {
             &paths.backups,
             &root,
             load_game_config(&paths, &root).unwrap(),
-            false,
+            None,
             &sys_font,
             Some(&custom_pack.to_string_lossy()),
         ),
@@ -493,7 +536,7 @@ fn full_install_repair_custom_pack_uninstall_and_dpapi() {
             &paths.backups,
             &root,
             load_game_config(&paths, &root).unwrap(),
-            false,
+            None,
             &sys_font,
             Some(""),
         ),
@@ -510,7 +553,7 @@ fn full_install_repair_custom_pack_uninstall_and_dpapi() {
         &paths.backups,
         &root,
         load_game_config(&paths, &root).unwrap(),
-        false,
+        None,
         &sys_font,
         None,
     )
@@ -531,7 +574,7 @@ fn full_install_repair_custom_pack_uninstall_and_dpapi() {
         &paths.backups,
         &root,
         load_game_config(&paths, &root).unwrap(),
-        false,
+        None,
         custom_font,
         None,
     )
@@ -1103,7 +1146,7 @@ fn dropped_paths_history_custom_fonts_cache_stats_and_backup_restore() {
         &paths.backups,
         &game_root,
         cfg,
-        false,
+        None,
         "fonts/CustomSans.ttf",
         Some(&pack_dir.to_string_lossy()),
     )
@@ -1167,14 +1210,23 @@ fn restore_install_snapshot_removes_files_added_after_backup() {
         let compiled_exclusive = game.join("zz_live_translator_camp_buddy.rpyc");
         let translations = data.join("pretranslated.jsonl");
 
-        install(&paths, &paths.backups, &root, cfg.clone(), false, &font, None).unwrap();
+        install(&paths, &paths.backups, &root, cfg.clone(), None, &font, None).unwrap();
         let initial = list_backups(&paths.backups, &root).unwrap().remove(0);
         assert!(initial.files.is_empty());
         assert!(initial
             .absent_files
             .iter()
             .any(|name| name == "zz_live_translator.rpy"));
-        install(&paths, &paths.backups, &root, cfg, true, &font, None).unwrap();
+        install(
+            &paths,
+            &paths.backups,
+            &root,
+            cfg,
+            Some("camp-buddy-scoutmaster"),
+            &font,
+            None,
+        )
+        .unwrap();
         fs::write(&compiled_exclusive, "exclusive bytecode fixture").unwrap();
         let old_id = list_backups(&paths.backups, &root)
             .unwrap()
@@ -1187,7 +1239,7 @@ fn restore_install_snapshot_removes_files_added_after_backup() {
         }
 
         restore_backup(&paths.backups, &root, &old_id).unwrap();
-        let mode = inspect_installation(&root).unwrap();
+        let mode = inspect_installation(&paths, &root).unwrap();
         assert!(!mode.bundled && mode.status.contains("文件完整"));
         assert!(!exclusive.exists() && !compiled_exclusive.exists() && !translations.exists());
         assert_eq!(fs::read_to_string(&user_file).unwrap(), "keep this");
@@ -1199,7 +1251,7 @@ fn restore_install_snapshot_removes_files_added_after_backup() {
             .find(|entry| entry.files.iter().any(|name| name == "zz_live_translator_camp_buddy.rpy"))
             .unwrap();
         restore_backup(&paths.backups, &root, &undo.id).unwrap();
-        assert!(inspect_installation(&root).unwrap().bundled);
+        assert!(inspect_installation(&paths, &root).unwrap().bundled);
         assert!(exclusive.is_file() && compiled_exclusive.is_file() && translations.is_file());
 
         restore_backup(&paths.backups, &root, &initial.id).unwrap();
@@ -3070,4 +3122,174 @@ fn basalt_and_strata_regression_fixes() {
 
         mgr.shutdown_sync();
     });
+}
+
+#[test]
+fn bundled_pack_manifest_and_auto_detection() {
+    use flate2::Compression;
+    use flate2::write::ZlibEncoder;
+    use renpy_translator_core::packs::{detect_bundled_pack, load_bundled_packs};
+    use std::io::Write;
+
+    let tmp = TempDirGuard::new("pack-detect");
+    let paths = test_paths(tmp.path());
+
+    // 1. 内置清单正确加载两个游戏，且两个包均能通过递归译文校验与保护人名校验
+    let packs = load_bundled_packs(&paths).unwrap();
+    let ids: Vec<&str> = packs.iter().map(|p| p.id.as_str()).collect();
+    assert!(ids.contains(&"camp-buddy-scoutmaster"));
+    assert!(ids.contains(&"union-max"));
+    for pack in &packs {
+        let (_, count) = merge_translations(&paths.bundled_pack_dir(&pack.id), true).unwrap();
+        assert!(count > 0, "empty bundled pack: {}", pack.id);
+        let names = bundled_protected_names(&paths, &pack.id).unwrap();
+        assert!(!names.is_empty(), "empty protected names: {}", pack.id);
+    }
+
+    let make_game = |name: &str| {
+        let root = tmp.path().join(name);
+        fs::create_dir_all(root.join("game")).unwrap();
+        fs::create_dir_all(root.join("renpy")).unwrap();
+        root
+    };
+
+    // 2. 仅目录名命中（与用户截图中的 D:\Portable\Game\Union_Max 场景一致）
+    let union_by_folder = make_game("Union_Max");
+    let st = inspect_installation(&paths, &union_by_folder).unwrap();
+    assert_eq!(st.status, "未安装汉化");
+    assert_eq!(st.detected_pack_id.as_deref(), Some("union-max"));
+
+    // 3. 通用目录名 + 启动程序名命中
+    let union_by_exe = make_game("MyVisualNovelA");
+    fs::write(union_by_exe.join("UnionMax.exe"), b"stub").unwrap();
+    assert_eq!(
+        detect_bundled_pack(&paths, &union_by_exe).map(|p| p.id),
+        Some("union-max".to_string())
+    );
+
+    // 4. game/options.rpy 命中
+    let union_by_options = make_game("MyVisualNovelB");
+    fs::write(
+        union_by_options.join("game").join("options.rpy"),
+        "define config.name = _(\"Union Max\")\n",
+    )
+    .unwrap();
+    assert_eq!(
+        detect_bundled_pack(&paths, &union_by_options).map(|p| p.id),
+        Some("union-max".to_string())
+    );
+
+    // 5. game/options.rpyc（RENPY RPC2 + zlib + pickle SHORT_BINUNICODE）命中
+    let cb_by_rpyc = make_game("MyVisualNovelC");
+    {
+        let title = b"Camp Buddy: Scoutmaster Season";
+        let mut pickle = Vec::new();
+        pickle.extend_from_slice(&[0x80, 0x04, 0x8c, title.len() as u8]);
+        pickle.extend_from_slice(title);
+        pickle.push(b'.');
+
+        let mut enc = ZlibEncoder::new(Vec::new(), Compression::default());
+        enc.write_all(&pickle).unwrap();
+        let compressed = enc.finish().unwrap();
+
+        let slot1_start = (10 + 24) as u32; // magic(10) + slot1(12) + terminator(12)
+        let mut rpyc = Vec::new();
+        rpyc.extend_from_slice(b"RENPY RPC2");
+        rpyc.extend_from_slice(&1u32.to_le_bytes());
+        rpyc.extend_from_slice(&slot1_start.to_le_bytes());
+        rpyc.extend_from_slice(&(compressed.len() as u32).to_le_bytes());
+        rpyc.extend_from_slice(&0u32.to_le_bytes());
+        rpyc.extend_from_slice(&0u32.to_le_bytes());
+        rpyc.extend_from_slice(&0u32.to_le_bytes());
+        rpyc.extend_from_slice(&compressed);
+        fs::write(cb_by_rpyc.join("game").join("options.rpyc"), rpyc).unwrap();
+    }
+    assert_eq!(
+        detect_bundled_pack(&paths, &cb_by_rpyc).map(|p| p.id),
+        Some("camp-buddy-scoutmaster".to_string())
+    );
+
+    // 6. 脚本特征优先级高于矛盾的目录名
+    let renamed_union = make_game("Camp Buddy Scoutmaster Season");
+    fs::write(renamed_union.join("game").join("script_anwu.rpyc"), b"rpyc").unwrap();
+    fs::write(renamed_union.join("game").join("script_makoa.rpyc"), b"rpyc").unwrap();
+    assert_eq!(
+        detect_bundled_pack(&paths, &renamed_union).map(|p| p.id),
+        Some("union-max".to_string())
+    );
+
+    // 7. 标准 RPA-3.0 封包内的脚本索引命中
+    let cb_by_rpa = make_game("MyVisualNovelD");
+    {
+        // 构建一个最小标准 RPA-3.0 封包，仅包含 aiden_1.rpyc 与 goro_1.rpyc 两个索引项
+        let key: u64 = 0x12345678;
+        let payload = b"dummy";
+        let header_placeholder = format!("RPA-3.0 {:016x} {:08x}\n", 0u64, key);
+        let data_offset = header_placeholder.len() as u64;
+        let index_offset = data_offset + payload.len() as u64;
+
+        // Pickle protocol 2: dict { "aiden_1.rpyc": [(off^key, len^key)], "goro_1.rpyc": [(off^key, len^key)] }
+        let mut pkl = Vec::new();
+        pkl.extend_from_slice(&[0x80, 0x02, b'}', b'(']);
+        for name in [b"aiden_1.rpyc".as_slice(), b"goro_1.rpyc".as_slice()] {
+            pkl.push(b'U');
+            pkl.push(name.len() as u8);
+            pkl.extend_from_slice(name);
+            pkl.push(b'(');
+            pkl.push(b'(');
+            pkl.push(b'J');
+            pkl.extend_from_slice(&((data_offset ^ key) as u32).to_le_bytes());
+            pkl.push(b'J');
+            pkl.extend_from_slice(&((payload.len() as u64 ^ key) as u32).to_le_bytes());
+            pkl.push(b't');
+            pkl.push(b'l');
+        }
+        pkl.push(b'u');
+        pkl.push(b'.');
+
+        let mut enc = ZlibEncoder::new(Vec::new(), Compression::default());
+        enc.write_all(&pkl).unwrap();
+        let compressed_idx = enc.finish().unwrap();
+
+        let header = format!("RPA-3.0 {:016x} {:08x}\n", index_offset, key);
+        assert_eq!(header.len(), header_placeholder.len());
+        let mut rpa = Vec::new();
+        rpa.extend_from_slice(header.as_bytes());
+        rpa.extend_from_slice(payload);
+        rpa.extend_from_slice(&compressed_idx);
+        fs::write(cb_by_rpa.join("game").join("archive.rpa"), rpa).unwrap();
+    }
+    assert_eq!(
+        detect_bundled_pack(&paths, &cb_by_rpa).map(|p| p.id),
+        Some("camp-buddy-scoutmaster".to_string())
+    );
+
+    // 8. 原版 Camp Buddy（非 Scoutmaster Season）不能误匹配
+    let original_cb = make_game("Camp Buddy");
+    fs::write(original_cb.join("CampBuddy.exe"), b"stub").unwrap();
+    fs::write(original_cb.join("game").join("day01.rpyc"), b"rpyc").unwrap();
+    assert_eq!(detect_bundled_pack(&paths, &original_cb), None);
+
+    // 9. 已安装通用模式的 Union_Max 不应被自动预选覆盖
+    let sys_font = default_font();
+    let cfg = default_config(&paths).unwrap();
+    install(&paths, &paths.backups, &union_by_folder, cfg, None, &sys_font, None).unwrap();
+    let installed_state = inspect_installation(&paths, &union_by_folder).unwrap();
+    assert_eq!(installed_state.pack, "custom");
+    assert!(!installed_state.bundled);
+    assert_eq!(installed_state.detected_pack_id, None);
+
+    // 10. 未知内置包标识应拒绝安装
+    assert_user_err(
+        install(
+            &paths,
+            &paths.backups,
+            &union_by_folder,
+            default_config(&paths).unwrap(),
+            Some("unknown-game"),
+            &sys_font,
+            None,
+        ),
+        "未找到内置专属译文",
+    );
 }

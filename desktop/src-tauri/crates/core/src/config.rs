@@ -219,10 +219,12 @@ impl AppPaths {
             .join("SKILL.md")
     }
 
-    pub fn bundled_translations_dir(&self) -> PathBuf {
-        self.resources
-            .join("translations")
-            .join("camp-buddy-scoutmaster")
+    pub fn bundled_packs_manifest_path(&self) -> PathBuf {
+        self.resources.join("translations").join("packs.json")
+    }
+
+    pub fn bundled_pack_dir(&self, pack_id: &str) -> PathBuf {
+        self.resources.join("translations").join(pack_id)
     }
 
     pub fn bundled_game_script(&self, name: &str) -> PathBuf {
@@ -724,10 +726,11 @@ pub fn default_config(paths: &AppPaths) -> CoreResult<Map<String, Value>> {
     Ok(cfg)
 }
 
-/// 供选择 Camp Buddy 专属资源的安装和参数重置共用。
-pub fn bundled_protected_names(paths: &AppPaths) -> CoreResult<Vec<String>> {
-    pack_protected_names(&paths.bundled_translations_dir())?
-        .ok_or_else(|| CoreError::user("缺少 Camp Buddy 专属的 protected-names.json。"))
+/// 读取指定内置专属译文包的保护人名（供安装和参数重置共用）。
+pub fn bundled_protected_names(paths: &AppPaths, pack_id: &str) -> CoreResult<Vec<String>> {
+    let pack = crate::packs::find_bundled_pack(paths, pack_id)?;
+    pack_protected_names(&paths.bundled_pack_dir(&pack.id))?
+        .ok_or_else(|| CoreError::user(format!("缺少 {} 专属的 protected-names.json。", pack.name)))
 }
 
 /// 读取包根目录的保护人名。已有自定义包可以省略此文件。

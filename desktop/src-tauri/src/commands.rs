@@ -28,6 +28,9 @@ use renpy_translator_core::local_model::gateway::LocalModelManager;
 use renpy_translator_core::local_model::hardware::HardwareInfo;
 use renpy_translator_core::local_model::{is_local_gateway_url, save_settings as save_local_settings};
 use renpy_translator_core::magpie;
+use renpy_translator_core::packs::{
+    BundledPackInfo, CUSTOM_FOLDER_PACK_ID, GENERIC_PACK_ID, find_bundled_pack, load_bundled_packs,
+};
 use renpy_translator_core::regex_check::parse_string_array;
 use renpy_translator_core::updates::{self, ReleaseInfo};
 use renpy_translator_core::{CoreError, CoreResult};
@@ -110,6 +113,7 @@ pub struct BootstrapPayload {
     pub theme: ThemeState,
     pub notice_install_success: bool,
     pub games_history: Vec<String>,
+    pub bundled_packs: Vec<BundledPackInfo>,
     pub config: ConfigView,
     pub local_snapshot: LocalModelPageSnapshot,
 }
@@ -158,11 +162,18 @@ pub struct ConfigFormInput {
 #[derive(Debug, Clone, Deserialize)]
 pub struct InstallInput {
     pub form: ConfigFormInput,
-    pub pack_index: usize,
+    pub pack: String,
     pub custom_pack_directory: String,
     pub font_preset: usize,
     #[serde(default)]
     pub custom_font_path: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct ValidateTranslationsResult {
+    pub label: String,
+    pub count: usize,
+    pub pack_count: usize,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -398,6 +409,11 @@ pub fn bootstrap(state: State<'_, AppState>) -> Result<BootstrapPayload, String>
         )
     };
     let games_history = read_games_history(&state.paths.games_path()).unwrap_or_default();
+    let bundled_packs = load_bundled_packs(&state.paths)
+        .map_err(to_err)?
+        .into_iter()
+        .map(|p| p.info())
+        .collect();
     let notice_install_success = !hint_hidden(&state.paths.settings_path(), INSTALL_SUCCESS_HINT);
     let local_snapshot = build_local_snapshot(&state)?;
 
@@ -407,6 +423,7 @@ pub fn bootstrap(state: State<'_, AppState>) -> Result<BootstrapPayload, String>
         theme,
         notice_install_success,
         games_history,
+        bundled_packs,
         config,
         local_snapshot,
     })
@@ -533,7 +550,7 @@ pub async fn load_game(
         tauri::async_runtime::spawn_blocking(move || {
             let valid_root = validate_game_root(&root)?;
             let cfg = load_game_config(&paths, &valid_root)?;
-            let inst = inspect_installation(&valid_root)?;
+            let inst = inspect_installation(&paths, &valid_root)?;
             let stats = inspect_cache_stats(&paths.backups, &valid_root)?;
             Ok::<_, CoreError>((valid_root.to_string_lossy().to_string(), cfg, inst, stats))
         })
@@ -624,17 +641,22 @@ pub fn validate_translation_dir(directory: String) -> Result<String, String> {
 #[tauri::command]
 pub fn restore_default_params(
     state: State<'_, AppState>,
-    bundled: bool,
+    pack: String,
     custom_directory: Option<String>,
 ) -> Result<ParamsView, String> {
     let mut basic = default_config(&state.paths).map_err(to_err)?;
-    let names = if bundled {
-        Some(bundled_protected_names(&state.paths).map_err(to_err)?)
-    } else if let Some(raw) = custom_directory {
-        let directory = validate_translation_directory(&raw).map_err(to_err)?;
-        pack_protected_names(&directory).map_err(to_err)?
-    } else {
+    let trimmed_pack = pack.trim();
+    let names = if trimmed_pack.is_empty() || trimmed_pack == GENERIC_PACK_ID {
         None
+    } else if trimmed_pack == CUSTOM_FOLDER_PACK_ID {
+        if let Some(raw) = custom_directory.filter(|s| !s.trim().is_empty()) {
+            let directory = validate_translation_directory(&raw).map_err(to_err)?;
+            pack_protected_names(&directory).map_err(to_err)?
+        } else {
+            None
+        }
+    } else {
+        Some(bundled_protected_names(&state.paths, trimmed_pack).map_err(to_err)?)
     };
     if let Some(names) = names {
         basic.insert("protected_names".into(), serde_json::json!(names));
@@ -685,16 +707,18 @@ pub async fn install_mod(
     let (root_str, next) =
         build_validated_config(&loaded_root, &base_cfg, &input.form, local_port).map_err(to_err)?;
 
-    let bundled = input.pack_index == 1;
-    let custom_dir = if input.pack_index == 2 {
-        Some(
-            validate_translation_directory(&input.custom_pack_directory)
-                .map_err(to_err)?
-                .to_string_lossy()
-                .to_string(),
-        )
+    let trimmed_pack = input.pack.trim();
+    let (bundled_pack, custom_dir) = if trimmed_pack.is_empty() || trimmed_pack == GENERIC_PACK_ID {
+        (None, None)
+    } else if trimmed_pack == CUSTOM_FOLDER_PACK_ID {
+        let valid_dir = validate_translation_directory(&input.custom_pack_directory)
+            .map_err(to_err)?
+            .to_string_lossy()
+            .to_string();
+        (None, Some(valid_dir))
     } else {
-        None
+        let found = find_bundled_pack(&state.paths, trimmed_pack).map_err(to_err)?;
+        (Some(found.id), None)
     };
 
     let font = if input.font_preset == CUSTOM_FONT_PRESET {
@@ -717,7 +741,7 @@ pub async fn install_mod(
             &backups,
             Path::new(&root_for_task),
             next,
-            bundled,
+            bundled_pack.as_deref(),
             &font,
             custom_dir.as_deref(),
         )
@@ -820,25 +844,65 @@ pub async fn test_api(
 #[tauri::command]
 pub async fn validate_translations(
     state: State<'_, AppState>,
-    custom_pack: bool,
+    pack: String,
     custom_directory: String,
-) -> Result<usize, String> {
-    let dir = if custom_pack {
-        validate_translation_directory(&custom_directory).map_err(to_err)?
-    } else {
-        state.paths.bundled_translations_dir()
-    };
-    let count = tauri::async_runtime::spawn_blocking(move || {
-        if custom_pack {
+) -> Result<ValidateTranslationsResult, String> {
+    let paths = state.paths.clone();
+    let trimmed_pack = pack.trim().to_string();
+    tauri::async_runtime::spawn_blocking(move || {
+        if trimmed_pack == CUSTOM_FOLDER_PACK_ID {
+            let dir = validate_translation_directory(&custom_directory)?;
             pack_protected_names(&dir)?;
+            let (_, count) = merge_translations(&dir, true)?;
+            return Ok::<_, CoreError>(ValidateTranslationsResult {
+                label: "自定义汉化包".to_string(),
+                count,
+                pack_count: 1,
+            });
         }
-        merge_translations(&dir, custom_pack)
+        if trimmed_pack.is_empty() || trimmed_pack == GENERIC_PACK_ID {
+            let packs = load_bundled_packs(&paths)?;
+            let mut total = 0usize;
+            for bp in &packs {
+                bundled_protected_names(&paths, &bp.id)?;
+                for extra in &bp.extra_scripts {
+                    if !paths.bundled_game_script(extra).is_file() {
+                        return Err(CoreError::user(format!(
+                            "缺少 {} 专属脚本：{extra}",
+                            bp.name
+                        )));
+                    }
+                }
+                let (_, count) = merge_translations(&paths.bundled_pack_dir(&bp.id), true)?;
+                total += count;
+            }
+            return Ok(ValidateTranslationsResult {
+                label: format!("全部内置译文（{} 个游戏）", packs.len()),
+                count: total,
+                pack_count: packs.len(),
+            });
+        }
+
+        let bp = find_bundled_pack(&paths, &trimmed_pack)?;
+        bundled_protected_names(&paths, &bp.id)?;
+        for extra in &bp.extra_scripts {
+            if !paths.bundled_game_script(extra).is_file() {
+                return Err(CoreError::user(format!(
+                    "缺少 {} 专属脚本：{extra}",
+                    bp.name
+                )));
+            }
+        }
+        let (_, count) = merge_translations(&paths.bundled_pack_dir(&bp.id), true)?;
+        Ok(ValidateTranslationsResult {
+            label: format!("{} 专属译文", bp.name),
+            count,
+            pack_count: 1,
+        })
     })
     .await
     .map_err(|e| e.to_string())?
-    .map_err(to_err)?
-    .1;
-    Ok(count)
+    .map_err(to_err)
 }
 
 #[tauri::command]

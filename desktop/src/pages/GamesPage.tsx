@@ -1,4 +1,4 @@
-import { FolderOpen, RefreshCw, ShieldCheck, Trash2, Type, Wrench } from 'lucide-react';
+import { FolderOpen, RefreshCw, ShieldCheck, Sparkles, Trash2, Type, Wrench } from 'lucide-react';
 import {
   Badge,
   Button,
@@ -13,8 +13,11 @@ import {
   type SelectOption,
 } from '@/components/ui/primitives';
 import {
+  CUSTOM_FOLDER_PACK_ID,
   CUSTOM_FONT_PRESET,
+  GENERIC_PACK_ID,
   SYSTEM_FONT_LABELS,
+  type BundledPackInfo,
   type BusyTask,
 } from '@/lib/types';
 import { samePathIgnoreCase } from '@/lib/utils';
@@ -26,7 +29,9 @@ export interface GamesPageProps {
   loadedRoot: string;
   gamesHistory: string[];
   gameStatus: string;
-  packIndex: number;
+  bundledPacks: BundledPackInfo[];
+  selectedPack: string;
+  detectedPackId: string | null;
   customPackDir: string;
   fontPreset: number;
   customFontPath: string;
@@ -36,28 +41,13 @@ export interface GamesPageProps {
   onBrowseGame: () => void;
   onReloadGame: () => void;
   onOpenGameDir: () => void;
-  onPackIndexChange: (index: number) => void;
+  onPackChange: (pack: string) => void;
   onBrowseCustomPack: () => void;
   onFontPresetChange: (preset: number) => void;
   onBrowseCustomFont: () => void;
   onInstall: () => void;
   onUninstall: () => void;
 }
-
-const PACK_OPTIONS: SelectOption[] = [
-  {
-    value: '0',
-    label: '通用实时翻译（不导入专属译文）',
-  },
-  {
-    value: '1',
-    label: 'Camp Buddy Scoutmaster Season 专属译文',
-  },
-  {
-    value: '2',
-    label: '自定义汉化包（选择 JSONL 文件夹）',
-  },
-];
 
 export function GamesPage({
   busy,
@@ -66,7 +56,9 @@ export function GamesPage({
   loadedRoot,
   gamesHistory,
   gameStatus,
-  packIndex,
+  bundledPacks,
+  selectedPack,
+  detectedPackId,
   customPackDir,
   fontPreset,
   customFontPath,
@@ -76,13 +68,31 @@ export function GamesPage({
   onBrowseGame,
   onReloadGame,
   onOpenGameDir,
-  onPackIndexChange,
+  onPackChange,
   onBrowseCustomPack,
   onFontPresetChange,
   onBrowseCustomFont,
   onInstall,
   onUninstall,
 }: GamesPageProps) {
+  const packOptions: SelectOption[] = [
+    {
+      value: GENERIC_PACK_ID,
+      label: '通用实时翻译（不导入专属译文）',
+    },
+    ...bundledPacks.map((pack) => ({
+      value: pack.id,
+      label: `${pack.name} 专属译文`,
+    })),
+    {
+      value: CUSTOM_FOLDER_PACK_ID,
+      label: '自定义汉化包（选择 JSONL 文件夹）',
+    },
+  ];
+
+  const detectedPack = detectedPackId
+    ? bundledPacks.find((pack) => pack.id === detectedPackId) ?? null
+    : null;
   const historyOptions: SelectOption[] = gamesHistory.map((p) => ({
     value: p,
     label: p,
@@ -194,16 +204,24 @@ export function GamesPage({
       </Card>
 
       <Card>
-        <SectionTitle>汉化资源</SectionTitle>
+        <div className="flex flex-wrap items-center justify-between gap-2 mb-3.5">
+          <SectionTitle className="mb-0">汉化资源</SectionTitle>
+          {isRootLoaded && detectedPack && selectedPack === detectedPack.id && (
+            <Badge tone="accent">
+              <Sparkles className="h-3 w-3" />
+              已自动识别：{detectedPack.name}
+            </Badge>
+          )}
+        </div>
         <SelectDropdown
           id="game-pack-select"
-          value={String(packIndex)}
-          options={PACK_OPTIONS}
+          value={selectedPack}
+          options={packOptions}
           disabled={busy}
-          onChange={(v) => onPackIndexChange(Number(v))}
+          onChange={onPackChange}
         />
 
-        {packIndex === 2 && (
+        {selectedPack === CUSTOM_FOLDER_PACK_ID && (
           <div className="mt-4 pt-3.5 border-t border-[var(--border)]">
             <FieldLabel htmlFor="custom-pack-input">汉化包文件夹</FieldLabel>
             <div className="flex items-center gap-2">

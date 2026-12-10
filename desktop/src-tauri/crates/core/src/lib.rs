@@ -6,6 +6,7 @@ pub mod fs_guard;
 pub mod install;
 pub mod local_model;
 pub mod magpie;
+pub mod packs;
 pub mod pretranslate;
 pub mod process;
 pub mod regex_check;

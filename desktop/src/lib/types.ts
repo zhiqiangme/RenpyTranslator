@@ -12,6 +12,20 @@ export const LOCAL_PROVIDER_ID = '__local_managed__';
 export const LOCAL_MODEL_ID = 'local-managed';
 export const MAGPIE_PROVIDER_ID = 'magpie-local';
 export const MAGPIE_BASE_URL = 'http://127.0.0.1:3425/v1';
+export const GENERIC_PACK_ID = 'custom';
+export const CUSTOM_FOLDER_PACK_ID = 'folder';
+
+export interface BundledPackInfo {
+  id: string;
+  name: string;
+  has_extra_scripts: boolean;
+}
+
+export interface ValidateTranslationsResult {
+  label: string;
+  count: number;
+  pack_count: number;
+}
 
 export interface MagpieStatus {
   base_url: string;
@@ -108,7 +122,10 @@ export interface ConfigView {
 
 export interface InstallationState {
   status: string;
+  pack: string;
   bundled: boolean;
+  bundled_pack_id: string | null;
+  detected_pack_id: string | null;
   custom_pack: boolean;
   custom_directory: string;
 }
@@ -119,6 +136,7 @@ export interface BootstrapPayload {
   theme: ThemeState;
   notice_install_success: boolean;
   games_history: string[];
+  bundled_packs: BundledPackInfo[];
   config: ConfigView;
   local_snapshot: LocalModelPageSnapshot;
 }
@@ -201,7 +219,7 @@ export interface ConfigFormInput {
 
 export interface InstallInput {
   form: ConfigFormInput;
-  pack_index: number;
+  pack: string;
   custom_pack_directory: string;
   font_preset: number;
   custom_font_path: string;

@@ -17,6 +17,10 @@ use crate::fs_guard::{
     BACKUP_ABSENT_FILE, atomic_write, atomic_write_bytes, is_inside, no_links, normalize_absolute,
     parse_json_object, read_json_object, transaction, trim_trailing_sep, write_json_object,
 };
+use crate::packs::{
+    CUSTOM_FOLDER_PACK_ID, GENERIC_PACK_ID, all_known_extra_scripts, detect_bundled_pack,
+    load_bundled_packs,
+};
 use crate::updates::parse_version;
 use crate::{CoreError, CoreResult};
 
@@ -35,7 +39,12 @@ pub const LEGACY_BUNDLED_FONTS: [&str; 1] = [LEGACY_BUNDLED_FONT];
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct InstallationState {
     pub status: String,
+    /// 当前安装记录的资源包标识（"custom" / "folder" / 内置包 id）；未安装或记录无法识别时为空。
+    pub pack: String,
     pub bundled: bool,
+    pub bundled_pack_id: Option<String>,
+    /// 未安装汉化的目录按游戏特征唯一命中某个内置专属译文时返回，供界面自动预选。
+    pub detected_pack_id: Option<String>,
     pub custom_pack: bool,
     pub custom_directory: String,
 }
@@ -162,11 +171,12 @@ pub fn install(
     backups_root: &Path,
     root: &Path,
     mut config: Map<String, Value>,
-    bundled: bool,
+    bundled_pack: Option<&str>,
     font: &str,
     custom_directory: Option<&str>,
 ) -> CoreResult<usize> {
-    if bundled && custom_directory.is_some() {
+    let bundled_id = bundled_pack.map(str::trim).filter(|s| !s.is_empty());
+    if bundled_id.is_some() && custom_directory.is_some() {
         return Err(CoreError::user("内置译文和自定义汉化包不能同时安装。"));
     }
     let source_dir = match custom_directory {
@@ -174,28 +184,45 @@ pub fn install(
         None => None,
     };
 
+    let all_packs = if bundled_id.is_some() {
+        load_bundled_packs(paths)?
+    } else {
+        load_bundled_packs(paths).unwrap_or_default()
+    };
+    let selected_pack = match bundled_id {
+        Some(id) => Some(
+            all_packs
+                .iter()
+                .find(|p| p.id == id)
+                .cloned()
+                .ok_or_else(|| CoreError::user(format!("未找到内置专属译文：{id}")))?,
+        ),
+        None => None,
+    };
+
     // 全部译文先校验完成，再修改游戏文件。
     let (merged_text, merged_count) = if let Some(ref src) = source_dir {
         merge_translations(src, true)?
-    } else if bundled {
-        merge_translations(&paths.bundled_translations_dir(), false)?
+    } else if let Some(ref pack) = selected_pack {
+        // 内置专属译文允许按子目录分卷存放（如 union-max/backend/*.jsonl），统一递归合并。
+        merge_translations(&paths.bundled_pack_dir(&pack.id), true)?
     } else {
         (String::new(), 0)
     };
 
-    let imports_translations = bundled || source_dir.is_some();
+    let imports_translations = selected_pack.is_some() || source_dir.is_some();
     let script = fs::read_to_string(paths.bundled_game_script("zz_live_translator.rpy"))?;
-    let camp_buddy_script = if bundled {
-        Some(fs::read_to_string(
-            paths.bundled_game_script("zz_live_translator_camp_buddy.rpy"),
-        )?)
-    } else {
-        None
-    };
+    let mut selected_extra_scripts: Vec<(String, String)> = Vec::new();
+    if let Some(ref pack) = selected_pack {
+        for extra_name in &pack.extra_scripts {
+            let content = fs::read_to_string(paths.bundled_game_script(extra_name))?;
+            selected_extra_scripts.push((extra_name.clone(), content));
+        }
+    }
 
     normalize_key(&mut config, "", false)?;
-    if bundled {
-        let names = bundled_protected_names(paths)?;
+    if let Some(ref pack) = selected_pack {
+        let names = bundled_protected_names(paths, &pack.id)?;
         config.insert("protected_names".into(), serde_json::json!(names));
     } else if let Some(src) = &source_dir
         && let Some(names) = pack_protected_names(src)?
@@ -236,11 +263,23 @@ pub fn install(
         return Err(CoreError::user("所选字体不存在。"));
     }
 
-    let targets: Vec<String> = INSTALLED_FILES
-        .iter()
-        .chain(LEGACY_BUNDLED_FONTS.iter())
-        .map(|s| (*s).to_string())
-        .collect();
+    let all_extra_scripts = all_known_extra_scripts(&all_packs);
+    let mut target_seen = HashSet::new();
+    let mut targets = Vec::new();
+    for item in INSTALLED_FILES.iter().chain(LEGACY_BUNDLED_FONTS.iter()) {
+        if target_seen.insert(item.to_ascii_lowercase()) {
+            targets.push((*item).to_string());
+        }
+    }
+    for extra in &all_extra_scripts {
+        if target_seen.insert(extra.to_ascii_lowercase()) {
+            targets.push(extra.clone());
+        }
+        let compiled = format!("{extra}c");
+        if target_seen.insert(compiled.to_ascii_lowercase()) {
+            targets.push(compiled);
+        }
+    }
 
     let resource_ver = paths.resource_version();
 
@@ -254,16 +293,21 @@ pub fn install(
             fs::remove_file(&rpyc)?;
         }
 
-        // 专属屏幕独立安装；切回通用模式或自定义包时一并清除其编译缓存，恢复原游戏屏幕。
-        let confirm = game_dir.join("zz_live_translator_camp_buddy.rpy");
-        let confirm_c = game_dir.join("zz_live_translator_camp_buddy.rpyc");
-        if let Some(ref content) = camp_buddy_script {
-            atomic_write(&confirm, content)?;
-        } else if confirm.exists() {
-            fs::remove_file(&confirm)?;
-        }
-        if confirm_c.exists() {
-            fs::remove_file(&confirm_c)?;
+        // 各游戏的专属屏幕独立安装；切换到无该屏幕的其他模式或游戏包时一并清除其编译缓存。
+        for extra_name in &all_extra_scripts {
+            let extra_path = game_dir.join(extra_name);
+            let extra_compiled = game_dir.join(format!("{extra_name}c"));
+            if let Some((_, content)) = selected_extra_scripts
+                .iter()
+                .find(|(name, _)| name.eq_ignore_ascii_case(extra_name))
+            {
+                atomic_write(&extra_path, content)?;
+            } else if extra_path.exists() {
+                fs::remove_file(&extra_path)?;
+            }
+            if extra_compiled.exists() {
+                fs::remove_file(&extra_compiled)?;
+            }
         }
 
         // 清理旧版随包内置字体副本；空目录一并移除，保留用户自备字体目录。
@@ -287,28 +331,28 @@ pub fn install(
         }
         write_json_object(&data_dir.join("config.json"), &config)?;
 
-        let mut owned = vec!["zz_live_translator.rpy"];
-        if bundled {
-            owned.push("zz_live_translator_camp_buddy.rpy");
+        let mut owned: Vec<String> = vec!["zz_live_translator.rpy".to_string()];
+        for (extra_name, _) in &selected_extra_scripts {
+            owned.push(extra_name.clone());
         }
         if imports_translations {
-            owned.push("live_translator/pretranslated.jsonl");
+            owned.push("live_translator/pretranslated.jsonl".to_string());
         }
 
         let mut hashes = Map::new();
         for item in owned {
-            let file_path = game_dir.join(item);
+            let file_path = game_dir.join(&item);
             if file_path.is_file() {
-                hashes.insert(item.to_string(), Value::String(sha256_hex_file(&file_path)?));
+                hashes.insert(item, Value::String(sha256_hex_file(&file_path)?));
             }
         }
 
-        let pack = if bundled {
-            "camp-buddy-scoutmaster"
+        let pack = if let Some(ref bp) = selected_pack {
+            bp.id.as_str()
         } else if source_dir.is_some() {
-            "folder"
+            CUSTOM_FOLDER_PACK_ID
         } else {
-            "custom"
+            GENERIC_PACK_ID
         };
         let mut manifest = Map::new();
         manifest.insert(
@@ -354,13 +398,35 @@ pub fn uninstall(backups_root: &Path, root: &Path, remove_data: bool) -> CoreRes
     let game_dir = game_root.join("game");
     let data_dir = game_data_dir(&game_root)?;
 
+    let mut extra_scripts = Vec::new();
+    let manifest_path = data_dir.join("installation.json");
+    if manifest_path.is_file()
+        && no_links(&manifest_path).is_ok()
+        && let Ok(obj) = read_json_object(&manifest_path)
+        && let Some(files) = obj.get("files").and_then(Value::as_object)
+    {
+        for key in files.keys() {
+            if !key.contains(['/', '\\', ':', '\0'])
+                && !key.contains("..")
+                && key.len() > 4
+                && key[key.len() - 4..].eq_ignore_ascii_case(".rpy")
+            {
+                extra_scripts.push(key.clone());
+                extra_scripts.push(format!("{key}c"));
+            }
+        }
+    }
+
     let targets: Vec<String> = if remove_data {
         let mut set = HashSet::new();
         let mut list = Vec::new();
-        for item in INSTALLED_FILES {
-            let s = item.to_string();
-            if set.insert(s.clone()) {
-                list.push(s);
+        for item in INSTALLED_FILES
+            .iter()
+            .map(|s| (*s).to_string())
+            .chain(extra_scripts)
+        {
+            if set.insert(item.clone()) {
+                list.push(item);
             }
         }
         if data_dir.is_dir() {
@@ -368,13 +434,24 @@ pub fn uninstall(backups_root: &Path, root: &Path, remove_data: bool) -> CoreRes
         }
         list
     } else {
-        vec![
-            "zz_live_translator.rpy".to_string(),
-            "zz_live_translator.rpyc".to_string(),
-            "zz_live_translator_camp_buddy.rpy".to_string(),
-            "zz_live_translator_camp_buddy.rpyc".to_string(),
-            "live_translator/installation.json".to_string(),
+        let mut set = HashSet::new();
+        let mut list = Vec::new();
+        for item in [
+            "zz_live_translator.rpy",
+            "zz_live_translator.rpyc",
+            "zz_live_translator_camp_buddy.rpy",
+            "zz_live_translator_camp_buddy.rpyc",
+            "live_translator/installation.json",
         ]
+        .into_iter()
+        .map(str::to_string)
+        .chain(extra_scripts)
+        {
+            if set.insert(item.clone()) {
+                list.push(item);
+            }
+        }
+        list
     };
 
     transaction(backups_root, &game_root, &targets, || {
@@ -436,22 +513,31 @@ pub fn export_cache(root: &Path, destination: &Path) -> CoreResult<()> {
     Ok(())
 }
 
-/// 检查游戏目录中的安装记录与文件完整性。
-pub fn inspect_installation(root: &Path) -> CoreResult<InstallationState> {
+/// 检查游戏目录中的安装记录与文件完整性；未安装汉化时顺带按游戏特征识别内置专属译文。
+pub fn inspect_installation(paths: &AppPaths, root: &Path) -> CoreResult<InstallationState> {
     let game_root = validate_game_root(&root.to_string_lossy())?;
     let game_dir = game_root.join("game");
     let script = game_dir.join("zz_live_translator.rpy");
     let manifest = game_data_dir(&game_root)?.join("installation.json");
 
     if !manifest.is_file() {
-        let status = if script.is_file() {
+        let legacy_installed = script.is_file();
+        let status = if legacy_installed {
             "已安装旧版汉化 · 可直接升级"
         } else {
             "未安装汉化"
         };
+        let detected_pack_id = if legacy_installed {
+            None
+        } else {
+            detect_bundled_pack(paths, &game_root).map(|p| p.id)
+        };
         return Ok(InstallationState {
             status: status.to_string(),
+            pack: String::new(),
             bundled: false,
+            bundled_pack_id: None,
+            detected_pack_id,
             custom_pack: false,
             custom_directory: String::new(),
         });
@@ -461,13 +547,22 @@ pub fn inspect_installation(root: &Path) -> CoreResult<InstallationState> {
     let raw_text = fs::read_to_string(&manifest)?;
     let obj = parse_json_object(&raw_text, "installation.json").ok();
 
+    let all_packs = load_bundled_packs(paths).unwrap_or_default();
     let pack = obj
         .as_ref()
         .and_then(|m| m.get("pack"))
         .and_then(Value::as_str)
         .unwrap_or("");
-    let bundled = pack == "camp-buddy-scoutmaster";
-    let custom_pack = pack == "folder";
+    let matched_bundled = all_packs.iter().find(|p| p.id == pack);
+    let bundled = matched_bundled.is_some();
+    let bundled_pack_id = matched_bundled.map(|p| p.id.clone());
+    let custom_pack = pack == CUSTOM_FOLDER_PACK_ID;
+    let known_pack = pack == GENERIC_PACK_ID || custom_pack || bundled;
+    let normalized_pack = if known_pack {
+        pack.to_string()
+    } else {
+        String::new()
+    };
     let custom_directory = obj
         .as_ref()
         .and_then(|m| m.get("custom_directory"))
@@ -477,7 +572,10 @@ pub fn inspect_installation(root: &Path) -> CoreResult<InstallationState> {
 
     let damaged = || InstallationState {
         status: "安装记录损坏或不完整 · 可直接安装 / 修复，请确认资源模式".to_string(),
+        pack: normalized_pack.clone(),
         bundled,
+        bundled_pack_id: bundled_pack_id.clone(),
+        detected_pack_id: None,
         custom_pack,
         custom_directory: custom_directory.clone(),
     };
@@ -485,7 +583,7 @@ pub fn inspect_installation(root: &Path) -> CoreResult<InstallationState> {
     let Some(ref obj) = obj else {
         return Ok(damaged());
     };
-    if !matches!(pack, "custom" | "camp-buddy-scoutmaster" | "folder") {
+    if !known_pack {
         return Ok(damaged());
     }
     let Some(hashes) = obj.get("files").and_then(Value::as_object) else {
@@ -498,9 +596,11 @@ pub fn inspect_installation(root: &Path) -> CoreResult<InstallationState> {
         return Ok(damaged());
     }
 
-    let mut required = vec!["zz_live_translator.rpy"];
-    if bundled {
-        required.push("zz_live_translator_camp_buddy.rpy");
+    let mut required: Vec<&str> = vec!["zz_live_translator.rpy"];
+    if let Some(bp) = matched_bundled {
+        for extra in &bp.extra_scripts {
+            required.push(extra.as_str());
+        }
         required.push("live_translator/pretranslated.jsonl");
     }
     if custom_pack {
@@ -510,9 +610,19 @@ pub fn inspect_installation(root: &Path) -> CoreResult<InstallationState> {
         return Ok(damaged());
     }
 
+    let all_extra_scripts = all_known_extra_scripts(&all_packs);
+    let mut allowed_files: HashSet<String> = INSTALLED_FILES
+        .iter()
+        .map(|s| (*s).to_string())
+        .collect();
+    for extra in &all_extra_scripts {
+        allowed_files.insert(extra.clone());
+        allowed_files.insert(format!("{extra}c"));
+    }
+
     let mut changed = 0usize;
     for (key, value) in hashes {
-        if !INSTALLED_FILES.contains(&key.as_str()) {
+        if !allowed_files.contains(key) {
             continue;
         }
         let path = game_dir.join(key);
@@ -527,12 +637,21 @@ pub fn inspect_installation(root: &Path) -> CoreResult<InstallationState> {
             changed += 1;
         }
     }
-    if !bundled {
-        // 旧版恢复可能只写回安装记录，留下仍会被 Ren'Py 加载的专属屏幕。
-        for name in [
-            "zz_live_translator_camp_buddy.rpy",
-            "zz_live_translator_camp_buddy.rpyc",
-        ] {
+
+    // 检查是否残留了不属于当前所选资源包的专属屏幕及其编译缓存（例如旧版恢复或切包后遗留）。
+    let owned_extras: HashSet<String> = matched_bundled
+        .map(|bp| {
+            bp.extra_scripts
+                .iter()
+                .map(|s| s.to_ascii_lowercase())
+                .collect()
+        })
+        .unwrap_or_default();
+    for extra in &all_extra_scripts {
+        if owned_extras.contains(&extra.to_ascii_lowercase()) {
+            continue;
+        }
+        for name in [extra.as_str(), &format!("{extra}c")] {
             if game_dir.join(name).is_file() && !hashes.contains_key(name) {
                 changed += 1;
             }
@@ -546,7 +665,10 @@ pub fn inspect_installation(root: &Path) -> CoreResult<InstallationState> {
     };
     Ok(InstallationState {
         status,
+        pack: normalized_pack,
         bundled,
+        bundled_pack_id,
+        detected_pack_id: None,
         custom_pack,
         custom_directory,
     })

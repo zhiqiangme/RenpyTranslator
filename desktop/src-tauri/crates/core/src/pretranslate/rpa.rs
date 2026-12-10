@@ -993,8 +993,15 @@ fn normalize_archive_rel_path(raw: &str) -> CoreResult<String> {
     Ok(parts.join("/"))
 }
 
-/// 只读扫描 RPA-3.0 封包中的 `.rpy` 文本并统计 `.rpyc` 数量；不向磁盘写入任何文件。
-pub fn read_rpa_scripts(archive_path: &Path) -> CoreResult<RpaScanResult> {
+struct ParsedRpaIndex {
+    file: File,
+    file_len: u64,
+    header_key: u64,
+    arena: PickleArena,
+    root_id: NodeId,
+}
+
+fn open_rpa_index(archive_path: &Path) -> CoreResult<ParsedRpaIndex> {
     no_links(archive_path)?;
     let mut file = File::open(archive_path)?;
     let file_len = file.metadata()?.len();
@@ -1046,6 +1053,45 @@ pub fn read_rpa_scripts(archive_path: &Path) -> CoreResult<RpaScanResult> {
     }
 
     let (arena, root_id) = load_safe_pickle(&raw_index)?;
+    if !matches!(arena.get(root_id), PickleNode::Dict(_)) {
+        return Err(CoreError::user("RPA-3.0 索引根节点不是字典。"));
+    }
+    Ok(ParsedRpaIndex {
+        file,
+        file_len,
+        header_key,
+        arena,
+        root_id,
+    })
+}
+
+/// 仅读取 RPA-3.0 封包索引中的相对路径列表，不读取任何条目内容（用于快速识别游戏特征）。
+pub fn list_rpa_entry_names(archive_path: &Path) -> CoreResult<Vec<String>> {
+    let parsed = open_rpa_index(archive_path)?;
+    let PickleNode::Dict(entries) = parsed.arena.get(parsed.root_id) else {
+        return Err(CoreError::user("RPA-3.0 索引根节点不是字典。"));
+    };
+    let mut names = Vec::with_capacity(entries.len());
+    for &(key_id, _) in entries {
+        let Some(raw_name) = parsed.arena.as_string_lossy(key_id) else {
+            continue;
+        };
+        if let Ok(rel_path) = normalize_archive_rel_path(&raw_name) {
+            names.push(rel_path);
+        }
+    }
+    Ok(names)
+}
+
+/// 只读扫描 RPA-3.0 封包中的 `.rpy` 文本并统计 `.rpyc` 数量；不向磁盘写入任何文件。
+pub fn read_rpa_scripts(archive_path: &Path) -> CoreResult<RpaScanResult> {
+    let ParsedRpaIndex {
+        mut file,
+        file_len,
+        header_key,
+        arena,
+        root_id,
+    } = open_rpa_index(archive_path)?;
     let PickleNode::Dict(entries) = arena.get(root_id) else {
         return Err(CoreError::user("RPA-3.0 索引根节点不是字典。"));
     };

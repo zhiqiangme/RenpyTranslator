@@ -14,9 +14,9 @@ Windows x64 桌面程序：用图形界面安装、升级和卸载汉化，配�
 两种方式安装的程序相同，应用内“更新”功能均可用（更新器直接替换安装目录文件，因此安装位置必须当前用户可写）。安装后：
 
 1. 在“游戏管理”中浏览游戏根目录，或选择历史目录后点击“读取 / 检查状态”。目录应包含 `game` 和 `renpy` 文件夹。
-2. 选择资源：通用模式不导入游戏专属译文，并保留游戏原确认屏幕；内置专属译文与确认屏幕仅适用于 **Camp Buddy Scoutmaster Season**。切回通用模式会移除专属确认屏幕及编译缓存，不会删除游戏已有的预译文。
+2. 选择资源：通用模式不导入游戏专属译文，并保留游戏原确认屏幕；内置专属译文由 `translations/packs.json` 统一声明（当前包含 **Camp Buddy Scoutmaster Season** 与 **Union Max**）。读取尚未安装汉化的游戏目录时，管理器会按脚本文件、`options.rpy`/`.rpyc`、启动程序名与目录名自动识别并预选匹配的内置专属译文（也可随时手动切换）。切回通用模式或不含专属屏幕的游戏包时，会自动移除原专属确认屏幕及编译缓存，但不会删除游戏已有的预译文。
    - 选择“自定义汉化包”后，点击“选择文件夹”，程序会读取该目录及子目录中的全部 `.jsonl` 文件。每行需包含字符串 `source` 和 `translation`；空包、无效 JSON、空译文或重复原文会在写入前拒绝。
-   - 安装时合并为游戏的 `game/live_translator/pretranslated.jsonl`，替换前备份，不修改源文件夹。自定义模式只导入译文，不安装 Camp Buddy 专属确认屏幕；可保留或自行配置保护人名。文件夹选择会随游戏安装记录保存，源目录移动后需重新选择。“数据与日志”的译文校验会使用当前选择的自定义文件夹；其他模式校验内置译文。
+   - 安装时合并为游戏的 `game/live_translator/pretranslated.jsonl`，替换前备份，不修改源文件夹。自定义模式只导入译文，不安装任何游戏专属确认屏幕；可保留或自行配置保护人名。文件夹选择会随游戏安装记录保存，源目录移动后需重新选择。“数据与日志”的译文校验在自定义模式下校验所选文件夹，选定某个内置专属译文时校验该游戏包，通用模式下校验全部内置译文包。
 3. 新游戏首选 Magpie。在侧边栏“Magpie”配置供应商和路由，回到“模型 API”获取模型并选定模型或路由组。离线翻译可选择“使用本机模型”。点击“安装 / 升级 / 修复汉化”。只使用预译文时，保留默认的空模型即可安装汉化。
 4. 使用 Magpie 时，请保持 Magpie 网关运行，安装完成即可关闭管理器。直连云端 API 时也可关闭管理器。启用“本地模型”托管后，关闭窗口会缩入系统托盘待机，退出游戏 1 分钟后释放显存与内存，下次开游戏自动唤醒。游戏中的实时翻译由 `game/zz_live_translator.rpy` 执行。F9 开关翻译，F10 查看状态。配置更改后需重新启动游戏。
 
@@ -143,9 +143,9 @@ cargo test --manifest-path desktop/src-tauri/Cargo.toml --workspace
 
 `game`、`translations` 继续作为新版资源使用；`tools` 保留开发用途。旧版实现只保留在 `archive/` 目录，不再另设译文备份目录；`backups` 保存历史快照与归档包，被 `.gitignore` 排除，不进入版本控制。`dist` 只保留发行产物，发布脚本每次运行结束会自动回收自己的暂存目录。
 
-现有 Camp Buddy Scoutmaster Season 译文统一位于 `translations/camp-buddy-scoutmaster/`，管理器的专属安装与译文校验只读取该游戏目录。后续其他游戏的译文应使用各自子目录。
+内置专属译文由 `translations/packs.json` 声明并放在各自子目录（如 `translations/camp-buddy-scoutmaster/`、`translations/union-max/`），支持子目录分卷与各自独立的 `protected-names.json`。发布脚本与管理器的专属安装、自动识别与译文校验均按该清单工作；后续新增内置游戏只需添加子目录并在清单登记即可。
 
-根目录的 `config.default.json` 提供通用默认参数。安装 Camp Buddy 专属译文或选中该资源时恢复默认参数，会读取 `translations/camp-buddy-scoutmaster/protected-names.json`。
+根目录的 `config.default.json` 提供通用默认参数。安装对应内置专属译文或选中该资源时恢复默认参数，会读取该游戏目录中的 `protected-names.json`。
 
 自定义汉化包也可以在根目录提供 `protected-names.json`，格式为 JSON 字符串数组。安装、升级或修复时会把其中的人名加入当前游戏的保护名单。在选中该包时恢复默认参数，编辑区会载入包内名单。
 

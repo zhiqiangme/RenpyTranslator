@@ -86,9 +86,9 @@ try {
 
     $resRoot = Join-Path $stage "Resources"
     $resGame = Join-Path $resRoot "game"
-    $resBundled = Join-Path $resRoot "translations/camp-buddy-scoutmaster"
+    $resTranslations = Join-Path $resRoot "translations"
     $resSkill = Join-Path $resRoot "skills/renpy-pretranslate"
-    New-Item -ItemType Directory -Path $resGame, $resBundled, $resSkill -Force | Out-Null
+    New-Item -ItemType Directory -Path $resGame, $resTranslations, $resSkill -Force | Out-Null
 
     Get-ChildItem -LiteralPath (Join-Path $repo "game") -Filter "*.rpy" -Recurse | ForEach-Object {
         $rel = [IO.Path]::GetRelativePath((Join-Path $repo "game"), $_.FullName)
@@ -96,11 +96,46 @@ try {
         New-Item -ItemType Directory -Path (Split-Path -Parent $dest) -Force | Out-Null
         Copy-Item -LiteralPath $_.FullName -Destination $dest -Force
     }
-    # 只发布明确内置的游戏译文，绝不按整个 translations 目录递归收集私人汉化包。
-    Get-ChildItem -LiteralPath (Join-Path $repo "translations/camp-buddy-scoutmaster") -Filter "*.jsonl" | ForEach-Object {
-        Copy-Item -LiteralPath $_.FullName -Destination $resBundled -Force
+    # 仅发布 translations/packs.json 中显式声明的内置游戏译文，绝不盲目递归收集私人汉化包。
+    $packsManifestPath = Join-Path $repo "translations/packs.json"
+    if (-not (Test-Path -LiteralPath $packsManifestPath -PathType Leaf)) {
+        throw "缺少内置译文清单：$packsManifestPath"
     }
-    Copy-Item -LiteralPath (Join-Path $repo "translations/camp-buddy-scoutmaster/protected-names.json") -Destination $resBundled -Force
+    $packsManifest = Get-Content -LiteralPath $packsManifestPath -Raw -Encoding utf8 | ConvertFrom-Json
+    $bundledPacks = @($packsManifest.packs)
+    if ($bundledPacks.Count -eq 0) {
+        throw "内置译文清单为空：$packsManifestPath"
+    }
+    Copy-Item -LiteralPath $packsManifestPath -Destination (Join-Path $resTranslations "packs.json") -Force
+    foreach ($pack in $bundledPacks) {
+        $packId = [string]$pack.id
+        if (-not $packId -or $packId -notmatch '^[a-z0-9_-]+$') {
+            throw "内置译文清单包含无效 pack id：$packId"
+        }
+        $srcPackDir = Join-Path $repo "translations/$packId"
+        if (-not (Test-Path -LiteralPath $srcPackDir -PathType Container)) {
+            throw "内置译文目录不存在：$srcPackDir"
+        }
+        $destPackDir = Join-Path $resTranslations $packId
+        New-Item -ItemType Directory -Path $destPackDir -Force | Out-Null
+
+        $jsonlFiles = @(Get-ChildItem -LiteralPath $srcPackDir -Filter "*.jsonl" -File -Recurse)
+        if ($jsonlFiles.Count -eq 0) {
+            throw "内置译文目录缺少 JSONL 文件：$srcPackDir"
+        }
+        foreach ($jsonl in $jsonlFiles) {
+            $rel = [IO.Path]::GetRelativePath($srcPackDir, $jsonl.FullName)
+            $dest = Join-Path $destPackDir $rel
+            New-Item -ItemType Directory -Path (Split-Path -Parent $dest) -Force | Out-Null
+            Copy-Item -LiteralPath $jsonl.FullName -Destination $dest -Force
+        }
+
+        $namesFile = Join-Path $srcPackDir "protected-names.json"
+        if (-not (Test-Path -LiteralPath $namesFile -PathType Leaf)) {
+            throw "内置译文目录缺少 protected-names.json：$srcPackDir"
+        }
+        Copy-Item -LiteralPath $namesFile -Destination (Join-Path $destPackDir "protected-names.json") -Force
+    }
     Copy-Item -LiteralPath (Join-Path $repo "skills/renpy-pretranslate/SKILL.md") -Destination $resSkill -Force
     foreach ($file in @("config.default.json", "local-models.json", "LICENSE")) {
         Copy-Item -LiteralPath (Join-Path $repo $file) -Destination $resRoot -Force
