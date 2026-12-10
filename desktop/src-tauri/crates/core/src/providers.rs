@@ -305,7 +305,6 @@ pub async fn refresh_catalog(
     force: bool,
     allow_untrusted_for_test: bool,
 ) -> CoreResult<CatalogRefreshResult> {
-    let _ = bundled_path;
     let cache_path = cache_directory.join("providers.cache.json");
     let meta_path = cache_directory.join("providers.meta.json");
     let meta = read_meta(&meta_path);
@@ -383,6 +382,17 @@ pub async fn refresh_catalog(
                         continue;
                     }
                 };
+
+                let current = load_catalog(cache_directory, bundled_path);
+                if current.updated_at != "内置兜底" && parsed.updated_at < current.updated_at {
+                    write_meta(&meta_path, &meta.etag, &meta.source, Utc::now());
+                    return Ok(CatalogRefreshResult {
+                        updated: false,
+                        skipped: false,
+                        catalog: None,
+                        message: format!("继续使用较新的模型清单（{}）。", current.updated_at),
+                    });
+                }
 
                 fs::create_dir_all(cache_directory)?;
                 no_links(cache_directory)?;

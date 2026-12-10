@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "updated_at": "2026-11-25",
+  "updated_at": "2026-12-10",
   "providers": [
     {
       "id": "anthropic",
@@ -31,6 +31,16 @@
         { "id": "doubao-seed-2.1-lite", "label": "推荐" },
         { "id": "doubao-seed-2.1-turbo", "label": "高速" },
         { "id": "doubao-seed-2.1-pro", "label": "旗舰" }
+      ]
+    },
+    {
+      "id": "opencode",
+      "name": "OpenCode Console（Zen）",
+      "base_url": "https://opencode.ai/inference/openai/v1",
+      "default_model": "deepseek-v4.1-flash",
+      "models": [
+        { "id": "deepseek-v4.1-flash", "label": "推荐" },
+        { "id": "glm-5.3-flash", "label": "高速" }
       ]
     },
     {

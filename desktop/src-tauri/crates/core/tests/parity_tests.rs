@@ -734,13 +734,13 @@ fn providers_catalog_and_refresh_with_loopback() {
     assert_user_err(parse_catalog("[]", "test", false), "JSON 对象");
 
     // 回环 HTTP 测试主备源回退、冷却跳过与 ETag 304
-    let remote_json = r#"{"schema_version":1,"updated_at":"2026-12-01","providers":[{"id":"remote-one","name":"Remote One","base_url":"https://api.remote.example/v1","default_model":"r-fast","models":[{"id":"r-fast","label":"推荐"},{"id":"r-pro","label":"高质量"}]}]}"#;
+    let remote_json = r#"{"schema_version":1,"updated_at":"2099-12-01","providers":[{"id":"remote-one","name":"Remote One","base_url":"https://api.remote.example/v1","default_model":"r-fast","models":[{"id":"r-fast","label":"推荐"},{"id":"r-pro","label":"高质量"}]}]}"#;
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
 
     let server = thread::spawn(move || {
         let mut saw_if_none_match = false;
-        for _ in 0..3 {
+        for _ in 0..4 {
             let (mut stream, _) = listener.accept().unwrap();
             let mut buf = [0u8; 4096];
             let n = stream.read(&mut buf).unwrap();
@@ -750,6 +750,13 @@ fn providers_catalog_and_refresh_with_loopback() {
                 stream
                     .write_all(b"HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
                     .unwrap();
+            } else if first_line.contains("/old.json") {
+                let old = remote_json.replace("2099-12-01", "2026-01-01");
+                let resp = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                    old.len(), old,
+                );
+                stream.write_all(resp.as_bytes()).unwrap();
             } else if req.to_ascii_lowercase().contains("if-none-match: \"v1-etag\"") {
                 saw_if_none_match = true;
                 stream
@@ -781,11 +788,11 @@ fn providers_catalog_and_refresh_with_loopback() {
         ))
         .unwrap();
     assert!(refreshed.updated);
-    assert_eq!(refreshed.catalog.as_ref().unwrap().updated_at, "2026-12-01");
+    assert_eq!(refreshed.catalog.as_ref().unwrap().updated_at, "2099-12-01");
 
     let loaded_cached = load_catalog(&catalog_dir, &paths.bundled_providers_path());
     assert!(loaded_cached.from_cache);
-    assert_eq!(loaded_cached.updated_at, "2026-12-01");
+    assert_eq!(loaded_cached.updated_at, "2099-12-01");
 
     let skipped = rt
         .block_on(refresh_catalog(
@@ -808,6 +815,12 @@ fn providers_catalog_and_refresh_with_loopback() {
         ))
         .unwrap();
     assert!(!not_modified.updated);
+    let old_url = format!("http://127.0.0.1:{port}/old.json");
+    let refreshed = rt.block_on(refresh_catalog(
+        &catalog_dir, &paths.bundled_providers_path(), &[&old_url], true, true,
+    )).unwrap();
+    assert!(!refreshed.updated && refreshed.catalog.is_none());
+    assert_eq!(load_catalog(&catalog_dir, &paths.bundled_providers_path()).updated_at, "2099-12-01");
     assert!(server.join().unwrap());
 }
 
@@ -848,6 +861,11 @@ fn saved_key_only_applies_to_its_original_api_address() {
         );
         assert_eq!(config, saved);
     }
+
+    let opencode = "https://opencode.ai/inference/openai/v1";
+    assert!(resolve_api_key_for_url(&config, opencode, "", false).unwrap().is_empty());
+    assert_user_err(set_api_credentials(&mut config, opencode, "", false), "API 地址已变更");
+    assert_eq!(config, saved);
 
     set_api_credentials(&mut config, "https://API.example.invalid:443/v1/", "", false).unwrap();
     assert_eq!(

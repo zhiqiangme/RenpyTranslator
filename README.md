@@ -28,6 +28,7 @@ Windows x64 桌面程序：用图形界面安装、升级和卸载汉化，配�
 
 ## API 与配置
 
+- **OpenCode Console（原 Zen）**。使用 OpenCode Console API Key，通过 `https://opencode.ai/inference/openai/v1` 调用支持外部客户端的文本模型。模型列表可在输入密钥前获取，测试和翻译需填写密钥。[OpenCode Console 模型](https://opencode.ai/docs/console/models/#endpoints)
 - 支持自定义 OpenAI 兼容 `/chat/completions` 接口，地址可填写到端点或其上一级。
 - 服务商预设沿用旧版，模型名、端点与账户可用性需以服务商实际支持为准；订阅端点也可手动填写。
 - API 地址相同时，API Key 留空会保留已保存的密钥。更换地址请填写新地址的密钥，或勾选清除已保存的密钥。密钥通过 Windows DPAPI CurrentUser 加密，与旧 PowerShell 配置兼容，跨用户或跨机器需重新填写。

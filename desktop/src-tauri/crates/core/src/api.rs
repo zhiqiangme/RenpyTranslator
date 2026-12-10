@@ -76,6 +76,14 @@ pub fn is_anthropic(host: &str) -> bool {
     host.eq_ignore_ascii_case(ANTHROPIC_HOST)
 }
 
+fn is_opencode_console(url: &Url) -> bool {
+    url.host_str() == Some("opencode.ai")
+        && matches!(
+            url.path(),
+            "/inference/openai/v1" | "/inference/openai/v1/models" | "/inference/openai/v1/chat/completions"
+        )
+}
+
 pub fn endpoint(base_url: &str) -> CoreResult<String> {
     let url = base_url.trim().trim_end_matches('/');
     let parsed = Url::parse(url).map_err(|_| CoreError::user("API 地址无效。"))?;
@@ -205,6 +213,10 @@ pub fn extract_error_detail(raw_body: &str, api_key: &str) -> (String, bool) {
 }
 
 pub fn parse_models_response(json_text: &str) -> CoreResult<Vec<String>> {
+    parse_model_list(json_text, false)
+}
+
+fn parse_model_list(json_text: &str, opencode: bool) -> CoreResult<Vec<String>> {
     let root: Value = serde_json::from_str(json_text)
         .map_err(|_| CoreError::user("服务商返回的模型列表不是有效的 JSON。"))?;
     let entries = match &root {
@@ -220,6 +232,15 @@ pub fn parse_models_response(json_text: &str) -> CoreResult<Vec<String>> {
     let mut seen = HashSet::<String>::new();
     let mut ids = Vec::<String>::new();
     for item in entries {
+        if opencode {
+            // OpenCode 的免费聊天档限定在官方客户端使用，目录里仍会列出这些模型。
+            let text_cost = &item["cost"]["text"];
+            let free = text_cost["input"]["price"].as_f64() == Some(0.0)
+                && text_cost["output"]["price"].as_f64() == Some(0.0);
+            if free || item.get("type").and_then(Value::as_str) != Some("chat") {
+                continue;
+            }
+        }
         let id = match item {
             Value::String(s) => s.trim().to_string(),
             Value::Object(obj) => obj
@@ -309,7 +330,7 @@ pub fn resolve_api_key_for_url(
     }
     if Url::parse(normalized_base_url)
         .ok()
-        .is_some_and(|u| is_loopback_url(&u))
+        .is_some_and(|u| is_loopback_url(&u) || is_opencode_console(&u))
     {
         return Ok(String::new());
     }
@@ -325,7 +346,9 @@ pub async fn fetch_models(
     let parsed = Url::parse(&url).map_err(|_| CoreError::user("API 地址无效。"))?;
     let host = parsed.host_str().unwrap_or("");
     let anthropic = is_anthropic(host);
-    if api_key.trim().is_empty() && !is_loopback_url(&parsed) {
+    let opencode = is_opencode_console(&parsed);
+    // OpenCode 公开目录允许免密钥读取，并混有 Embedding、图像及决策模型。
+    if api_key.trim().is_empty() && !is_loopback_url(&parsed) && !opencode {
         return Err(CoreError::user("请先填写或保存 API Key，再获取可用模型。"));
     }
 
@@ -373,7 +396,7 @@ pub async fn fetch_models(
         "服务商返回的模型列表体积过大，无法解析。",
     )
     .await?;
-    parse_models_response(&text)
+    parse_model_list(&text, opencode)
 }
 
 /// Claude 请求体，规则与游戏模组 _live_translator_anthropic_payload 保持一致。
@@ -685,6 +708,17 @@ pub async fn test_connection(config: &Map<String, Value>) -> CoreResult<String> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn opencode_models_exclude_free_and_non_chat_entries() {
+        let models = r#"{"data":[
+            {"id":"chat","type":"chat","cost":{"text":{"input":{"price":0.1},"output":{"price":0.2}}}},
+            {"id":"free","type":"chat","cost":{"text":{"input":{"price":0},"output":{"price":0}}}},
+            {"id":"embed","type":"embedding"}
+        ]}"#;
+        assert_eq!(parse_model_list(models, true).unwrap(), ["chat"]);
+        assert_eq!(parse_models_response(models).unwrap(), ["chat", "embed", "free"]);
+    }
 
     #[test]
     fn only_managed_loopback_chats_receive_a_cold_start_budget() {
