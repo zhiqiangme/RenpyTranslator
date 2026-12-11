@@ -1,4 +1,5 @@
 use std::io::{self, Read, Write};
+use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::{Arc, Mutex, OnceLock};
@@ -9,7 +10,7 @@ use renpy_translator_core::api::fetch_models as core_fetch_models;
 use renpy_translator_core::local_model::job_object::process_creation_time;
 use renpy_translator_core::magpie;
 use renpy_translator_core::process::terminate_process_tree;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tauri::{AppHandle, Emitter, State};
 
@@ -19,6 +20,7 @@ use crate::magpie_commands::{
     install_cli_blocking_with_callback, magpie_cli, read_stream_chunks, strip_ansi_sequences,
     winget_path,
 };
+use crate::magpie_commands::{configured_port, magpie_config_dir};
 use crate::magpie_embed::MagpieEmbed;
 
 pub const OPENCODE_FREE_PLUGIN_SPEC: &str = "@magpie-community/opencode-zen-free-auth";
@@ -166,7 +168,9 @@ fn inspect_opencode_free_plugin(raw_json: &str) -> Result<PluginInspection, Stri
         .ok_or("Magpie 插件清单缺少 plugins 数组。")?;
     let mut inspection = PluginInspection::default();
     for entry in plugins {
-        let spec = entry.get("spec").and_then(Value::as_str)
+        let spec = entry
+            .get("spec")
+            .and_then(Value::as_str)
             .ok_or("Magpie 插件清单含有缺少 spec 的条目。")?;
         if normalize_plugin_name(spec).eq_ignore_ascii_case(OPENCODE_FREE_PLUGIN_SPEC) {
             inspection.installed = true;
@@ -427,36 +431,33 @@ fn run_magpie_cli(
 }
 
 struct CliSetupOutcome {
-    installed_cli: bool,
     installed_plugin: bool,
     signed_in: bool,
     group_created: bool,
 }
 
-fn configure_opencode_free_via_cli(app: &AppHandle) -> Result<CliSetupOutcome, String> {
+fn ensure_setup_cli(app: &AppHandle) -> Result<(PathBuf, bool), String> {
     emit_progress(
         app,
         MagpieSetupProgress::new("checking", "正在检查本机 Magpie 环境…", "", Some(5)),
     );
 
-    let mut installed_cli = false;
-    let cli: PathBuf = if let Some(found) = magpie_cli() {
-        found
-    } else {
-        let winget = winget_path().ok_or_else(|| {
-            "未检测到本机 Magpie CLI，且系统缺少 WinGet。请先从 Magpie 官网安装后再使用一键配置。"
-                .to_owned()
-        })?;
-        let app_for_winget = app.clone();
-        let on_winget: Arc<dyn Fn(MagpieInstallProgress) + Send + Sync> =
-            Arc::new(move |progress| {
-                emit_progress(&app_for_winget, map_winget_progress(progress));
-            });
-        let installed = install_cli_blocking_with_callback(winget, on_winget)?;
-        installed_cli = true;
-        installed
-    };
+    if let Some(found) = magpie_cli() {
+        return Ok((found, false));
+    }
+    let winget = winget_path().ok_or_else(|| {
+        "未检测到本机 Magpie CLI，且系统缺少 WinGet。请先从 Magpie 官网安装后再使用一键配置。"
+            .to_owned()
+    })?;
+    let app_for_winget = app.clone();
+    let on_winget: Arc<dyn Fn(MagpieInstallProgress) + Send + Sync> = Arc::new(move |progress| {
+        emit_progress(&app_for_winget, map_winget_progress(progress));
+    });
+    let installed = install_cli_blocking_with_callback(winget, on_winget)?;
+    Ok((installed, true))
+}
 
+fn configure_opencode_free_via_cli(app: &AppHandle, cli: &Path) -> Result<CliSetupOutcome, String> {
     // 1. 确认路由组与轮询策略所需的内置插件未关闭（仅在检测到关闭时才写入，避免改写默认配置）。
     emit_progress(
         app,
@@ -468,7 +469,7 @@ fn configure_opencode_free_via_cli(app: &AppHandle) -> Result<CliSetupOutcome, S
         ),
     );
     if let Ok(dump) = run_magpie_cli(
-        &cli,
+        cli,
         &["plugin", "dump", "--json"],
         &[],
         None,
@@ -478,7 +479,7 @@ fn configure_opencode_free_via_cli(app: &AppHandle) -> Result<CliSetupOutcome, S
     {
         for builtin_id in parse_disabled_builtins(&dump.stdout, &["groups", "rotation"]) {
             let enable = run_magpie_cli(
-                &cli,
+                cli,
                 &["plugin", "builtin", "on", &builtin_id],
                 &[],
                 None,
@@ -505,7 +506,7 @@ fn configure_opencode_free_via_cli(app: &AppHandle) -> Result<CliSetupOutcome, S
         ),
     );
     let plugin_list_out = run_magpie_cli(
-        &cli,
+        cli,
         &["plugin", "list", "--json"],
         &[],
         None,
@@ -556,7 +557,7 @@ fn configure_opencode_free_via_cli(app: &AppHandle) -> Result<CliSetupOutcome, S
         });
 
         let mut add_out = run_magpie_cli(
-            &cli,
+            cli,
             &["plugin", "add", OPENCODE_FREE_PLUGIN_SPEC],
             &[("MAGPIE_MIRRORS", "on")],
             None,
@@ -574,7 +575,7 @@ fn configure_opencode_free_via_cli(app: &AppHandle) -> Result<CliSetupOutcome, S
                 ),
             );
             add_out = run_magpie_cli(
-                &cli,
+                cli,
                 &["plugin", "add", OPENCODE_FREE_PLUGIN_SPEC],
                 &[
                     ("MAGPIE_MIRRORS", "on"),
@@ -605,7 +606,7 @@ fn configure_opencode_free_via_cli(app: &AppHandle) -> Result<CliSetupOutcome, S
             ),
         );
         let on_out = run_magpie_cli(
-            &cli,
+            cli,
             &["plugin", "on", OPENCODE_FREE_PLUGIN_SPEC],
             &[],
             None,
@@ -634,7 +635,7 @@ fn configure_opencode_free_via_cli(app: &AppHandle) -> Result<CliSetupOutcome, S
             ),
         );
         let login_out = run_magpie_cli(
-            &cli,
+            cli,
             &["plugin", "login", OPENCODE_FREE_PROVIDER_ID],
             &[],
             Some("public\n"),
@@ -670,7 +671,7 @@ fn configure_opencode_free_via_cli(app: &AppHandle) -> Result<CliSetupOutcome, S
     let models_arg = format!("models={OPENCODE_FREE_GROUP_PATTERN}");
     // group 查询与 set 都接受显示名；只有带显式 ID 的 add 会精确检查 ID 是否已存在。
     let mut group_out = run_magpie_cli(
-        &cli,
+        cli,
         &[
             "group",
             "add",
@@ -689,7 +690,7 @@ fn configure_opencode_free_via_cli(app: &AppHandle) -> Result<CliSetupOutcome, S
     if !group_created && exact_group_already_exists(&group_out.stderr) {
         let name_arg = format!("name={OPENCODE_FREE_GROUP_NAME}");
         group_out = run_magpie_cli(
-            &cli,
+            cli,
             &[
                 "group",
                 "set",
@@ -719,7 +720,7 @@ fn configure_opencode_free_via_cli(app: &AppHandle) -> Result<CliSetupOutcome, S
     {
         // 若供应商曾被手动关闭，pattern 会匹配 0 个模型或提示 is off；尝试显式开启。
         let _ = run_magpie_cli(
-            &cli,
+            cli,
             &["provider", "on", OPENCODE_FREE_PROVIDER_ID],
             &[],
             None,
@@ -729,7 +730,6 @@ fn configure_opencode_free_via_cli(app: &AppHandle) -> Result<CliSetupOutcome, S
     }
 
     Ok(CliSetupOutcome {
-        installed_cli,
         installed_plugin,
         signed_in,
         group_created,
@@ -772,6 +772,74 @@ fn diagnose_missing_group(cli: &Path) -> Option<String> {
     None
 }
 
+#[derive(Deserialize)]
+struct ProfileGateway {
+    addr: String,
+    pid: u32,
+}
+
+// netstat -ano 使用数字地址；监听行的对端为通配地址、端口为 0，无需解析各语言的状态名。
+fn profile_owns_listener(table: &str, peer: SocketAddr, gateway: &ProfileGateway) -> bool {
+    if gateway.pid == 0
+        || gateway
+            .addr
+            .rsplit_once(':')
+            .and_then(|(_, p)| p.parse::<u16>().ok())
+            != Some(peer.port())
+    {
+        return false;
+    }
+    let mut owners = Vec::new();
+    for line in table.lines() {
+        let mut cols = line.split_whitespace();
+        if cols.next() != Some("TCP") {
+            continue;
+        }
+        let Some(local) = cols.next().and_then(|s| s.parse::<SocketAddr>().ok()) else {
+            continue;
+        };
+        let Some(remote) = cols.next().and_then(|s| s.parse::<SocketAddr>().ok()) else {
+            continue;
+        };
+        if local.port() != peer.port() || remote.port() != 0 || !remote.ip().is_unspecified() {
+            continue;
+        }
+        if local.ip() == peer.ip()
+            || (local.ip().is_unspecified() && (local.is_ipv6() || peer.is_ipv4()))
+        {
+            if let Some(pid) = cols.last().and_then(|s| s.parse::<u32>().ok()) {
+                owners.push((local.is_ipv4() == peer.is_ipv4(), pid));
+            }
+        }
+    }
+    // Windows 的双栈监听可能只显示为 [::]。优先采用实际连接所用协议族的监听项。
+    let same_family = owners.iter().any(|(same, _)| *same);
+    !owners.is_empty()
+        && owners
+            .iter()
+            .filter(|(same, _)| *same == same_family)
+            .all(|(_, pid)| *pid == gateway.pid)
+}
+
+async fn verify_setup_gateway(address: &str) -> Result<(), String> {
+    let (_, peer) = magpie::probe_endpoint(address)
+        .await
+        .map_err(|e| e.to_string())?;
+    tokio::task::spawn_blocking(move || {
+        let dir = magpie_config_dir().ok_or("无法定位 Magpie CLI 配置目录。")?;
+        let marker = dir.join("gateway.json");
+        let bytes = std::fs::read(&marker).map_err(|e| format!("无法确认网关归属：{}：{e}", marker.display()))?;
+        let gateway: ProfileGateway = serde_json::from_slice(&bytes).map_err(|e| format!("无法读取网关实例记录：{e}"))?;
+        let system_dir = std::env::var_os("SystemRoot").ok_or("无法定位 Windows 系统目录。")?;
+        let table = background_command(PathBuf::from(system_dir).join("System32/netstat.exe"))
+            .arg("-ano").output().map_err(|e| format!("无法检查网关监听进程：{e}"))?;
+        if !table.status.success() || !profile_owns_listener(&String::from_utf8_lossy(&table.stdout), peer, &gateway) {
+            return Err(format!("所选网关 {peer} 与 Magpie CLI 配置目录 {} 的运行实例不一致。请核对网关地址和 XDG_CONFIG_HOME。", dir.display()));
+        }
+        Ok(())
+    }).await.map_err(|err| err.to_string())?
+}
+
 #[tauri::command]
 pub async fn magpie_setup_opencode_free(
     app: AppHandle,
@@ -794,14 +862,23 @@ pub async fn magpie_setup_opencode_free(
         }
     };
 
-    let app_for_cli = app.clone();
-    let outcome =
-        tokio::task::spawn_blocking(move || configure_opencode_free_via_cli(&app_for_cli))
-            .await
-            .map_err(|err| format!("执行 Magpie 自动配置任务失败：{err}"))??;
-
-    // 6. 确保本机 Magpie 网关已在线（已有运行实例则直接复用，由 Magpie 的文件监听热加载）。
     let mut status = inspect_magpie_status(target_address.clone(), embed.is_hosting_cli()).await?;
+    if status.version.is_some() {
+        verify_setup_gateway(&status.base_url).await?;
+    } else {
+        let url = magpie::validate_base_url(&target_address).map_err(|e| e.to_string())?;
+        let port = url.port_or_known_default();
+        if port != Some(configured_port()) && port != Some(magpie::DEFAULT_PORT) {
+            return Err(format!(
+                "所选网关尚未运行，当前 Magpie CLI 配置的端口为 {}。请核对网关地址和 XDG_CONFIG_HOME。",
+                configured_port()
+            ));
+        }
+    }
+    let app_for_cli = app.clone();
+    let (cli, installed_cli) = tokio::task::spawn_blocking(move || ensure_setup_cli(&app_for_cli))
+        .await
+        .map_err(|e| e.to_string())??;
     if status.version.is_none() {
         emit_progress(
             &app,
@@ -809,7 +886,7 @@ pub async fn magpie_setup_opencode_free(
                 "starting_gateway",
                 "正在启动本机 Magpie 网关…",
                 "",
-                Some(90),
+                Some(38),
             ),
         );
         embed.prepare_page(&app, &state.paths.home).await?;
@@ -823,11 +900,18 @@ pub async fn magpie_setup_opencode_free(
         }
         if status.version.is_none() {
             return Err(
-                "插件与免费路由组已配置完成，但 Magpie 网关尚未在目标地址响应，请点击「启动 Magpie 网关」或检查端口。"
-                    .to_owned(),
+                "Magpie 网关尚未在目标地址响应，请点击「启动 Magpie 网关」或检查端口。".to_owned(),
             );
         }
     }
+
+    // 冷启动、WinGet 安装或并发重启后，必须在首次插件写入前重新确认进程归属。
+    verify_setup_gateway(&status.base_url).await?;
+    let app_for_cli = app.clone();
+    let outcome =
+        tokio::task::spawn_blocking(move || configure_opencode_free_via_cli(&app_for_cli, &cli))
+            .await
+            .map_err(|e| e.to_string())??;
 
     // 7. 轮询等待运行中的网关热加载新插件宿主和路由组，直至 /v1/models 暴露 group/renpy-opencode-free。
     emit_progress(
@@ -878,6 +962,7 @@ pub async fn magpie_setup_opencode_free(
         ));
     }
 
+    verify_setup_gateway(&status.base_url).await?;
     emit_progress(
         &app,
         MagpieSetupProgress::new(
@@ -892,7 +977,7 @@ pub async fn magpie_setup_opencode_free(
         status,
         model: OPENCODE_FREE_MODEL_REF.to_owned(),
         models,
-        installed_cli: outcome.installed_cli,
+        installed_cli,
         installed_plugin: outcome.installed_plugin,
         signed_in: outcome.signed_in,
         group_created: outcome.group_created,
@@ -902,6 +987,35 @@ pub async fn magpie_setup_opencode_free(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn matches_the_selected_socket_to_its_profile_pid() {
+        let profile = ProfileGateway {
+            addr: "127.0.0.1:3425".into(),
+            pid: 41,
+        };
+        let table = "TCP  127.0.0.1:3425  0.0.0.0:0  LISTENING  41\nTCP  [::1]:3425  [::]:0  LISTENING  42\nTCP  127.0.0.1:9876  0.0.0.0:0  LISTENING  41";
+        assert!(profile_owns_listener(
+            table,
+            "127.0.0.1:3425".parse().unwrap(),
+            &profile
+        ));
+        assert!(!profile_owns_listener(
+            table,
+            "[::1]:3425".parse().unwrap(),
+            &profile
+        ));
+        assert!(!profile_owns_listener(
+            table,
+            "127.0.0.1:9876".parse().unwrap(),
+            &profile
+        ));
+        assert!(!profile_owns_listener(
+            "",
+            "127.0.0.1:3425".parse().unwrap(),
+            &profile
+        ));
+    }
 
     #[test]
     fn normalizes_scoped_and_unscoped_plugin_specs() {

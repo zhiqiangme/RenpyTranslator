@@ -37,6 +37,11 @@ struct Hello {
 }
 
 pub async fn probe(address: &str) -> CoreResult<String> {
+    probe_endpoint(address).await.map(|(version, _)| version)
+}
+
+/// 返回实际连接的回环端点，供写配置前核对网关进程（localhost 可能解析到 IPv4 或 IPv6）。
+pub async fn probe_endpoint(address: &str) -> CoreResult<(String, std::net::SocketAddr)> {
     let mut url = validate_base_url(address)?;
     url.set_path("/api/hello");
     let response = reqwest::Client::builder()
@@ -50,13 +55,14 @@ pub async fn probe(address: &str) -> CoreResult<String> {
     if !response.status().is_success() {
         return Err(CoreError::user("检测到的服务未响应 Magpie 网关探测。"));
     }
+    let peer = response.remote_addr().ok_or_else(|| CoreError::user("无法确定 Magpie 网关的连接端点。"))?;
     let body = read_bounded_utf8(response, 4096, "Magpie 网关探测响应过大。").await?;
     let hello: Hello = serde_json::from_str(&body)
         .map_err(|_| CoreError::user("该地址返回的内容不是 Magpie 网关标识。"))?;
     if hello.name != "magpie" || hello.version.trim().is_empty() {
         return Err(CoreError::user("该地址未返回有效的 Magpie 网关标识。"));
     }
-    Ok(hello.version)
+    Ok((hello.version, peer))
 }
 
 pub async fn web_is_running() -> bool {

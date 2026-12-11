@@ -54,7 +54,7 @@ pub(crate) fn magpie_config_dir() -> Option<PathBuf> {
         .map(|dir| dir.join("magpie"))
 }
 
-fn configured_port() -> u16 {
+pub(crate) fn configured_port() -> u16 {
     magpie_config_dir()
         .and_then(|dir| fs::read(dir.join("settings.json")).ok())
         .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
