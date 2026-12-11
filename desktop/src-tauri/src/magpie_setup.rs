@@ -1,4 +1,4 @@
-use std::io::Write;
+use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::{Arc, Mutex, OnceLock};
@@ -31,6 +31,8 @@ pub const OPENCODE_FREE_GROUP_PATTERN: &str = "opencode-zen-free/*";
 const MAGPIE_SETUP_PROGRESS_EVENT: &str = "magpie-setup-progress";
 const CHINA_NPM_REGISTRY: &str = "https://registry.npmmirror.com";
 const MAX_CAPTURE_BYTES: usize = 256 * 1024;
+// 插件清单包含模型元数据，单行和总量均可能远大于面向进度日志的限制。
+const MAX_JSON_BYTES: u64 = 32 * 1024 * 1024;
 
 static SETUP_LOCK: OnceLock<tokio::sync::Mutex<()>> = OnceLock::new();
 
@@ -74,12 +76,17 @@ struct PluginInspection {
 #[derive(Clone, Debug)]
 struct CliOutput {
     success: bool,
+    timed_out: bool,
     exit_code: Option<i32>,
     stdout: String,
     stderr: String,
 }
 
 impl CliOutput {
+    fn retry_plugin_install(&self) -> bool {
+        !self.success && (self.timed_out || should_retry_with_china_mirror(&self.combined()))
+    }
+
     fn combined(&self) -> String {
         if self.stderr.trim().is_empty() {
             self.stdout.clone()
@@ -99,7 +106,12 @@ fn map_winget_progress(progress: MagpieInstallProgress) -> MagpieSetupProgress {
     let mapped_pct = progress
         .percent
         .map(|pct| (8u16 + (u16::from(pct) * 28) / 100).min(36) as u8);
-    MagpieSetupProgress::new("installing_cli", &progress.message, progress.detail, mapped_pct)
+    MagpieSetupProgress::new(
+        "installing_cli",
+        &progress.message,
+        progress.detail,
+        mapped_pct,
+    )
 }
 
 /// 剥离 npm 包规格末尾的 `@version`（如 `@scope/pkg@latest` → `@scope/pkg`），保留作用域前缀。
@@ -143,27 +155,26 @@ fn parse_disabled_builtins(raw_json: &str, required: &[&str]) -> Vec<String> {
 }
 
 /// 解析 `magpie plugin list --json`（空列表时返回 `[]`，非空时返回对象），检查 OpenCode 免费插件状态。
-fn inspect_opencode_free_plugin(raw_json: &str) -> PluginInspection {
-    let Ok(root) = serde_json::from_str::<Value>(raw_json) else {
-        return PluginInspection::default();
-    };
-    let Some(obj) = root.as_object() else {
-        return PluginInspection::default();
-    };
+fn inspect_opencode_free_plugin(raw_json: &str) -> Result<PluginInspection, String> {
+    let root: Value =
+        serde_json::from_str(raw_json).map_err(|err| format!("无法解析 Magpie 插件清单：{err}"))?;
+    if root.as_array().is_some_and(Vec::is_empty) {
+        return Ok(PluginInspection::default());
+    }
+    let plugins = root["plugins"]
+        .as_array()
+        .ok_or("Magpie 插件清单缺少 plugins 数组。")?;
     let mut inspection = PluginInspection::default();
-    if let Some(plugins) = obj.get("plugins").and_then(Value::as_array) {
-        for entry in plugins {
-            let Some(spec) = entry.get("spec").and_then(Value::as_str) else {
-                continue;
-            };
-            if normalize_plugin_name(spec).eq_ignore_ascii_case(OPENCODE_FREE_PLUGIN_SPEC) {
-                inspection.installed = true;
-                inspection.disabled = entry.get("off").and_then(Value::as_bool).unwrap_or(false);
-                break;
-            }
+    for entry in plugins {
+        let spec = entry.get("spec").and_then(Value::as_str)
+            .ok_or("Magpie 插件清单含有缺少 spec 的条目。")?;
+        if normalize_plugin_name(spec).eq_ignore_ascii_case(OPENCODE_FREE_PLUGIN_SPEC) {
+            inspection.installed = true;
+            inspection.disabled = entry.get("off").and_then(Value::as_bool).unwrap_or(false);
+            break;
         }
     }
-    if let Some(providers) = obj.get("providers").and_then(Value::as_array) {
+    if let Some(providers) = root.get("providers").and_then(Value::as_array) {
         for provider in providers {
             if provider
                 .get("id")
@@ -178,7 +189,7 @@ fn inspect_opencode_free_plugin(raw_json: &str) -> PluginInspection {
             }
         }
     }
-    inspection
+    Ok(inspection)
 }
 
 /// 判断插件安装失败是否属于网络/源站问题，从而值得自动切换国内镜像重试一次。
@@ -295,13 +306,44 @@ fn append_bounded(buf: &mut String, line: &str) {
     }
 }
 
+type ProgressCallback = Arc<dyn Fn(&str) + Send + Sync>;
+
+fn capture_cli_stream(
+    mut reader: impl Read,
+    structured: bool,
+    on_line: Option<ProgressCallback>,
+) -> Result<String, String> {
+    if structured {
+        let mut bytes = Vec::new();
+        reader
+            .by_ref()
+            .take(MAX_JSON_BYTES + 1)
+            .read_to_end(&mut bytes)
+            .map_err(|err| format!("读取 Magpie JSON 失败：{err}"))?;
+        if bytes.len() as u64 > MAX_JSON_BYTES {
+            // 管道仍需排空，避免 CLI 因等待写入而超时。
+            io::copy(&mut reader, &mut io::sink()).map_err(|err| err.to_string())?;
+            return Err("Magpie JSON 超过 32 MiB，无法读取完整清单。".into());
+        }
+        return String::from_utf8(bytes).map_err(|err| format!("Magpie JSON 编码无效：{err}"));
+    }
+    let mut output = String::new();
+    read_stream_chunks(reader, |line| {
+        append_bounded(&mut output, line);
+        if let Some(cb) = &on_line {
+            cb(line);
+        }
+    });
+    Ok(output)
+}
+
 fn run_magpie_cli(
     cli: &Path,
     args: &[&str],
     envs: &[(&str, &str)],
     stdin_text: Option<&str>,
     timeout: Duration,
-    on_line: Option<Arc<dyn Fn(&str) + Send + Sync>>,
+    on_line: Option<ProgressCallback>,
 ) -> Result<CliOutput, String> {
     let mut cmd = background_command(cli.to_path_buf());
     cmd.args(args).stdout(Stdio::piped()).stderr(Stdio::piped());
@@ -325,92 +367,59 @@ fn run_magpie_cli(
         let _ = stdin.flush();
     }
 
-    let stdout_buf = Arc::new(Mutex::new(String::new()));
-    let stderr_buf = Arc::new(Mutex::new(String::new()));
-
-    let stdout_handle = child.stdout.take().map(|stdout| {
-        let buf = Arc::clone(&stdout_buf);
-        let cb = on_line.clone();
-        thread::spawn(move || {
-            read_stream_chunks(stdout, |line| {
-                if let Ok(mut guard) = buf.lock() {
-                    append_bounded(&mut guard, line);
-                }
-                if let Some(ref callback) = cb {
-                    callback(line);
-                }
-            });
-        })
-    });
-    let stderr_handle = child.stderr.take().map(|stderr| {
-        let buf = Arc::clone(&stderr_buf);
-        let cb = on_line;
-        thread::spawn(move || {
-            read_stream_chunks(stderr, |line| {
-                if let Ok(mut guard) = buf.lock() {
-                    append_bounded(&mut guard, line);
-                }
-                if let Some(ref callback) = cb {
-                    callback(line);
-                }
-            });
-        })
-    });
+    let structured = args.contains(&"--json");
+    let stdout = child.stdout.take().expect("piped stdout");
+    let stderr = child.stderr.take().expect("piped stderr");
+    let stdout_cb = on_line.clone();
+    let stdout_handle = thread::spawn(move || capture_cli_stream(stdout, structured, stdout_cb));
+    let stderr_handle = thread::spawn(move || capture_cli_stream(stderr, false, on_line));
 
     let started = Instant::now();
     let status = loop {
         match child.try_wait() {
-            Ok(Some(status)) => break status,
+            Ok(Some(status)) => break Some(status),
             Ok(None) => {
                 if started.elapsed() >= timeout {
                     terminate_process_tree(pid, creation_time);
                     let _ = child.wait();
-                    if let Some(handle) = stdout_handle {
-                        let _ = handle.join();
-                    }
-                    if let Some(handle) = stderr_handle {
-                        let _ = handle.join();
-                    }
-                    return Err(format!(
-                        "执行 magpie {} 超时（超过 {} 秒），请检查网络或重试。",
-                        args.join(" "),
-                        timeout.as_secs()
-                    ));
+                    break None;
                 }
                 thread::sleep(Duration::from_millis(50));
             }
             Err(err) => {
                 terminate_process_tree(pid, creation_time);
                 let _ = child.wait();
-                if let Some(handle) = stdout_handle {
-                    let _ = handle.join();
-                }
-                if let Some(handle) = stderr_handle {
-                    let _ = handle.join();
-                }
+                let _ = stdout_handle.join();
+                let _ = stderr_handle.join();
                 return Err(format!("等待 Magpie CLI 结束失败：{err}"));
             }
         }
     };
 
-    if let Some(handle) = stdout_handle {
-        let _ = handle.join();
-    }
-    if let Some(handle) = stderr_handle {
-        let _ = handle.join();
-    }
-
-    let stdout = stdout_buf
-        .lock()
-        .map(|guard| guard.clone())
-        .unwrap_or_default();
-    let stderr = stderr_buf
-        .lock()
-        .map(|guard| guard.clone())
-        .unwrap_or_default();
-
+    let stdout = stdout_handle
+        .join()
+        .map_err(|_| "读取 Magpie 标准输出失败。")?;
+    let stderr = stderr_handle
+        .join()
+        .map_err(|_| "读取 Magpie 标准错误失败。")?;
+    let Some(status) = status else {
+        return Ok(CliOutput {
+            success: false,
+            timed_out: true,
+            exit_code: None,
+            stdout: String::new(),
+            stderr: format!(
+                "执行 magpie {} 超时（超过 {} 秒）。",
+                args.join(" "),
+                timeout.as_secs()
+            ),
+        });
+    };
+    let stdout = stdout?;
+    let stderr = stderr?;
     Ok(CliOutput {
         success: status.success(),
+        timed_out: false,
         exit_code: status.code(),
         stdout,
         stderr,
@@ -502,13 +511,14 @@ fn configure_opencode_free_via_cli(app: &AppHandle) -> Result<CliSetupOutcome, S
         None,
         Duration::from_secs(60),
         None,
-    )
-    .ok()
-    .filter(|out| out.success);
-    let list_ok = plugin_list_out.is_some();
-    let mut inspection = plugin_list_out
-        .map(|out| inspect_opencode_free_plugin(&out.stdout))
-        .unwrap_or_default();
+    )?;
+    if !plugin_list_out.success {
+        return Err(format!(
+            "读取 Magpie 插件清单失败：{}",
+            summarize_cli_error(&plugin_list_out)
+        ));
+    }
+    let inspection = inspect_opencode_free_plugin(&plugin_list_out.stdout)?;
 
     // 3. 未安装则自动安装；使用 MAGPIE_MIRRORS=on 允许官方源失败时自动回退镜像，且不改动用户全局设置。
     let mut installed_plugin = false;
@@ -553,7 +563,7 @@ fn configure_opencode_free_via_cli(app: &AppHandle) -> Result<CliSetupOutcome, S
             Duration::from_secs(300),
             Some(on_line),
         )?;
-        if !add_out.success && should_retry_with_china_mirror(&add_out.combined()) {
+        if add_out.retry_plugin_install() {
             emit_progress(
                 app,
                 MagpieSetupProgress::new(
@@ -582,20 +592,6 @@ fn configure_opencode_free_via_cli(app: &AppHandle) -> Result<CliSetupOutcome, S
             ));
         }
         installed_plugin = true;
-        // 若初次列举失败，重新检查一次以防该插件此前曾被用户手动停用（add 会保留 off 状态）。
-        if !list_ok
-            && let Ok(relist) = run_magpie_cli(
-                &cli,
-                &["plugin", "list", "--json"],
-                &[],
-                None,
-                Duration::from_secs(30),
-                None,
-            )
-            && relist.success
-        {
-            inspection = inspect_opencode_free_plugin(&relist.stdout);
-        }
     }
 
     if inspection.disabled {
@@ -670,20 +666,29 @@ fn configure_opencode_free_via_cli(app: &AppHandle) -> Result<CliSetupOutcome, S
             Some(84),
         ),
     );
-    let existing_group = run_magpie_cli(
+    let id_arg = format!("id={OPENCODE_FREE_GROUP_ID}");
+    let models_arg = format!("models={OPENCODE_FREE_GROUP_PATTERN}");
+    // group 查询与 set 都接受显示名；只有带显式 ID 的 add 会精确检查 ID 是否已存在。
+    let mut group_out = run_magpie_cli(
         &cli,
-        &["group", OPENCODE_FREE_GROUP_ID],
+        &[
+            "group",
+            "add",
+            OPENCODE_FREE_GROUP_NAME,
+            &id_arg,
+            &models_arg,
+            "routing=rotate",
+            "stays=off",
+        ],
         &[],
         None,
         Duration::from_secs(60),
         None,
     )?;
-    let name_arg = format!("name={OPENCODE_FREE_GROUP_NAME}");
-    let id_arg = format!("id={OPENCODE_FREE_GROUP_ID}");
-    let models_arg = format!("models={OPENCODE_FREE_GROUP_PATTERN}");
-
-    let (group_out, group_created) = if existing_group.success {
-        let out = run_magpie_cli(
+    let group_created = group_out.success;
+    if !group_created && exact_group_already_exists(&group_out.stderr) {
+        let name_arg = format!("name={OPENCODE_FREE_GROUP_NAME}");
+        group_out = run_magpie_cli(
             &cli,
             &[
                 "group",
@@ -699,26 +704,7 @@ fn configure_opencode_free_via_cli(app: &AppHandle) -> Result<CliSetupOutcome, S
             Duration::from_secs(60),
             None,
         )?;
-        (out, false)
-    } else {
-        let out = run_magpie_cli(
-            &cli,
-            &[
-                "group",
-                "add",
-                OPENCODE_FREE_GROUP_NAME,
-                &id_arg,
-                &models_arg,
-                "routing=rotate",
-                "stays=off",
-            ],
-            &[],
-            None,
-            Duration::from_secs(60),
-            None,
-        )?;
-        (out, true)
-    };
+    }
     if !group_out.success {
         return Err(format!(
             "配置自动路由组失败：{}",
@@ -747,6 +733,16 @@ fn configure_opencode_free_via_cli(app: &AppHandle) -> Result<CliSetupOutcome, S
         installed_plugin,
         signed_in,
         group_created,
+    })
+}
+
+fn exact_group_already_exists(stderr: &str) -> bool {
+    let duplicate = format!("there is a group {OPENCODE_FREE_GROUP_ID} already:");
+    strip_ansi_sequences(stderr).lines().any(|line| {
+        let line = line.trim();
+        line.strip_prefix("magpie: ")
+            .unwrap_or(line)
+            .starts_with(&duplicate)
     })
 }
 
@@ -799,16 +795,22 @@ pub async fn magpie_setup_opencode_free(
     };
 
     let app_for_cli = app.clone();
-    let outcome = tokio::task::spawn_blocking(move || configure_opencode_free_via_cli(&app_for_cli))
-        .await
-        .map_err(|err| format!("执行 Magpie 自动配置任务失败：{err}"))??;
+    let outcome =
+        tokio::task::spawn_blocking(move || configure_opencode_free_via_cli(&app_for_cli))
+            .await
+            .map_err(|err| format!("执行 Magpie 自动配置任务失败：{err}"))??;
 
     // 6. 确保本机 Magpie 网关已在线（已有运行实例则直接复用，由 Magpie 的文件监听热加载）。
     let mut status = inspect_magpie_status(target_address.clone(), embed.is_hosting_cli()).await?;
     if status.version.is_none() {
         emit_progress(
             &app,
-            MagpieSetupProgress::new("starting_gateway", "正在启动本机 Magpie 网关…", "", Some(90)),
+            MagpieSetupProgress::new(
+                "starting_gateway",
+                "正在启动本机 Magpie 网关…",
+                "",
+                Some(90),
+            ),
         );
         embed.prepare_page(&app, &state.paths.home).await?;
         status = inspect_magpie_status(target_address.clone(), embed.is_hosting_cli()).await?;
@@ -859,11 +861,10 @@ pub async fn magpie_setup_opencode_free(
 
     if !has_model_ref(&models, OPENCODE_FREE_MODEL_REF) {
         if let Some(cli) = magpie_cli()
-            && let Some(diag) =
-                tokio::task::spawn_blocking(move || diagnose_missing_group(&cli))
-                    .await
-                    .ok()
-                    .flatten()
+            && let Some(diag) = tokio::task::spawn_blocking(move || diagnose_missing_group(&cli))
+                .await
+                .ok()
+                .flatten()
         {
             return Err(diag);
         }
@@ -916,7 +917,10 @@ mod tests {
             normalize_plugin_name("@magpie-community/opencode-zen-free-auth"),
             "@magpie-community/opencode-zen-free-auth"
         );
-        assert_eq!(normalize_plugin_name("opencode-gemini-auth@1.0.0"), "opencode-gemini-auth");
+        assert_eq!(
+            normalize_plugin_name("opencode-gemini-auth@1.0.0"),
+            "opencode-gemini-auth"
+        );
     }
 
     #[test]
@@ -939,7 +943,7 @@ mod tests {
     fn inspects_empty_and_populated_plugin_list_json() {
         // 未安装任何插件时，magpie plugin list --json 输出空数组 []。
         assert_eq!(
-            inspect_opencode_free_plugin("[]"),
+            inspect_opencode_free_plugin("[]").unwrap(),
             PluginInspection::default()
         );
 
@@ -952,7 +956,7 @@ mod tests {
             ]
         }"#;
         assert_eq!(
-            inspect_opencode_free_plugin(populated),
+            inspect_opencode_free_plugin(populated).unwrap(),
             PluginInspection {
                 installed: true,
                 disabled: true,
@@ -969,13 +973,46 @@ mod tests {
             ]
         }"#;
         assert_eq!(
-            inspect_opencode_free_plugin(installed_unsigned),
+            inspect_opencode_free_plugin(installed_unsigned).unwrap(),
             PluginInspection {
                 installed: true,
                 disabled: false,
                 signed_in: false,
             }
         );
+    }
+
+    #[test]
+    fn only_updates_on_an_explicit_duplicate_of_the_requested_id() {
+        assert!(exact_group_already_exists(
+            "magpie: there is a group renpy-opencode-free already: magpie group set renpy-opencode-free k=v… changes it"
+        ));
+        assert!(!exact_group_already_exists(
+            "magpie: there is a group other already: magpie group set other"
+        ));
+        assert!(!exact_group_already_exists(
+            "renpy-opencode-free  group/unrelated"
+        ));
+        assert!(!exact_group_already_exists(
+            "magpie: could not write groups"
+        ));
+    }
+
+    #[test]
+    fn preserves_large_plugin_lists_and_rejects_invalid_json() {
+        let raw = serde_json::json!({
+            "metadata": "长".repeat(120_000),
+            "plugins": [{"spec": OPENCODE_FREE_PLUGIN_SPEC}],
+            "providers": [{"id": OPENCODE_FREE_PROVIDER_ID, "signedIn": true}],
+        })
+        .to_string();
+        let captured = capture_cli_stream(raw.as_bytes(), true, None).unwrap();
+        assert_eq!(captured, raw);
+        let state = inspect_opencode_free_plugin(&captured).unwrap();
+        assert!(state.installed && state.signed_in);
+        for invalid in ["{", "{}", "[1]"] {
+            assert!(inspect_opencode_free_plugin(invalid).is_err());
+        }
     }
 
     #[test]
@@ -1008,6 +1045,7 @@ mod tests {
         );
         let out = CliOutput {
             success: false,
+            timed_out: false,
             exit_code: Some(1),
             stdout: "".to_owned(),
             stderr: "\x1b[31merror: network timeout\x1b[0m\n".to_owned(),
@@ -1036,7 +1074,11 @@ mod tests {
         let seen_clone = Arc::clone(&seen);
         let out = run_magpie_cli(
             cmd,
-            &["/V:ON", "/C", "set /p k= && echo GOT:!k! && echo ERR_LINE 1>&2"],
+            &[
+                "/V:ON",
+                "/C",
+                "set /p k= && echo GOT:!k! && echo ERR_LINE 1>&2",
+            ],
             &[],
             Some("public\n"),
             Duration::from_secs(5),
@@ -1054,13 +1096,14 @@ mod tests {
 
         let timed_out = run_magpie_cli(
             cmd,
-            &["/C", "ping -n 6 127.0.0.1 >nul"],
+            &["/D", "/C", "for /L %i in (1,1,2147483647) do @rem wait"],
             &[],
             None,
             Duration::from_millis(250),
             None,
         );
-        assert!(timed_out.is_err());
-        assert!(timed_out.unwrap_err().contains("超时"));
+        let timed_out = timed_out.unwrap();
+        assert!(timed_out.timed_out && timed_out.retry_plugin_install());
+        assert!(summarize_cli_error(&timed_out).contains("超时"));
     }
 }
