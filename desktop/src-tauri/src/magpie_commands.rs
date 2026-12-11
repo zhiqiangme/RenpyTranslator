@@ -1,13 +1,14 @@
 use std::env;
 use std::fs;
 use std::io::Read;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use renpy_translator_core::magpie;
+use renpy_translator_core::process::{RunningProcess, snapshot_running_processes};
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, State};
 
@@ -35,7 +36,7 @@ impl MagpieInstallProgress {
     }
 }
 
-#[derive(Serialize)]
+#[derive(Clone, Debug, Serialize)]
 pub struct MagpieStatus {
     pub base_url: String,
     pub version: Option<String>,
@@ -45,13 +46,17 @@ pub struct MagpieStatus {
     pub managed_by_app: bool,
 }
 
-fn configured_port() -> u16 {
-    let config_dir = env::var_os("XDG_CONFIG_HOME")
+pub(crate) fn magpie_config_dir() -> Option<PathBuf> {
+    env::var_os("XDG_CONFIG_HOME")
         .filter(|value| !value.is_empty())
         .map(PathBuf::from)
-        .or_else(|| env::var_os("USERPROFILE").map(|home| PathBuf::from(home).join(".config")));
-    config_dir
-        .and_then(|dir| fs::read(dir.join("magpie").join("settings.json")).ok())
+        .or_else(|| env::var_os("USERPROFILE").map(|home| PathBuf::from(home).join(".config")))
+        .map(|dir| dir.join("magpie"))
+}
+
+fn configured_port() -> u16 {
+    magpie_config_dir()
+        .and_then(|dir| fs::read(dir.join("settings.json")).ok())
         .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
         .and_then(|settings| settings.get("port").and_then(serde_json::Value::as_u64))
         .and_then(|port| u16::try_from(port).ok())
@@ -63,7 +68,7 @@ fn local_app_data() -> Option<PathBuf> {
     env::var_os("LOCALAPPDATA").map(PathBuf::from)
 }
 
-fn winget_path() -> Option<PathBuf> {
+pub(crate) fn winget_path() -> Option<PathBuf> {
     local_app_data()
         .map(|dir| dir.join("Microsoft").join("WindowsApps").join("winget.exe"))
         .filter(|path| path.is_file())
@@ -79,6 +84,41 @@ fn path_command(names: &[&str]) -> Option<PathBuf> {
                 .map(|name| dir.join(name))
                 .find(|path| path.is_file())
         })
+}
+
+fn resolve_cli_from_process_exe(exe_path: &Path) -> Option<PathBuf> {
+    let file_name = exe_path
+        .file_name()
+        .map(|name| name.to_string_lossy().to_ascii_lowercase())?;
+    // 排除插件运行时 Bun 进程与非 Magpie 进程（防止 gateway.json 遗留 PID 被复用后误调其他程序）。
+    if file_name == "magpie-bun.exe" || !file_name.starts_with("magpie") {
+        return None;
+    }
+    if let Some(parent) = exe_path.parent() {
+        let sibling_com = parent.join("magpie.com");
+        if sibling_com.is_file() {
+            return Some(sibling_com);
+        }
+    }
+    if matches!(
+        file_name.as_str(),
+        "magpie.com"
+            | "magpie.exe"
+            | "magpie-cli-windows-amd64.exe"
+            | "magpie-cli-windows-arm64.exe"
+    ) && exe_path.is_file()
+    {
+        return Some(exe_path.to_path_buf());
+    }
+    None
+}
+
+fn cli_from_gateway_file(config_dir: &Path, running: &[RunningProcess]) -> Option<PathBuf> {
+    let bytes = fs::read(config_dir.join("gateway.json")).ok()?;
+    let json: serde_json::Value = serde_json::from_slice(&bytes).ok()?;
+    let pid = u32::try_from(json.get("pid")?.as_u64()?).ok()?;
+    let proc_info = running.iter().find(|proc_info| proc_info.pid == pid)?;
+    resolve_cli_from_process_exe(&proc_info.exe_path)
 }
 
 pub(crate) fn magpie_cli() -> Option<PathBuf> {
@@ -113,7 +153,17 @@ pub(crate) fn magpie_cli() -> Option<PathBuf> {
             return Some(installed);
         }
     }
-    path_command(CLI_FILES)
+    if let Some(found) = path_command(CLI_FILES) {
+        return Some(found);
+    }
+    // 兜底：若用户自行运行便携版或自定义目录的 Magpie，从 gateway.json 的 PID 反查可执行文件。
+    if let Some(config_dir) = magpie_config_dir() {
+        let running = snapshot_running_processes();
+        if let Some(found) = cli_from_gateway_file(&config_dir, &running) {
+            return Some(found);
+        }
+    }
+    None
 }
 
 pub(crate) fn background_command(executable: PathBuf) -> Command {
@@ -167,7 +217,7 @@ pub async fn magpie_status(
     inspect_magpie_status(address, embed.is_hosting_cli()).await
 }
 
-fn strip_ansi_sequences(raw: &str) -> String {
+pub(crate) fn strip_ansi_sequences(raw: &str) -> String {
     let mut out = String::with_capacity(raw.len());
     let mut chars = raw.chars().peekable();
     while let Some(ch) = chars.next() {
@@ -406,7 +456,7 @@ fn parse_winget_progress(
     None
 }
 
-fn read_stream_chunks<R: Read>(mut reader: R, mut on_chunk: impl FnMut(&str)) {
+pub(crate) fn read_stream_chunks<R: Read>(mut reader: R, mut on_chunk: impl FnMut(&str)) {
     let mut buf = [0u8; 1024];
     let mut line = Vec::with_capacity(256);
     while let Ok(count) = reader.read(&mut buf) {
@@ -432,7 +482,7 @@ fn read_stream_chunks<R: Read>(mut reader: R, mut on_chunk: impl FnMut(&str)) {
 }
 
 fn handle_winget_chunk(
-    app: &AppHandle,
+    on_progress: &(dyn Fn(MagpieInstallProgress) + Send + Sync),
     shared: &Mutex<(MagpieInstallProgress, Instant)>,
     chunk: &str,
 ) {
@@ -455,83 +505,96 @@ fn handle_winget_chunk(
     guard.0 = next.clone();
     guard.1 = now;
     drop(guard);
-    let _ = app.emit(MAGPIE_INSTALL_PROGRESS_EVENT, next);
+    on_progress(next);
+}
+
+pub(crate) fn install_cli_blocking_with_callback(
+    winget: PathBuf,
+    on_progress: Arc<dyn Fn(MagpieInstallProgress) + Send + Sync>,
+) -> Result<PathBuf, String> {
+    let initial = MagpieInstallProgress::new(
+        "preparing",
+        "正在通过 WinGet 查找 Magpie CLI…",
+        "",
+        None,
+    );
+    on_progress(initial.clone());
+    let shared = Arc::new(Mutex::new((initial, Instant::now())));
+
+    let mut child = background_command(winget)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .args([
+            "install",
+            "--id",
+            WINGET_PACKAGE,
+            "--exact",
+            "--source",
+            "winget",
+            "--scope",
+            "user",
+            "--accept-source-agreements",
+            "--accept-package-agreements",
+            "--disable-interactivity",
+        ])
+        .spawn()
+        .map_err(|err| format!("启动 WinGet 失败：{err}"))?;
+
+    let stdout_handle = child.stdout.take().map(|stdout| {
+        let cb = Arc::clone(&on_progress);
+        let shared_clone = Arc::clone(&shared);
+        thread::spawn(move || {
+            read_stream_chunks(stdout, |chunk| {
+                handle_winget_chunk(cb.as_ref(), &shared_clone, chunk);
+            });
+        })
+    });
+    let stderr_handle = child.stderr.take().map(|stderr| {
+        let cb = Arc::clone(&on_progress);
+        let shared_clone = Arc::clone(&shared);
+        thread::spawn(move || {
+            read_stream_chunks(stderr, |chunk| {
+                handle_winget_chunk(cb.as_ref(), &shared_clone, chunk);
+            });
+        })
+    });
+
+    let status = child
+        .wait()
+        .map_err(|err| format!("等待 WinGet 结束失败：{err}"))?;
+    if let Some(handle) = stdout_handle {
+        let _ = handle.join();
+    }
+    if let Some(handle) = stderr_handle {
+        let _ = handle.join();
+    }
+
+    let installed = magpie_cli();
+    if !status.success() && installed.is_none() {
+        return Err(format!(
+            "WinGet 安装 Magpie 失败（{status}），可重试或从官网下载。"
+        ));
+    }
+    let Some(cli_path) = installed else {
+        return Err("WinGet 已结束，但未找到 Magpie CLI。可重新启动管理器后检测。".into());
+    };
+    on_progress(MagpieInstallProgress::new(
+        "done",
+        "Magpie CLI 安装完成",
+        "",
+        Some(100),
+    ));
+    Ok(cli_path)
 }
 
 #[tauri::command]
 pub async fn magpie_install_cli(app: AppHandle) -> Result<(), String> {
     let winget = winget_path().ok_or("未找到 WinGet，可从 Magpie 官网下载。")?;
     tokio::task::spawn_blocking(move || {
-        let initial = MagpieInstallProgress::new(
-            "preparing",
-            "正在通过 WinGet 查找 Magpie CLI…",
-            "",
-            None,
-        );
-        let _ = app.emit(MAGPIE_INSTALL_PROGRESS_EVENT, initial.clone());
-        let shared = Arc::new(Mutex::new((initial, Instant::now())));
-
-        let mut child = background_command(winget)
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .args([
-                "install",
-                "--id",
-                WINGET_PACKAGE,
-                "--exact",
-                "--source",
-                "winget",
-                "--scope",
-                "user",
-                "--accept-source-agreements",
-                "--accept-package-agreements",
-                "--disable-interactivity",
-            ])
-            .spawn()
-            .map_err(|err| format!("启动 WinGet 失败：{err}"))?;
-
-        let stdout_handle = child.stdout.take().map(|stdout| {
-            let app_clone = app.clone();
-            let shared_clone = Arc::clone(&shared);
-            thread::spawn(move || {
-                read_stream_chunks(stdout, |chunk| {
-                    handle_winget_chunk(&app_clone, &shared_clone, chunk);
-                });
-            })
+        let on_progress: Arc<dyn Fn(MagpieInstallProgress) + Send + Sync> = Arc::new(move |p| {
+            let _ = app.emit(MAGPIE_INSTALL_PROGRESS_EVENT, p);
         });
-        let stderr_handle = child.stderr.take().map(|stderr| {
-            let app_clone = app.clone();
-            let shared_clone = Arc::clone(&shared);
-            thread::spawn(move || {
-                read_stream_chunks(stderr, |chunk| {
-                    handle_winget_chunk(&app_clone, &shared_clone, chunk);
-                });
-            })
-        });
-
-        let status = child
-            .wait()
-            .map_err(|err| format!("等待 WinGet 结束失败：{err}"))?;
-        if let Some(handle) = stdout_handle {
-            let _ = handle.join();
-        }
-        if let Some(handle) = stderr_handle {
-            let _ = handle.join();
-        }
-
-        if !status.success() && magpie_cli().is_none() {
-            return Err(format!(
-                "WinGet 安装 Magpie 失败（{status}），可重试或从官网下载。"
-            ));
-        }
-        if magpie_cli().is_none() {
-            return Err("WinGet 已结束，但未找到 Magpie CLI。可重新启动管理器后检测。".into());
-        }
-        let _ = app.emit(
-            MAGPIE_INSTALL_PROGRESS_EVENT,
-            MagpieInstallProgress::new("done", "Magpie CLI 安装完成", "", Some(100)),
-        );
-        Ok(())
+        install_cli_blocking_with_callback(winget, on_progress).map(|_| ())
     })
     .await
     .map_err(|err| format!("无法完成 WinGet 安装：{err}"))?
@@ -600,5 +663,50 @@ mod tests {
         let done = parse_winget_progress("已成功安装", &install).unwrap();
         assert_eq!(done.stage, "done");
         assert_eq!(done.percent, Some(100));
+    }
+
+    #[test]
+    fn resolves_cli_from_gateway_pid_and_prefers_sibling_com() {
+        let dir = env::temp_dir().join(format!(
+            "renpy_magpie_gw_cli_test_{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        let desktop_dir = dir.join("desktop");
+        let portable_dir = dir.join("portable");
+        let config_dir = dir.join("config");
+        fs::create_dir_all(&desktop_dir).unwrap();
+        fs::create_dir_all(&portable_dir).unwrap();
+        fs::create_dir_all(&config_dir).unwrap();
+
+        let desktop_exe = desktop_dir.join("magpie.exe");
+        let desktop_com = desktop_dir.join("magpie.com");
+        let desktop_bun = desktop_dir.join("magpie-bun.exe");
+        let portable_cli = portable_dir.join("magpie-cli-windows-amd64.exe");
+        let other_exe = portable_dir.join("notepad.exe");
+        for path in [
+            &desktop_exe,
+            &desktop_com,
+            &desktop_bun,
+            &portable_cli,
+            &other_exe,
+        ] {
+            fs::write(path, b"").unwrap();
+        }
+
+        // 桌面版 magpie.exe 同目录存在 magpie.com 时，优先调用控制台入口 magpie.com。
+        assert_eq!(resolve_cli_from_process_exe(&desktop_exe), Some(desktop_com.clone()));
+        assert_eq!(resolve_cli_from_process_exe(&desktop_bun), None);
+        assert_eq!(resolve_cli_from_process_exe(&portable_cli), Some(portable_cli.clone()));
+        assert_eq!(resolve_cli_from_process_exe(&other_exe), None);
+
+        fs::write(config_dir.join("gateway.json"), r#"{"pid": 4242}"#).unwrap();
+        let running = vec![RunningProcess {
+            pid: 4242,
+            parent_pid: 1,
+            exe_path: desktop_exe,
+        }];
+        assert_eq!(cli_from_gateway_file(&config_dir, &running), Some(desktop_com));
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }

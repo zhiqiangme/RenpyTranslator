@@ -13,6 +13,7 @@ export const LOCAL_PROVIDER_ID = '__local_managed__';
 export const LOCAL_MODEL_ID = 'local-managed';
 export const MAGPIE_PROVIDER_ID = 'magpie-local';
 export const MAGPIE_BASE_URL = 'http://127.0.0.1:3425/v1';
+export const MAGPIE_OPENCODE_FREE_MODEL = 'group/renpy-opencode-free';
 export const GENERIC_PACK_ID = 'custom';
 export const CUSTOM_FOLDER_PACK_ID = 'folder';
 
@@ -46,6 +47,23 @@ export interface MagpieInstallProgress {
   message: string;
   detail: string;
   percent: number | null;
+}
+
+export interface MagpieSetupProgress {
+  stage: string;
+  message: string;
+  detail: string;
+  percent: number | null;
+}
+
+export interface MagpieSetupFreeResult {
+  status: MagpieStatus;
+  model: string;
+  models: string[];
+  installed_cli: boolean;
+  installed_plugin: boolean;
+  signed_in: boolean;
+  group_created: boolean;
 }
 
 export type MagpieExitAction = 'none' | 'auto_stop' | 'prompt_orphan';

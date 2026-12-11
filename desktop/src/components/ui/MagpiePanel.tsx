@@ -1,8 +1,16 @@
 import * as React from 'react';
 import { openUrl } from '@tauri-apps/plugin-opener';
-import { AlertTriangle, Download, ExternalLink, Play, RefreshCw, Square } from 'lucide-react';
+import {
+  AlertTriangle,
+  Download,
+  ExternalLink,
+  Play,
+  RefreshCw,
+  Sparkles,
+  Square,
+} from 'lucide-react';
 import { api, errorMessage } from '@/lib/api';
-import type { MagpieInstallProgress, MagpieStatus } from '@/lib/types';
+import type { MagpieInstallProgress, MagpieSetupProgress, MagpieStatus } from '@/lib/types';
 import { Badge, Button, Card, Hint, ProgressBar, SectionTitle } from './primitives';
 
 const DOWNLOAD_URL = 'https://github.com/yetone/magpie/releases/latest';
@@ -11,14 +19,17 @@ export function MagpiePanel({
   address,
   disabled,
   installing,
+  settingUpFree,
   startingGateway,
   stoppingGateway,
   installProgress,
+  setupProgress,
   installMessage,
   gatewayError,
   probeToken,
   refreshToken,
   onInstallCli,
+  onSetupOpencodeFree,
   onStartGateway,
   onStopGateway,
   onAddressChange,
@@ -28,14 +39,17 @@ export function MagpiePanel({
   address: string;
   disabled: boolean;
   installing: boolean;
+  settingUpFree: boolean;
   startingGateway: boolean;
   stoppingGateway: boolean;
   installProgress: MagpieInstallProgress | null;
+  setupProgress: MagpieSetupProgress | null;
   installMessage: string;
   gatewayError: string;
   probeToken: number;
   refreshToken: number;
   onInstallCli: () => void;
+  onSetupOpencodeFree: () => void;
   onStartGateway: () => void;
   onStopGateway: () => void;
   onAddressChange: (address: string) => void;
@@ -47,7 +61,7 @@ export function MagpiePanel({
   const [checking, setChecking] = React.useState(true);
   const [openError, setOpenError] = React.useState('');
   const prevAddressRef = React.useRef(address);
-  const busy = disabled || installing || startingGateway || stoppingGateway;
+  const busy = disabled || installing || settingUpFree || startingGateway || stoppingGateway;
 
   React.useEffect(() => {
     let current = true;
@@ -80,21 +94,26 @@ export function MagpiePanel({
 
   const detectedAddress = status?.version && status.base_url !== address ? status.base_url : null;
   const canStartGateway = Boolean(
-    !installing && status && !status.version && status.cli_available
+    !installing && !settingUpFree && status && !status.version && status.cli_available
   );
-  const canStopGateway = Boolean(!installing && status?.managed_by_app);
+  const canStopGateway = Boolean(!installing && !settingUpFree && status?.managed_by_app);
+  const canSetupOpencodeFree =
+    settingUpFree ||
+    Boolean(!installing && status && (status.cli_available || status.winget_available));
   const showInstallCliButton =
     installing ||
     Boolean(
-      status &&
+      !settingUpFree &&
+        status &&
         !status.cli_available &&
         !status.web_available &&
         !status.version &&
         status.winget_available
     );
+  const activeProgress = settingUpFree ? setupProgress : installing ? installProgress : null;
   const percent =
-    installProgress?.percent !== null && installProgress?.percent !== undefined
-      ? Math.max(0, Math.min(100, Math.round(installProgress.percent)))
+    activeProgress?.percent !== null && activeProgress?.percent !== undefined
+      ? Math.max(0, Math.min(100, Math.round(activeProgress.percent)))
       : null;
 
   const alertText = openError || gatewayError;
@@ -105,42 +124,46 @@ export function MagpiePanel({
         <SectionTitle className="mb-0">Magpie 网关</SectionTitle>
         <Badge
           tone={
-            startingGateway || stoppingGateway || checking
+            settingUpFree || startingGateway || stoppingGateway || checking
               ? 'accent'
               : status?.version
                 ? 'success'
                 : 'neutral'
           }
         >
-          {startingGateway
-            ? '正在启动'
-            : stoppingGateway
-              ? '正在停止'
-              : checking
-                ? '检测中'
-                : status?.version
-                  ? status.managed_by_app
-                    ? '已连接 · 托管运行'
-                    : '已连接'
-                  : '未就绪'}
+          {settingUpFree
+            ? '正在自动配置'
+            : startingGateway
+              ? '正在启动'
+              : stoppingGateway
+                ? '正在停止'
+                : checking
+                  ? '检测中'
+                  : status?.version
+                    ? status.managed_by_app
+                      ? '已连接 · 托管运行'
+                      : '已连接'
+                    : '未就绪'}
         </Badge>
       </div>
       <Hint className="mb-3">
-        {startingGateway
-          ? '正在拉起本机 Magpie CLI 网关，请稍候…'
-          : stoppingGateway
-            ? '正在停止管理器托管的 Magpie CLI…'
-            : checking && !status
-              ? '正在检测本机 Magpie 网关…'
-              : status?.version
-                ? status.managed_by_app
-                  ? `已由管理器托管运行 Magpie ${status.version} · ${status.base_url}（关闭窗口将自动收进系统托盘）`
-                  : `检测到 Magpie ${status.version} · ${status.base_url}`
-                : status?.cli_available
-                  ? '网关未启动。可点击「启动 Magpie 网关」拉起后台托管，或打开「Magpie 配置」管理供应商。'
-                  : status
-                    ? '网关未就绪。请打开 Magpie 配置，或确认所填 API 地址是网关地址。'
-                    : '请填写本机 Magpie 网关的 API 地址，例如 http://127.0.0.1:3425/v1。'}
+        {settingUpFree
+          ? '正在自动安装 OpenCode Zen 免费插件、创建动态免费路由组并同步至翻译器，请稍候…'
+          : startingGateway
+            ? '正在拉起本机 Magpie CLI 网关，请稍候…'
+            : stoppingGateway
+              ? '正在停止管理器托管的 Magpie CLI…'
+              : checking && !status
+                ? '正在检测本机 Magpie 网关…'
+                : status?.version
+                  ? status.managed_by_app
+                    ? `已由管理器托管运行 Magpie ${status.version} · ${status.base_url}（关闭窗口将自动收进系统托盘）`
+                    : `检测到 Magpie ${status.version} · ${status.base_url}`
+                  : status?.cli_available
+                    ? '网关未启动。可点击「一键配置免费模型」自动完成插件安装与路由组选中，或手动启动网关 / 打开配置页。'
+                    : status
+                      ? '网关未就绪。可使用「一键配置免费模型」自动安装并配置，或打开 Magpie 配置确认地址。'
+                      : '请填写本机 Magpie 网关的 API 地址，例如 http://127.0.0.1:3425/v1。'}
       </Hint>
       <div className="flex flex-wrap items-center gap-2">
         {detectedAddress && (
@@ -153,9 +176,25 @@ export function MagpiePanel({
             使用检测到的地址
           </Button>
         )}
-        {(canStartGateway || startingGateway) && (
+        {canSetupOpencodeFree && (
           <Button
             variant={detectedAddress ? 'default' : 'primary'}
+            size="sm"
+            disabled={busy}
+            loading={settingUpFree}
+            title="自动安装 OpenCode Zen 免费插件、启用免费凭证、创建动态自动路由组并在翻译器中选中"
+            onClick={() => {
+              setOpenError('');
+              onSetupOpencodeFree();
+            }}
+          >
+            <Sparkles className="h-3.5 w-3.5" />
+            {settingUpFree ? '正在自动配置免费模型…' : '一键配置免费模型'}
+          </Button>
+        )}
+        {(canStartGateway || startingGateway) && (
+          <Button
+            variant={detectedAddress || canSetupOpencodeFree ? 'default' : 'primary'}
             size="sm"
             disabled={busy}
             loading={startingGateway}
@@ -170,7 +209,11 @@ export function MagpiePanel({
         )}
         {(status?.cli_available || status?.web_available) && (
           <Button
-            variant={detectedAddress || canStartGateway || startingGateway ? 'default' : 'primary'}
+            variant={
+              detectedAddress || canSetupOpencodeFree || canStartGateway || startingGateway
+                ? 'default'
+                : 'primary'
+            }
             size="sm"
             disabled={busy}
             onClick={onOpenConfig}
@@ -196,7 +239,7 @@ export function MagpiePanel({
         )}
         {showInstallCliButton && (
           <Button
-            variant={detectedAddress ? 'default' : 'primary'}
+            variant={detectedAddress || canSetupOpencodeFree ? 'default' : 'primary'}
             size="sm"
             disabled={busy}
             loading={installing}
@@ -206,7 +249,7 @@ export function MagpiePanel({
             }}
           >
             <Download className="h-3.5 w-3.5" />
-            {installing ? '正在通过 WinGet 安装 CLI…' : '通过 WinGet 安装 CLI'}
+            {installing ? '正在通过 WinGet 安装 CLI…' : '仅安装 Magpie CLI'}
           </Button>
         )}
         <Button
@@ -218,29 +261,37 @@ export function MagpiePanel({
           <RefreshCw className="h-3.5 w-3.5" />
           重新检测
         </Button>
-        {status && !status.cli_available && !status.web_available && !status.version && !installing && (
-          <Button
-            size="sm"
-            variant="ghost"
-            disabled={busy}
-            onClick={() => void openUrl(DOWNLOAD_URL).catch((err) => setOpenError(errorMessage(err)))}
-          >
-            <ExternalLink className="h-3.5 w-3.5" />
-            官网下载
-          </Button>
-        )}
+        {status &&
+          !status.cli_available &&
+          !status.web_available &&
+          !status.version &&
+          !installing &&
+          !settingUpFree && (
+            <Button
+              size="sm"
+              variant="ghost"
+              disabled={busy}
+              onClick={() => void openUrl(DOWNLOAD_URL).catch((err) => setOpenError(errorMessage(err)))}
+            >
+              <ExternalLink className="h-3.5 w-3.5" />
+              官网下载
+            </Button>
+          )}
       </div>
 
-      {installing && (
+      {(installing || settingUpFree) && (
         <div className="mt-3 rounded-lg bg-[var(--surface-sunken)] border border-[var(--border)] px-3.5 py-2.5 space-y-2">
           <div className="flex items-center justify-between gap-2 text-[12px]">
             <span className="text-[var(--text-primary)] truncate">
-              {installProgress?.message || '正在通过 WinGet 安装 Magpie CLI…'}
+              {activeProgress?.message ||
+                (settingUpFree
+                  ? '正在自动配置 OpenCode Zen 免费模型…'
+                  : '正在通过 WinGet 安装 Magpie CLI…')}
             </span>
             <span className="font-mono text-[var(--text-secondary)] shrink-0">
               {percent !== null
-                ? `${percent}%${installProgress?.detail ? ` · ${installProgress.detail}` : ''}`
-                : installProgress?.detail || ''}
+                ? `${percent}%${activeProgress?.detail ? ` · ${activeProgress.detail}` : ''}`
+                : activeProgress?.detail || ''}
             </span>
           </div>
           <ProgressBar percent={percent} />
@@ -259,8 +310,8 @@ export function MagpiePanel({
         <Hint className="mt-2.5">
           {installMessage ||
             (status?.managed_by_app
-              ? '供应商账号在 Magpie 中配置。当前由管理器托管 Magpie CLI，关闭窗口将收进系统托盘继续服务游戏，右键托盘图标可完全退出。'
-              : '供应商账号在 Magpie 中配置。使用实时翻译时，请保持 Magpie 网关运行（由管理器拉起 CLI 后，关闭窗口会自动收进系统托盘）。')}
+              ? '点击「一键配置免费模型」可跳过手动配置，自动接入 OpenCode Zen 免费路由组（受上游公共限流影响）。当前由管理器托管 Magpie CLI，关闭窗口将收进系统托盘继续服务游戏。'
+              : '点击「一键配置免费模型」可跳过手动配置，自动接入 OpenCode Zen 免费路由组（受上游公共限流影响）；也可打开「Magpie 配置」管理自有供应商与密钥。')}
         </Hint>
       )}
     </Card>

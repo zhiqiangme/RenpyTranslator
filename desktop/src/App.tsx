@@ -12,6 +12,7 @@ import {
   LOCAL_MODEL_ID,
   LOCAL_PROVIDER_ID,
   MAGPIE_BASE_URL,
+  MAGPIE_OPENCODE_FREE_MODEL,
   MAGPIE_PROVIDER_ID,
   type ApiKeyDraft,
   type ApiTestResult,
@@ -35,6 +36,7 @@ import {
   type MagpieExitAction,
   type MagpieHostEvent,
   type MagpieInstallProgress,
+  type MagpieSetupProgress,
   type ModelOption,
   type PageId,
   type ParamsView,
@@ -262,16 +264,20 @@ export function App() {
   const [lastTestResult, setLastTestResult] = React.useState<ApiTestResult | null>(null);
   const [params, setParams] = React.useState<ParamsView>(EMPTY_PARAMS);
 
-  // 跨页面保留 Magpie CLI 安装进度与网关托管状态，避免切换页签后状态丢失
+  // 跨页面保留 Magpie CLI 安装、免费模型自动配置进度与网关托管状态，避免切换页签后状态丢失
   const [magpieHosted, setMagpieHosted] = React.useState(false);
   const [magpieInstalling, setMagpieInstalling] = React.useState(false);
   const magpieInstallingRef = React.useRef(false);
+  const [magpieSettingUpFree, setMagpieSettingUpFree] = React.useState(false);
+  const magpieSettingUpFreeRef = React.useRef(false);
   const [magpieGatewayBusy, setMagpieGatewayBusy] = React.useState<'starting' | 'stopping' | null>(
     null
   );
   const magpieGatewayBusyRef = React.useRef(false);
   const [magpieInstallProgress, setMagpieInstallProgress] =
     React.useState<MagpieInstallProgress | null>(null);
+  const [magpieSetupProgress, setMagpieSetupProgress] =
+    React.useState<MagpieSetupProgress | null>(null);
   const [magpieInstallMessage, setMagpieInstallMessage] = React.useState('');
   const [magpieGatewayError, setMagpieGatewayError] = React.useState('');
   const [magpieProbeToken, setMagpieProbeToken] = React.useState(0);
@@ -453,13 +459,23 @@ export function App() {
     document.documentElement.classList.toggle('dark', next.is_dark);
   }, []);
 
-  const cachedModelsForUrl = React.useCallback((url: string, usesLocal: boolean): ModelOption[] => {
-    if (usesLocal) return [{ id: LOCAL_MODEL_ID, label: '本机托管' }];
-    const key = normalizeAddressCacheKey(url);
-    if (!key) return [];
-    const list = fetchedModelsCacheRef.current[key] ?? [];
-    return list.map((id) => ({ id, label: '' }));
+  const formatModelOption = React.useCallback((id: string): ModelOption => {
+    return {
+      id,
+      label: id.toLowerCase() === MAGPIE_OPENCODE_FREE_MODEL ? 'OpenCode 免费路由' : '',
+    };
   }, []);
+
+  const cachedModelsForUrl = React.useCallback(
+    (url: string, usesLocal: boolean): ModelOption[] => {
+      if (usesLocal) return [{ id: LOCAL_MODEL_ID, label: '本机托管' }];
+      const key = normalizeAddressCacheKey(url);
+      if (!key) return [];
+      const list = fetchedModelsCacheRef.current[key] ?? [];
+      return list.map(formatModelOption);
+    },
+    [formatModelOption]
+  );
 
   const rememberProviderDraft = React.useCallback(
     (root: string, providerId: string, draft: ProviderDraftMemory) => {
@@ -496,18 +512,35 @@ export function App() {
           ? LOCAL_PROVIDER_ID
           : 'custom';
       const scopeRoot = rootOverride ?? loadedRootRef.current;
+      // 若用户在尚未读取游戏时刚完成 Magpie 一键配置，读取未填模型的新游戏时自动继承该预选路由组。
+      const preselectedFree =
+        providerId === MAGPIE_PROVIDER_ID && !cfg.model.trim() && scopeRoot.trim() !== ''
+          ? getProviderMemory('', MAGPIE_PROVIDER_ID)
+          : null;
+      const shouldInheritPreselected = Boolean(
+        preselectedFree && preselectedFree.model.trim().toLowerCase() === MAGPIE_OPENCODE_FREE_MODEL
+      );
+      const effectiveBaseUrl = shouldInheritPreselected
+        ? preselectedFree!.baseUrl.trim() || cfg.base_url
+        : cfg.base_url;
+      const effectiveModel = shouldInheritPreselected ? preselectedFree!.model.trim() : cfg.model;
+
       if (providerId !== LOCAL_PROVIDER_ID) {
         rememberProviderDraft(scopeRoot, providerId, {
-          baseUrl: cfg.base_url,
-          model: cfg.model,
+          baseUrl: effectiveBaseUrl,
+          model: effectiveModel,
         });
       }
       setSavedConfig(cfg);
       setSelectedProviderId(providerId);
-      setBaseUrl(cfg.base_url);
-      setModel(cfg.model);
-      setModelOptions(cachedModelsForUrl(cfg.base_url, usesLocal));
-      setModelFetchStatus('');
+      setBaseUrl(effectiveBaseUrl);
+      setModel(effectiveModel);
+      setModelOptions(cachedModelsForUrl(effectiveBaseUrl, usesLocal));
+      setModelFetchStatus(
+        shouldInheritPreselected
+          ? `已自动沿用刚配置的免费自动路由组（${effectiveModel}），点击「保存配置」写入当前游戏。`
+          : ''
+      );
       setDraftKey(EMPTY_KEY);
       setClearKey(false);
       setHasEncryptedKey(cfg.has_encrypted_key);
@@ -516,7 +549,7 @@ export function App() {
       setCustomFontPath(cfg.font_preset === CUSTOM_FONT_PRESET ? cfg.font : '');
       setParams(cfg.params);
     },
-    [cachedModelsForUrl, rememberProviderDraft]
+    [cachedModelsForUrl, getProviderMemory, rememberProviderDraft]
   );
 
   const applyLoadedGame = React.useCallback(
@@ -650,6 +683,7 @@ export function App() {
     let unlistenLocalDownload: (() => void) | undefined;
     let unlistenPretranslateBatch: (() => void) | undefined;
     let unlistenMagpieInstall: (() => void) | undefined;
+    let unlistenMagpieSetup: (() => void) | undefined;
     let unlistenMagpieHost: (() => void) | undefined;
     let unlistenNavigatePage: (() => void) | undefined;
 
@@ -776,6 +810,15 @@ export function App() {
       })
       .catch(() => {});
 
+    listen<MagpieSetupProgress>('magpie-setup-progress', (event) => {
+      if (mounted) setMagpieSetupProgress(event.payload);
+    })
+      .then((fn) => {
+        if (!mounted) fn();
+        else unlistenMagpieSetup = fn;
+      })
+      .catch(() => {});
+
     listen<MagpieHostEvent>('magpie-status-changed', (event) => {
       if (!mounted) return;
       setMagpieHosted(event.payload.hosted);
@@ -814,6 +857,7 @@ export function App() {
       unlistenLocalDownload?.();
       unlistenPretranslateBatch?.();
       unlistenMagpieInstall?.();
+      unlistenMagpieSetup?.();
       unlistenMagpieHost?.();
       unlistenNavigatePage?.();
       media.removeEventListener('change', onSystemThemeChange);
@@ -839,7 +883,7 @@ export function App() {
 
   const handleCloseRequest = React.useEffectEvent(async () => {
     if (closePendingRef.current) return;
-    if (busy || magpieInstalling || magpieGatewayBusy !== null) {
+    if (busy || magpieInstalling || magpieSettingUpFree || magpieGatewayBusy !== null) {
       pushToast(CLOSE_BLOCKED_MESSAGE, 'warning');
       return;
     }
@@ -897,7 +941,7 @@ export function App() {
 
   const handleTrayExitRequest = React.useEffectEvent(async () => {
     if (closePendingRef.current) return;
-    if (busy || magpieInstalling || magpieGatewayBusy !== null) {
+    if (busy || magpieInstalling || magpieSettingUpFree || magpieGatewayBusy !== null) {
       pushToast(CLOSE_BLOCKED_MESSAGE, 'warning');
       return;
     }
@@ -1516,7 +1560,7 @@ export function App() {
   };
 
   const handleInstallMagpieCli = React.useCallback(async () => {
-    if (magpieInstallingRef.current) return;
+    if (magpieInstallingRef.current || magpieSettingUpFreeRef.current) return;
     magpieInstallingRef.current = true;
     setMagpieInstalling(true);
     setMagpieInstallMessage('');
@@ -1545,8 +1589,110 @@ export function App() {
     }
   }, [appendLog, pushToast]);
 
+  const handleSetupMagpieOpencodeFree = React.useCallback(
+    async (returnToApi = false) => {
+      if (
+        magpieSettingUpFreeRef.current ||
+        magpieInstallingRef.current ||
+        magpieGatewayBusyRef.current
+      ) {
+        return;
+      }
+      magpieSettingUpFreeRef.current = true;
+      setMagpieSettingUpFree(true);
+      setMagpieGatewayError('');
+      setMagpieInstallMessage('');
+      setMagpieSetupProgress({
+        stage: 'checking',
+        message: '正在检查本机 Magpie 环境…',
+        detail: '',
+        percent: 5,
+      });
+      const targetAddress =
+        selectedProviderIdRef.current === MAGPIE_PROVIDER_ID && baseUrlRef.current.trim()
+          ? baseUrlRef.current.trim()
+          : MAGPIE_BASE_URL;
+      appendLog('正在自动配置 Magpie（OpenCode Zen 免费插件与自动路由组）…');
+      try {
+        const result = await api.magpieSetupOpencodeFree(targetAddress);
+        const resolvedUrl = result.status.base_url;
+        setMagpieHosted(result.status.managed_by_app);
+        setSelectedProviderId(MAGPIE_PROVIDER_ID);
+        setClearKey(false);
+        setDraftKey(EMPTY_KEY);
+        setBaseUrl(resolvedUrl);
+        setModel(result.model);
+        setLastTestResult(null);
+
+        const cacheKey = normalizeAddressCacheKey(resolvedUrl);
+        if (cacheKey) {
+          fetchedModelsCacheRef.current = {
+            ...fetchedModelsCacheRef.current,
+            [cacheKey]: result.models,
+          };
+          writeFetchedModelsCache(fetchedModelsCacheRef.current);
+        }
+        setModelOptions(result.models.map(formatModelOption));
+        rememberProviderDraft(loadedRootRef.current, MAGPIE_PROVIDER_ID, {
+          baseUrl: resolvedUrl,
+          model: result.model,
+        });
+        if (!loadedRootRef.current) {
+          rememberProviderDraft('', MAGPIE_PROVIDER_ID, {
+            baseUrl: resolvedUrl,
+            model: result.model,
+          });
+        }
+
+        const steps: string[] = [];
+        if (result.installed_cli) steps.push('已安装 Magpie CLI');
+        if (result.installed_plugin) steps.push('已安装 OpenCode Zen 免费插件');
+        if (result.signed_in) steps.push('已启用免费公共凭证');
+        steps.push(result.group_created ? '已创建免费自动路由组' : '已同步免费自动路由组');
+        const stepSummary = steps.join('、');
+
+        const nextHint = loadedRootRef.current
+          ? `已自动配置并选中 ${result.model}（共 ${result.models.length} 项可用），点击「保存配置」或「测试连接 / 翻译」即可使用。`
+          : `已自动配置并预选 ${result.model}（共 ${result.models.length} 项可用），前往「游戏管理」读取游戏后保存即可生效。`;
+        setModelFetchStatus(nextHint);
+        setMagpieInstallMessage(
+          `${stepSummary}，已在翻译器中自动选中 ${result.model}。`
+        );
+        appendLog(`${stepSummary}，已自动选中 ${result.model}。`, 'success');
+        pushToast(
+          loadedRootRef.current
+            ? `已自动配置并选中 ${result.model}，记得保存配置`
+            : `已自动配置并预选 ${result.model}`,
+          'success'
+        );
+        if (returnToApi) {
+          setActivePage('api');
+        }
+      } catch (err) {
+        const reason = errorMessage(err);
+        setMagpieGatewayError(reason);
+        setMagpieInstallMessage(reason);
+        appendLog(`自动配置 Magpie 免费模型失败：${reason}`, 'error');
+        pushToast(`自动配置失败：${reason}`, 'error');
+      } finally {
+        magpieSettingUpFreeRef.current = false;
+        setMagpieSettingUpFree(false);
+        setMagpieSetupProgress(null);
+        setMagpieProbeToken((token) => token + 1);
+        setMagpiePanelRefreshToken((token) => token + 1);
+      }
+    },
+    [appendLog, formatModelOption, pushToast, rememberProviderDraft]
+  );
+
   const handleStartMagpieGateway = React.useCallback(async () => {
-    if (magpieGatewayBusyRef.current || magpieInstallingRef.current) return;
+    if (
+      magpieGatewayBusyRef.current ||
+      magpieInstallingRef.current ||
+      magpieSettingUpFreeRef.current
+    ) {
+      return;
+    }
     magpieGatewayBusyRef.current = true;
     setMagpieGatewayBusy('starting');
     setMagpieGatewayError('');
@@ -1582,7 +1728,13 @@ export function App() {
   }, [appendLog, pushToast]);
 
   const handleStopMagpieGateway = React.useCallback(async () => {
-    if (magpieGatewayBusyRef.current || magpieInstallingRef.current) return;
+    if (
+      magpieGatewayBusyRef.current ||
+      magpieInstallingRef.current ||
+      magpieSettingUpFreeRef.current
+    ) {
+      return;
+    }
     magpieGatewayBusyRef.current = true;
     setMagpieGatewayBusy('stopping');
     setMagpieGatewayError('');
@@ -2469,7 +2621,7 @@ export function App() {
         };
         writeFetchedModelsCache(fetchedModelsCacheRef.current);
       }
-      setModelOptions(fetched.map((id) => ({ id, label: '' })));
+      setModelOptions(fetched.map(formatModelOption));
       if (selectedProviderId !== MAGPIE_PROVIDER_ID && !model.trim() && fetched.length > 0) {
         setModel(fetched[0]);
       }
@@ -2732,10 +2884,13 @@ export function App() {
               baseUrl={baseUrl}
               hosted={magpieHosted}
               installing={magpieInstalling}
+              settingUpFree={magpieSettingUpFree}
               installProgress={magpieInstallProgress}
+              setupProgress={magpieSetupProgress}
               installMessage={magpieInstallMessage}
               probeToken={magpieProbeToken}
               onInstallCli={handleInstallMagpieCli}
+              onSetupOpencodeFree={() => void handleSetupMagpieOpencodeFree(true)}
               onBack={() => setActivePage('api')}
             />
           ) : activePage === 'advanced' ? (
@@ -2849,14 +3004,17 @@ export function App() {
                 localEnabled={localEnabled}
                 localActiveModelName={localActiveModelName}
                 magpieInstalling={magpieInstalling}
+                magpieSettingUpFree={magpieSettingUpFree}
                 magpieStartingGateway={magpieGatewayBusy === 'starting'}
                 magpieStoppingGateway={magpieGatewayBusy === 'stopping'}
                 magpieInstallProgress={magpieInstallProgress}
+                magpieSetupProgress={magpieSetupProgress}
                 magpieInstallMessage={magpieInstallMessage}
                 magpieGatewayError={magpieGatewayError}
                 magpieProbeToken={magpieProbeToken}
                 magpiePanelRefreshToken={magpiePanelRefreshToken}
                 onInstallMagpieCli={handleInstallMagpieCli}
+                onSetupMagpieOpencodeFree={() => void handleSetupMagpieOpencodeFree(false)}
                 onStartMagpieGateway={handleStartMagpieGateway}
                 onStopMagpieGateway={handleStopMagpieGateway}
                 onMagpieHostedChange={setMagpieHosted}

@@ -25,6 +25,7 @@ import type {
   LocalModelPageSnapshot,
   LocalModelSettings,
   MagpieExitAction,
+  MagpieSetupFreeResult,
   MagpieStatus,
   ParamsView,
   ParsePreview,
@@ -48,6 +49,8 @@ export const api = {
   reconnectWorkspace: (previous: string, root: string) => invoke<void>('reconnect_game_workspace', { previous, root }),
   magpieStatus: (address: string) => invoke<MagpieStatus>('magpie_status', { address }),
   magpieInstallCli: () => invoke<void>('magpie_install_cli'),
+  magpieSetupOpencodeFree: (address: string) =>
+    invoke<MagpieSetupFreeResult>('magpie_setup_opencode_free', { address }),
   magpiePrepareEmbed: () => invoke<void>('magpie_prepare_embed'),
   magpieStartGateway: (address: string) =>
     invoke<MagpieStatus>('magpie_start_gateway', { address }),

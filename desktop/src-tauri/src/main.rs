@@ -5,6 +5,7 @@ mod library_commands;
 mod local_commands;
 mod magpie_commands;
 mod magpie_embed;
+mod magpie_setup;
 mod pretranslate_commands;
 mod tray;
 mod window_chrome;
@@ -209,6 +210,7 @@ fn main() {
             commands::test_api,
             magpie_commands::magpie_status,
             magpie_commands::magpie_install_cli,
+            magpie_setup::magpie_setup_opencode_free,
             magpie_embed::magpie_prepare_embed,
             magpie_embed::magpie_start_gateway,
             magpie_embed::magpie_stop_gateway,

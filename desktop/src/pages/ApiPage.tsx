@@ -32,6 +32,7 @@ import {
   type ApiTestResult,
   type BusyTask,
   type MagpieInstallProgress,
+  type MagpieSetupProgress,
   type ModelOption,
 } from '@/lib/types';
 
@@ -57,14 +58,17 @@ export interface ApiPageProps {
   localEnabled: boolean;
   localActiveModelName: string;
   magpieInstalling: boolean;
+  magpieSettingUpFree: boolean;
   magpieStartingGateway: boolean;
   magpieStoppingGateway: boolean;
   magpieInstallProgress: MagpieInstallProgress | null;
+  magpieSetupProgress: MagpieSetupProgress | null;
   magpieInstallMessage: string;
   magpieGatewayError: string;
   magpieProbeToken: number;
   magpiePanelRefreshToken: number;
   onInstallMagpieCli: () => void;
+  onSetupMagpieOpencodeFree: () => void;
   onStartMagpieGateway: () => void;
   onStopMagpieGateway: () => void;
   onMagpieHostedChange: (hosted: boolean) => void;
@@ -106,14 +110,17 @@ export function ApiPage({
   localEnabled,
   localActiveModelName,
   magpieInstalling,
+  magpieSettingUpFree,
   magpieStartingGateway,
   magpieStoppingGateway,
   magpieInstallProgress,
+  magpieSetupProgress,
   magpieInstallMessage,
   magpieGatewayError,
   magpieProbeToken,
   magpiePanelRefreshToken,
   onInstallMagpieCli,
+  onSetupMagpieOpencodeFree,
   onStartMagpieGateway,
   onStopMagpieGateway,
   onMagpieHostedChange,
@@ -207,14 +214,17 @@ export function ApiPage({
           address={baseUrl}
           disabled={busy}
           installing={magpieInstalling}
+          settingUpFree={magpieSettingUpFree}
           startingGateway={magpieStartingGateway}
           stoppingGateway={magpieStoppingGateway}
           installProgress={magpieInstallProgress}
+          setupProgress={magpieSetupProgress}
           installMessage={magpieInstallMessage}
           gatewayError={magpieGatewayError}
           probeToken={magpieProbeToken}
           refreshToken={magpiePanelRefreshToken}
           onInstallCli={onInstallMagpieCli}
+          onSetupOpencodeFree={onSetupMagpieOpencodeFree}
           onStartGateway={onStartMagpieGateway}
           onStopGateway={onStopMagpieGateway}
           onAddressChange={onBaseUrlChange}
