@@ -12,7 +12,7 @@ use renpy_translator_core::config::{
     AppPaths, AppThemeMode, CUSTOM_FONT_PRESET, DroppedItem, INSTALL_SUCCESS_HINT,
     MAGPIE_TRAY_HINT, THEME_SETTING_KEY, bundled_protected_names, default_config, font_preset,
     game_data_dir, hint_hidden, inspect_dropped_path as core_inspect_dropped_path,
-    load_game_config, manager_version, pack_protected_names, read_bool, read_games_history,
+    load_game_config_with_source, manager_version, pack_protected_names, read_bool, read_games_history,
     read_string, remove_game_from_history, set_hint_hidden, system_font, system_prefers_dark,
     validate_custom_font, validate_game_root, write_games_history, write_setting,
 };
@@ -132,6 +132,7 @@ pub struct CloseWindowResult {
 
 #[derive(Debug, Clone, Serialize)]
 pub struct LoadedGamePayload {
+    pub has_saved_config: bool,
     pub root: String,
     pub config: ConfigView,
     pub installation: InstallationState,
@@ -587,10 +588,10 @@ pub async fn load_game(
     root: String,
 ) -> Result<LoadedGamePayload, String> {
     let paths = state.paths.clone();
-    let (canonical_root, cfg, installation, cache_stats) =
+    let (canonical_root, (cfg, has_saved_config), installation, cache_stats) =
         tauri::async_runtime::spawn_blocking(move || {
             let valid_root = validate_game_root(&root)?;
-            let cfg = load_game_config(&paths, &valid_root)?;
+            let cfg = load_game_config_with_source(&paths, &valid_root)?;
             let inst = inspect_installation(&paths, &valid_root)?;
             let stats = inspect_cache_stats(&paths.backups, &valid_root)?;
             Ok::<_, CoreError>((valid_root.to_string_lossy().to_string(), cfg, inst, stats))
@@ -616,6 +617,7 @@ pub async fn load_game(
     };
 
     Ok(LoadedGamePayload {
+        has_saved_config,
         root: canonical_root,
         config: view,
         installation,

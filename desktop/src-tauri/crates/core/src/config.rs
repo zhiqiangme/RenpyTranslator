@@ -792,8 +792,16 @@ pub fn shared_defaults(cfg: &Map<String, Value>) -> Map<String, Value> {
 
 /// 读取游戏配置；缺失时返回默认配置；旧版缺少的新字段按游戏默认值补齐（密钥字段不补）。
 pub fn load_game_config(paths: &AppPaths, root: &Path) -> CoreResult<Map<String, Value>> {
+    load_game_config_with_source(paths, root).map(|(config, _)| config)
+}
+
+/// 在同一次读取中记录配置来源，用于区分未配置的新游戏与主动保存了空模型的游戏。
+pub fn load_game_config_with_source(
+    paths: &AppPaths,
+    root: &Path,
+) -> CoreResult<(Map<String, Value>, bool)> {
     let path = game_data_dir(root)?.join("config.json");
-    if !path.is_file() {
+    if !path.try_exists()? {
         let mut cfg = default_config(paths)?;
         let template = paths.home.join("game-defaults.json");
         no_links(&template)?;
@@ -801,7 +809,7 @@ pub fn load_game_config(paths: &AppPaths, root: &Path) -> CoreResult<Map<String,
             cfg.extend(shared_defaults(&read_json_object(&template)?));
         }
         apply_game_names(paths, root, &mut cfg)?;
-        return Ok(cfg);
+        return Ok((cfg, false));
     }
     let mut config = read_json_object(&path)?;
     if config.get("use_magpie").and_then(Value::as_bool) != Some(true) {
@@ -816,7 +824,7 @@ pub fn load_game_config(paths: &AppPaths, root: &Path) -> CoreResult<Map<String,
         }
     }
     apply_game_names(paths, root, &mut config)?;
-    Ok(config)
+    Ok((config, true))
 }
 
 /// 统一将明文或新填写的 API Key 用 DPAPI 加密写入 api_key_encrypted 并清空明文字段。

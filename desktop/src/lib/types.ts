@@ -222,6 +222,7 @@ export type DroppedItem =
   | { kind: 'translation_pack'; directory: string };
 
 export interface LoadedGamePayload {
+  has_saved_config: boolean;
   root: string;
   config: ConfigView;
   installation: InstallationState;

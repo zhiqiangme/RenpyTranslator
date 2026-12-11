@@ -97,6 +97,7 @@ const EMPTY_PARAMS: ParamsView = {
 
 const CLOSE_BLOCKED_MESSAGE = '正在执行任务，请等待当前操作完成后再关闭窗口';
 const FETCHED_MODELS_STORAGE_KEY = 'renpy-translator:fetched-models:v1';
+const PENDING_FREE_SETUP_KEY = 'renpy-translator:pending-free-setup:v1';
 const PROVIDER_MEMORY_STORAGE_KEY = 'renpy-translator:provider-memory:v1';
 
 interface ProviderDraftMemory {
@@ -172,6 +173,17 @@ function writeProviderMemoryCache(cache: Record<string, Record<string, ProviderD
   } catch {
     // 忽略持久化异常。
   }
+}
+
+// 旧版本将未选游戏时的免费组放在普通渠道草稿中。迁移后用空串标记已经消费。
+function initialPendingFreeUrl(legacy?: ProviderDraftMemory): string {
+  try {
+    const pending = window.localStorage.getItem(PENDING_FREE_SETUP_KEY);
+    if (pending !== null) return pending;
+  } catch {
+    // 当前会话仍可在内存里预选。
+  }
+  return legacy?.model.toLowerCase() === MAGPIE_OPENCODE_FREE_MODEL ? legacy.baseUrl : '';
 }
 
 function paramsEqual(a: ParamsView, b: ParamsView): boolean {
@@ -288,6 +300,23 @@ export function App() {
   const providerMemoryCacheRef = React.useRef<
     Record<string, Record<string, ProviderDraftMemory>>
   >(readProviderMemoryCache());
+  const pendingFreeUrlRef = React.useRef<string | null>(null);
+  if (pendingFreeUrlRef.current === null) {
+    const legacy = providerMemoryCacheRef.current[normalizeGameScopeKey('')]?.[MAGPIE_PROVIDER_ID];
+    pendingFreeUrlRef.current = initialPendingFreeUrl(legacy);
+  }
+  const rememberPendingFreeUrl = React.useCallback((url: string) => {
+    pendingFreeUrlRef.current = url;
+    try {
+      window.localStorage.setItem(PENDING_FREE_SETUP_KEY, url);
+    } catch {
+      // 存储不可用时，同次运行仍可向首个未配置的游戏传递预选。
+    }
+  }, []);
+  React.useEffect(() => {
+    rememberPendingFreeUrl(pendingFreeUrlRef.current ?? '');
+  }, [rememberPendingFreeUrl]);
+  const apiFormRevision = React.useRef(0);
   const loadedRootRef = React.useRef(loadedRoot);
   loadedRootRef.current = loadedRoot;
   const selectedProviderIdRef = React.useRef(selectedProviderId);
@@ -305,6 +334,10 @@ export function App() {
   const localPort = localSnapshot?.settings.port ?? 18321;
   const localPortRef = React.useRef(localPort);
   localPortRef.current = localPort;
+  const invalidateApiSelection = React.useCallback(() => {
+    apiFormRevision.current++;
+    if (!loadedRootRef.current && pendingFreeUrlRef.current) rememberPendingFreeUrl('');
+  }, [rememberPendingFreeUrl]);
   const localEnabled = Boolean(localSnapshot?.settings.enabled);
   const hasLegacyApi = Boolean(
     savedConfig && !savedConfig.use_magpie && !isLocalGatewayUrl(savedConfig.base_url, localPort)
@@ -503,7 +536,8 @@ export function App() {
   );
 
   const applyConfigToForm = React.useCallback(
-    (cfg: ConfigView, portForLocal?: number, rootOverride?: string) => {
+    (cfg: ConfigView, portForLocal?: number, rootOverride?: string, newGame = false) => {
+      apiFormRevision.current++;
       const effectivePort = portForLocal ?? localPortRef.current;
       const usesLocal = !cfg.use_magpie && isLocalGatewayUrl(cfg.base_url, effectivePort);
       const providerId = cfg.use_magpie
@@ -512,18 +546,18 @@ export function App() {
           ? LOCAL_PROVIDER_ID
           : 'custom';
       const scopeRoot = rootOverride ?? loadedRootRef.current;
-      // 若用户在尚未读取游戏时刚完成 Magpie 一键配置，读取未填模型的新游戏时自动继承该预选路由组。
-      const preselectedFree =
-        providerId === MAGPIE_PROVIDER_ID && !cfg.model.trim() && scopeRoot.trim() !== ''
-          ? getProviderMemory('', MAGPIE_PROVIDER_ID)
-          : null;
-      const shouldInheritPreselected = Boolean(
-        preselectedFree && preselectedFree.model.trim().toLowerCase() === MAGPIE_OPENCODE_FREE_MODEL
-      );
-      const effectiveBaseUrl = shouldInheritPreselected
-        ? preselectedFree!.baseUrl.trim() || cfg.base_url
-        : cfg.base_url;
-      const effectiveModel = shouldInheritPreselected ? preselectedFree!.model.trim() : cfg.model;
+      const pendingUrl = pendingFreeUrlRef.current;
+      const configAddress = normalizeAddressCacheKey(cfg.base_url);
+      const canPreselect =
+        providerId === MAGPIE_PROVIDER_ID &&
+        !cfg.model.trim() &&
+        (!scopeRoot || newGame) &&
+        (configAddress === normalizeAddressCacheKey(MAGPIE_BASE_URL) ||
+          configAddress === normalizeAddressCacheKey(pendingUrl ?? ''));
+      const preselectedUrl = canPreselect ? pendingUrl : '';
+      const effectiveBaseUrl = preselectedUrl || cfg.base_url;
+      const effectiveModel = preselectedUrl ? MAGPIE_OPENCODE_FREE_MODEL : cfg.model;
+      if (preselectedUrl && newGame) rememberPendingFreeUrl('');
 
       if (providerId !== LOCAL_PROVIDER_ID) {
         rememberProviderDraft(scopeRoot, providerId, {
@@ -537,7 +571,7 @@ export function App() {
       setModel(effectiveModel);
       setModelOptions(cachedModelsForUrl(effectiveBaseUrl, usesLocal));
       setModelFetchStatus(
-        shouldInheritPreselected
+        preselectedUrl && newGame
           ? `已自动沿用刚配置的免费自动路由组（${effectiveModel}），点击「保存配置」写入当前游戏。`
           : ''
       );
@@ -549,7 +583,7 @@ export function App() {
       setCustomFontPath(cfg.font_preset === CUSTOM_FONT_PRESET ? cfg.font : '');
       setParams(cfg.params);
     },
-    [cachedModelsForUrl, getProviderMemory, rememberProviderDraft]
+    [cachedModelsForUrl, rememberPendingFreeUrl, rememberProviderDraft]
   );
 
   const applyLoadedGame = React.useCallback(
@@ -568,6 +602,7 @@ export function App() {
       } = {}
     ) => {
       const packs = packsOverride ?? bundledPacksRef.current;
+      const switchedGame = loadedRootRef.current !== loaded.root;
       setGameRoot(loaded.root);
       setLoadedRoot(loaded.root);
       loadedRootRef.current = loaded.root;
@@ -586,7 +621,10 @@ export function App() {
               : GENERIC_PACK_ID;
         setSelectedPack(nextPack);
       }
-      if (refreshConfig) applyConfigToForm(loaded.config, portForLocal, loaded.root);
+      if (refreshConfig) {
+        const newGame = switchedGame && loaded.has_saved_config === false;
+        applyConfigToForm(loaded.config, portForLocal, loaded.root, newGame);
+      }
       appendLog(loaded.installation.status);
       if (
         refreshPack &&
@@ -604,6 +642,7 @@ export function App() {
 
   const syncFormToLocalModel = React.useCallback(
     (port: number) => {
+      invalidateApiSelection();
       // 切往本机模型前保留当前非本机渠道（如 Magpie）的模型和地址，切回时自动恢复。
       if (selectedProviderIdRef.current !== LOCAL_PROVIDER_ID) {
         rememberProviderDraft(loadedRootRef.current, selectedProviderIdRef.current, {
@@ -622,7 +661,7 @@ export function App() {
       setClearKey(false);
       setLastTestResult(null);
     },
-    [rememberProviderDraft]
+    [invalidateApiSelection, rememberProviderDraft]
   );
 
   // 仅当已加载具体游戏目录时才将表单改动视为“未保存配置”
@@ -646,6 +685,7 @@ export function App() {
 
   const handleDiscardApiChanges = React.useCallback(() => {
     if (!savedConfig) return;
+    invalidateApiSelection();
     const usesLocal = !savedConfig.use_magpie && isLocalGatewayUrl(savedConfig.base_url, localPort);
     const providerId = savedConfig.use_magpie
       ? MAGPIE_PROVIDER_ID
@@ -667,7 +707,7 @@ export function App() {
     setClearKey(false);
     setLastTestResult(null);
     pushToast('已还原未保存的 API 改动', 'info');
-  }, [cachedModelsForUrl, localPort, pushToast, rememberProviderDraft, savedConfig]);
+  }, [cachedModelsForUrl, invalidateApiSelection, localPort, pushToast, rememberProviderDraft, savedConfig]);
 
   const handleDiscardAdvancedChanges = React.useCallback(() => {
     if (!savedConfig) return;
@@ -1554,7 +1594,10 @@ export function App() {
   };
 
   const changeApiAddress = (address: string) => {
-    if (address !== baseUrl) setDraftKey(EMPTY_KEY);
+    if (address !== baseUrl) {
+      invalidateApiSelection();
+      setDraftKey(EMPTY_KEY);
+    }
     setMagpieGatewayError('');
     setBaseUrl(address);
   };
@@ -1608,22 +1651,24 @@ export function App() {
         detail: '',
         percent: 5,
       });
+      const originRoot = loadedRootRef.current;
+      const originProvider = selectedProviderIdRef.current;
+      const originAddress = baseUrlRef.current;
+      const originModel = modelRef.current;
+      const revision = apiFormRevision.current;
+      const sameForm = () =>
+        revision === apiFormRevision.current &&
+        originRoot === loadedRootRef.current &&
+        originProvider === selectedProviderIdRef.current &&
+        originAddress === baseUrlRef.current &&
+        originModel === modelRef.current;
       const targetAddress =
-        selectedProviderIdRef.current === MAGPIE_PROVIDER_ID && baseUrlRef.current.trim()
-          ? baseUrlRef.current.trim()
-          : MAGPIE_BASE_URL;
+        originProvider === MAGPIE_PROVIDER_ID && originAddress.trim() ? originAddress.trim() : MAGPIE_BASE_URL;
       appendLog('正在自动配置 Magpie（OpenCode Zen 免费插件与自动路由组）…');
       try {
         const result = await api.magpieSetupOpencodeFree(targetAddress);
         const resolvedUrl = result.status.base_url;
         setMagpieHosted(result.status.managed_by_app);
-        setSelectedProviderId(MAGPIE_PROVIDER_ID);
-        setClearKey(false);
-        setDraftKey(EMPTY_KEY);
-        setBaseUrl(resolvedUrl);
-        setModel(result.model);
-        setLastTestResult(null);
-
         const cacheKey = normalizeAddressCacheKey(resolvedUrl);
         if (cacheKey) {
           fetchedModelsCacheRef.current = {
@@ -1632,17 +1677,23 @@ export function App() {
           };
           writeFetchedModelsCache(fetchedModelsCacheRef.current);
         }
-        setModelOptions(result.models.map(formatModelOption));
-        rememberProviderDraft(loadedRootRef.current, MAGPIE_PROVIDER_ID, {
-          baseUrl: resolvedUrl,
-          model: result.model,
-        });
-        if (!loadedRootRef.current) {
-          rememberProviderDraft('', MAGPIE_PROVIDER_ID, {
-            baseUrl: resolvedUrl,
-            model: result.model,
-          });
+        // 安装期间可以切换游戏或编辑表单，模型目录可缓存，选中操作只属于发起时的表单。
+        if (!sameForm()) {
+          const message = 'Magpie 免费路由组已就绪。你已切换游戏或翻译设置，可在「翻译方式」中选择该组。';
+          appendLog(message, 'success');
+          pushToast(message, 'info');
+          return;
         }
+        setSelectedProviderId(MAGPIE_PROVIDER_ID);
+        setClearKey(false);
+        setDraftKey(EMPTY_KEY);
+        setBaseUrl(resolvedUrl);
+        setModel(result.model);
+        setLastTestResult(null);
+
+        setModelOptions(result.models.map(formatModelOption));
+        rememberProviderDraft(originRoot, MAGPIE_PROVIDER_ID, { baseUrl: resolvedUrl, model: result.model });
+        if (!originRoot) rememberPendingFreeUrl(resolvedUrl);
 
         const steps: string[] = [];
         if (result.installed_cli) steps.push('已安装 Magpie CLI');
@@ -1651,27 +1702,29 @@ export function App() {
         steps.push(result.group_created ? '已创建免费自动路由组' : '已同步免费自动路由组');
         const stepSummary = steps.join('、');
 
-        const nextHint = loadedRootRef.current
+        const nextHint = originRoot
           ? `已自动配置并选中 ${result.model}（共 ${result.models.length} 项可用），点击「保存配置」或「测试连接 / 翻译」即可使用。`
-          : `已自动配置并预选 ${result.model}（共 ${result.models.length} 项可用），前往「游戏管理」读取游戏后保存即可生效。`;
+          : `已预选 ${result.model}。读取尚无配置且使用默认 Magpie 地址的游戏时会自动选中，保存后生效。`;
         setModelFetchStatus(nextHint);
         setMagpieInstallMessage(
           `${stepSummary}，已在翻译器中自动选中 ${result.model}。`
         );
         appendLog(`${stepSummary}，已自动选中 ${result.model}。`, 'success');
         pushToast(
-          loadedRootRef.current
+          originRoot
             ? `已自动配置并选中 ${result.model}，记得保存配置`
             : `已自动配置并预选 ${result.model}`,
           'success'
         );
         if (returnToApi) {
-          setActivePage('api');
+          setActivePage((page) => page === 'magpie' ? 'api' : page);
         }
       } catch (err) {
         const reason = errorMessage(err);
-        setMagpieGatewayError(reason);
-        setMagpieInstallMessage(reason);
+        if (sameForm()) {
+          setMagpieGatewayError(reason);
+          setMagpieInstallMessage(reason);
+        }
         appendLog(`自动配置 Magpie 免费模型失败：${reason}`, 'error');
         pushToast(`自动配置失败：${reason}`, 'error');
       } finally {
@@ -1682,7 +1735,7 @@ export function App() {
         setMagpiePanelRefreshToken((token) => token + 1);
       }
     },
-    [appendLog, formatModelOption, pushToast, rememberProviderDraft]
+    [appendLog, formatModelOption, pushToast, rememberPendingFreeUrl, rememberProviderDraft]
   );
 
   const handleStartMagpieGateway = React.useCallback(async () => {
@@ -1760,6 +1813,7 @@ export function App() {
   const handleSelectProvider = (providerId: string) => {
     // 重复点击当前已选中的渠道时不做任何变更，避免误清空模型与下拉列表。
     if (providerId === selectedProviderId) return;
+    invalidateApiSelection();
     if (selectedProviderId !== LOCAL_PROVIDER_ID) {
       rememberProviderDraft(loadedRootRef.current, selectedProviderId, {
         baseUrl,
@@ -3036,6 +3090,7 @@ export function App() {
                   setModelFetchStatus('');
                 }}
                 onModelChange={(v) => {
+                  invalidateApiSelection();
                   setModel(v);
                   if (selectedProviderId !== LOCAL_PROVIDER_ID) {
                     rememberProviderDraft(loadedRootRef.current, selectedProviderId, {
@@ -3047,10 +3102,12 @@ export function App() {
                 }}
                 onFetchModels={handleFetchModels}
                 onNewApiKeyChange={(v) => {
+                  invalidateApiSelection();
                   setDraftKey({ address: baseUrl, value: v });
                   setLastTestResult(null);
                 }}
                 onClearKeyChange={(v) => {
+                  invalidateApiSelection();
                   setClearKey(v);
                   setLastTestResult(null);
                 }}

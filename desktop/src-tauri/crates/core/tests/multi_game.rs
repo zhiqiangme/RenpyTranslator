@@ -63,6 +63,24 @@ fn manifest(app: &AppPaths, extra: bool) {
     ]}).to_string()).unwrap();
 }
 #[test]
+fn saved_empty_model_is_distinct_from_a_new_game() {
+    let (_tmp, app, game) = fixture();
+    manifest(&app, true);
+    let (mut config, saved) = config::load_game_config_with_source(&app, &game).unwrap();
+    assert!(!saved);
+    config.insert("use_magpie".into(), json!(true));
+    config.insert("model".into(), json!(""));
+    config.insert("base_url".into(), json!("http://127.0.0.1:7777/v1"));
+    let dir = config::game_data_dir(&game).unwrap();
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(dir.join("config.json"), serde_json::to_vec(&config).unwrap()).unwrap();
+    let (loaded, saved) = config::load_game_config_with_source(&app, &game).unwrap();
+    assert!(saved);
+    assert_eq!(loaded["model"], "");
+    assert_eq!(loaded["base_url"], "http://127.0.0.1:7777/v1");
+}
+
+#[test]
 fn switching_retires_only_owned_scripts_and_old_pack_names() {
     let (_tmp, app, game) = fixture();
     manifest(&app, true);
