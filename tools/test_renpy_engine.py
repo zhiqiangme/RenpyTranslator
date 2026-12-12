@@ -21,7 +21,35 @@ class FixtureHandler(BaseHTTPRequestHandler):
     def log_message(self, *args):
         pass
 
-def run(engine, pack):
+
+def install_font_probe(game, fonts):
+    # Use local Latin fonts only in the disposable game. Load the game's style
+    # redirects before the translator discovers the fonts at priority 999.
+    for source, name in zip(fonts, ("Body.ttf", "Variant.ttf")):
+        shutil.copy2(source, game / name)
+    (game / "zzzz_font_probe.rpy").write_text("""init 998 python hide:
+    for bold, italic in ((False, True), (True, False), (True, True)):
+        config.font_replacement_map["Body.ttf", bold, italic] = ("Variant.ttf", False, False)
+
+init 999 python hide:
+    import pygame_sdl2 as pygame
+    from renpy.text.font import get_font
+    for bold, italic in ((False, False), (False, True), (True, False), (True, True)):
+        args = (32, bold, italic, 0, True, False, True, 1.0, "harfbuzz", None, None, None)
+        face = get_font("Body.ttf", *args)
+        surface = pygame.Surface((96, 96), pygame.SRCALPHA)
+        for char in u"走左右边":
+            surface.fill((0, 0, 0, 0))
+            glyphs = face.glyphs(char, 0)
+            face.draw(surface, 24, 48, (255, 255, 255, 255), glyphs, False, False, None)
+            if not surface.get_bounding_rect().width:
+                raise RuntimeError("Blank glyph: %r" % ((char, bold, italic),))
+        if face is not get_font(_live_translator_config["font"], *args):
+            raise RuntimeError("Wrong font or style: %r" % ((bold, italic),))
+""", encoding="utf-8")
+
+
+def run(engine, pack, font_probe=None):
     manifests = json.loads((REPO / "translations/packs.json").read_text(encoding="utf-8"))
     profile = next((p for p in manifests["packs"] if p["id"] == pack), {})
     if pack and not profile:
@@ -41,6 +69,8 @@ def run(engine, pack):
         shutil.copy2(launcher, root / launcher.name)
         for script in ["zz_live_translator.rpy", *profile.get("extra_scripts", [])]:
             shutil.copy2(REPO / "game" / script, game / script)
+        if font_probe:
+            install_font_probe(game, font_probe)
         (data / "config.json").write_text(json.dumps({"enabled": True, "model": "", "use_magpie": True,
             "protected_names": [], "pack_protected_names": ["Max"], "game_compatibility": profile.get("runtime", {})}), encoding="utf-8")
         (data / "pretranslated.jsonl").write_text('{"source":"OK","translation":"确定"}\n', encoding="utf-8")
@@ -74,11 +104,14 @@ label start:
         diagnostics = [p.read_text(encoding="utf-8", errors="replace") for p in [root / "traceback.txt", root / "errors.txt"] if p.is_file()]
         if proc.returncode or diagnostics or not (root / "verified").is_file():
             raise RuntimeError("\n".join(diagnostics) or (proc.stdout + proc.stderr).decode("utf-8", "replace"))
-        print("PASS", engine.name, platform.name, "runtime init, short text, protected names, font rules, stdlib HTTP")
+        print("PASS", engine.name, platform.name, "runtime init, short text, protected names, font rules, stdlib HTTP",
+              "and Chinese glyph rendering" if font_probe else "")
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("engine", type=Path)
     parser.add_argument("--pack", default="")
+    parser.add_argument("--font-probe", nargs=2, type=Path, metavar=("REGULAR", "VARIANT"),
+                        help="Render Chinese with two local Latin TTFs and the default Chinese font (Ren'Py 8.5)")
     args = parser.parse_args()
-    run(args.engine.resolve(), args.pack)
+    run(args.engine.resolve(), args.pack, args.font_probe)

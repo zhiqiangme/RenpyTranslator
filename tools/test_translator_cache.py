@@ -45,6 +45,7 @@ def load_functions():
         "_live_translator_missing_names", "_live_translator_lookup_pretranslated", "_live_translator_schedule_refresh",
         "_live_translator_font_path", "_live_translator_hud_font_path",
         "_live_translator_should_replace_font", "_live_translator_discover_game_fonts",
+        "_live_translator_register_font_replacements",
         "_live_translator_local_save_slot_translation", "_live_translator_is_save_metadata",
     }
     constants = {
@@ -333,9 +334,43 @@ class RuntimeTests(unittest.TestCase):
         self.assertNotIn("Max arrived.", self.scope["_live_translator_runtime_cache"])
         self.assertEqual(self.scope["_live_translator_missing_names"]("Maximum", "最大"), [])
 
-    def test_union_font_and_existing_mapping(self):
+    def test_style_variants_resolve_in_one_font_lookup(self):
+        target = "fonts/Custom.ttf"
+        body = "fonts/Body.ttf"
+        variants = {(False, True): "Italic", (True, False): "Bold", (True, True): "BoldItalic"}
+        fonts = [body] + ["fonts/%s.ttf" % name for name in variants.values()]
+        mappings = {(body, b, i): ("fonts/%s.ttf" % name, False, False)
+                    for (b, i), name in variants.items()}
+        self.scope["config"] = SimpleNamespace(font_replacement_map=mappings)
+        register = self.scope["_live_translator_register_font_replacements"]
+        for _ in range(2):
+            register(fonts, target)
+            for bold, italic in [(False, False), *variants]:
+                self.assertEqual(mappings[body, bold, italic], (target, bold, italic))
+
+    def test_keep_special_font_mappings(self):
         self.scope["_live_translator_game_rules"] = {"keep_fonts": ["Paraluman_baybayin_font-Rg-edit.ttf"]}
-        self.assertFalse(self.scope["_live_translator_should_replace_font"]("fonts/Paraluman_baybayin_font-Rg-edit.ttf"))
+        self.scope["_live_translator_config"]["font_keep_patterns"] = [r"Handwritten"]
+        target = "fonts/Custom.ttf"
+        body = "fonts/Body.ttf"
+        special = ["fonts/Paraluman_baybayin_font-Rg-edit.ttf", "fonts/Icons.ttf",
+                   "fonts/SourceHanSans.otf", "fonts/Handwritten.ttf", target, "image_font", object()]
+        for font in special:
+            with self.subTest(font=font):
+                self.assertFalse(self.scope["_live_translator_should_replace_font"](font, target))
+                mappings = {(body, False, True): (font, False, False),
+                            (body, True, False): ("fonts/Unknown.ttf", False, False),
+                            (body, False, False): ("fonts/Other.ttf", False, False)}
+                candidates = [body, "fonts/Other.ttf"]
+                if isinstance(font, str):
+                    # 显式补充的路径可能绕过自动发现，仍需保护已有映射的两端。
+                    candidates.append(font)
+                    mappings[font, True, True] = (body, False, False)
+                original = mappings.copy()
+                self.scope["config"] = SimpleNamespace(font_replacement_map=mappings)
+                self.scope["_live_translator_register_font_replacements"](candidates, target)
+                for key, value in original.items():
+                    self.assertEqual(mappings[key], value)
 
     def test_invalid_translations_are_rejected(self):
         for payload in ({"translations": [None]}, {"translations": [123]},

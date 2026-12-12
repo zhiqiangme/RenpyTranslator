@@ -1769,13 +1769,27 @@ init 999 python:
         resolved = target_font or _live_translator_font_path("")
         if not resolved:
             return
-        for source_font in font_names:
+        candidates = _live_translator_plain_set(font_names)
+        replacements = config.font_replacement_map
+        for source_font in candidates:
             if not source_font:
                 continue
             for bold in (False, True):
                 for italics in (False, True):
-                    config.font_replacement_map.setdefault(
-                        (source_font, bold, italics), (resolved, bold, italics))
+                    key = (source_font, bold, italics)
+                    if key in replacements:
+                        # Ren'Py 只查一次表。游戏用独立字体文件实现粗斜体时，
+                        # 仅在两端都是可替换的候选字体时直达目标，并恢复原请求的字形。
+                        variant = replacements[key]
+                        if not (
+                            (bold or italics)
+                            and isinstance(variant, (tuple, list)) and len(variant) == 3
+                            and _live_translator_should_replace_font(source_font, resolved)
+                            and _live_translator_should_replace_font(variant[0], resolved)
+                            and variant[0] in candidates
+                        ):
+                            continue
+                    replacements[key] = (resolved, bold, italics)
 
     def _live_translator_register_style_fonts(style_names, target_font=None):
         resolved = target_font or _live_translator_font_path("")
