@@ -566,6 +566,7 @@ export interface ChunkSummary {
 }
 
 export interface PretranslateSessionView {
+  queue_id: string;
   exists: boolean;
   game_root: string;
   game_name: string;
@@ -597,6 +598,7 @@ export interface ChunkItemView extends QueueItem {
 }
 
 export interface ChunkDetail {
+  queue_id: string;
   chunk_index: number;
   start_index: number;
   end_index: number;
@@ -613,6 +615,8 @@ export interface ParsedEntry {
 }
 
 export interface ParsePreview {
+  overwrite_count: number;
+  queue_id: string;
   detected_format: string;
   format_note: string;
   entries: ParsedEntry[];

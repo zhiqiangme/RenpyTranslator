@@ -366,6 +366,35 @@ export function App() {
     React.useState<ChunkDetail | null>(null);
   const [pretranslateImportText, setPretranslateImportText] = React.useState('');
   const [pretranslatePreview, setPretranslatePreview] = React.useState<ParsePreview | null>(null);
+  const retryPreview = React.useRef<ParsePreview | null>(null);
+  const clearImport = React.useCallback(() => {
+    retryPreview.current = null;
+    setPretranslatePreview(null);
+    setPretranslateImportText('');
+  }, []);
+  const receivePreview = React.useCallback((next: ParsePreview) => {
+    const previous = retryPreview.current;
+    if (previous) {
+      const expected = new Set(previous.missing_indices);
+      if (previous.queue_id !== next.queue_id || next.entries.some(row => !expected.has(row.index))) {
+        throw new Error('补翻结果包含其他队列或非缺失编号。请核对回复，或清空后重新导入。');
+      }
+      const filled = new Set(next.entries.map(row => row.index));
+      next = {
+        ...next,
+        entries: [...previous.entries, ...next.entries].sort((a, b) => a.index - b.index),
+        missing_indices: previous.missing_indices.filter(index => !filled.has(index)),
+        error_count: previous.error_count + next.error_count,
+        valid_count: previous.valid_count + next.valid_count,
+        warning_count: previous.warning_count + next.warning_count,
+        overwrite_count: previous.overwrite_count + next.overwrite_count,
+        format_note: previous.format_note || next.format_note,
+      };
+    }
+    retryPreview.current = null;
+    setPretranslatePreview(next);
+    return next;
+  }, []);
   const [pretranslateBatchProgress, setPretranslateBatchProgress] =
     React.useState<PretranslateBatchProgress | null>(null);
   const [pretranslateLastPack, setPretranslateLastPack] =
@@ -922,7 +951,7 @@ export function App() {
   };
 
   const confirmExitEdits = async () => {
-    if (!anyConfigDirty && !pretranslatePreview && !pretranslateImportText.trim()) return true;
+    if (!anyConfigDirty && !pretranslatePreview && !retryPreview.current && !pretranslateImportText.trim()) return true;
     const { confirmed } = await showNotice({
       mode: 'confirm',
       tone: 'info',
@@ -1107,15 +1136,25 @@ export function App() {
     return found ? `${found.name} 专属译文` : id;
   }, []);
 
+  const confirmDiscardPreviewIfAny = React.useCallback(async () => {
+    if (!pretranslatePreview && !pretranslateImportText.trim() && !retryPreview.current) return true;
+    const { confirmed } = await showNotice({
+      mode: 'confirm', tone: 'info', title: '放弃未提交的预译文？',
+      body: '继续将清空粘贴框和未写入草稿的预览。', confirmText: '放弃并继续', cancelText: '取消',
+    });
+    return confirmed;
+  }, [pretranslatePreview, pretranslateImportText, showNotice]);
+
   const handleLoadGame = React.useCallback(
     async (overrideRoot?: string): Promise<LoadedGamePayload | null> => {
       if (!(await confirmDiscardIfDirty('读取游戏配置'))) return null;
       const target = overrideRoot ?? gameRoot;
+      if (!samePathIgnoreCase(target, loadedRoot) && !(await confirmDiscardPreviewIfAny())) return null;
       const loaded = await api.loadGame(target);
       applyLoadedGame(loaded);
       return loaded;
     },
-    [applyLoadedGame, confirmDiscardIfDirty, gameRoot]
+    [applyLoadedGame, confirmDiscardIfDirty, confirmDiscardPreviewIfAny, gameRoot, loadedRoot]
   );
 
   const handleReloadOrSelectGame = (overrideRoot?: string) => {
@@ -1208,7 +1247,8 @@ export function App() {
       }
       try {
         const detail = await api.pretranslateGetChunkDetail(root, safeIdx);
-        if (chunkDetailSeqRef.current === seq) {
+        if (chunkDetailSeqRef.current === seq && root === loadedRootRef.current &&
+            session.queue_id === detail.queue_id) {
           setPretranslateChunkDetail(detail);
         }
       } catch {
@@ -1225,6 +1265,7 @@ export function App() {
       if (!root) return;
       try {
         const session = await api.pretranslateGetSession(root);
+        if (root !== loadedRootRef.current) return;
         setPretranslateSession(session);
         if (pretranslateSession?.game_root === session.game_root &&
             JSON.stringify(pretranslateSession.protected_names) !== JSON.stringify(session.protected_names)) {
@@ -1240,29 +1281,21 @@ export function App() {
 
   React.useEffect(() => {
     let active = true;
-    setPretranslateImportText('');
-    setPretranslatePreview(null);
+    clearImport();
+    ++chunkDetailSeqRef.current;
+    ++chunkSizeSeqRef.current;
+    setPretranslateSession(null);
     setPretranslateBatchProgress(null);
     setPretranslateLastPack(null);
     setPretranslateChunkIndex(0);
     setPretranslateChunkDetail(null);
-    if (!loadedRoot) {
-      setPretranslateSession(null);
-      return;
-    }
+    if (!loadedRoot) return;
     void api
       .pretranslateGetSession(loadedRoot)
       .then((session) => {
         if (!active) return;
         setPretranslateSession(session);
-        if (session.exists && session.chunks.length > 0) {
-          void api
-            .pretranslateGetChunkDetail(loadedRoot, 0)
-            .then((detail) => {
-              if (active) setPretranslateChunkDetail(detail);
-            })
-            .catch(() => {});
-        }
+        void refreshPretranslateChunkDetail(loadedRoot, 0, session);
       })
       .catch(() => {
         if (active) setPretranslateSession(null);
@@ -1270,7 +1303,7 @@ export function App() {
     return () => {
       active = false;
     };
-  }, [loadedRoot]);
+  }, [loadedRoot, clearImport, refreshPretranslateChunkDetail]);
 
   const useExternalLlama = React.useCallback(
     async (picked: string) => {
@@ -1317,24 +1350,24 @@ export function App() {
       ) {
         if (pretranslateSession.total_items > 0) {
           void runTask('pretranslate-parse', async () => {
-            const preview = await api.pretranslatePreviewImportFile(
+            const preview = receivePreview(await api.pretranslatePreviewImportFile(
               loadedRoot,
               pretranslateChunkIndex,
               firstPath
-            );
-            setPretranslatePreview(preview);
+            ));
             const msg = `已解析拖入文件（${preview.detected_format}）：有效 ${preview.valid_count} 条${
               preview.missing_indices.length > 0
                 ? `，缺失 ${preview.missing_indices.length} 条`
                 : ''
             }。`;
             appendLog(msg, 'success');
-            pushToast(msg, preview.warning_count > 0 ? 'warning' : 'success');
+            pushToast(msg, preview.error_count > 0 || preview.warning_count > 0 ? 'warning' : 'success');
           });
           return;
         }
         if (/\.(?:txt|jsonl)$/i.test(firstPath)) {
           void runTask('pretranslate-import-queue', async () => {
+            if (!(await confirmDiscardPreviewIfAny())) return;
             const session = await api.pretranslateImportQueueFile(
               loadedRoot,
               firstPath,
@@ -1342,7 +1375,7 @@ export function App() {
             );
             setPretranslateSession(session);
             setPretranslateChunkIndex(0);
-            setPretranslatePreview(null);
+            clearImport();
             await refreshPretranslateChunkDetail(loadedRoot, 0, session);
             const msg = `已将拖入文件导入为待译队列（${session.total_items} 条，共 ${session.chunks.length} 片）。`;
             appendLog(msg, 'success');
@@ -1426,6 +1459,9 @@ export function App() {
       pretranslateSession?.chunk_size,
       pretranslateSession?.exists,
       pretranslateSession?.total_items,
+      clearImport,
+      confirmDiscardPreviewIfAny,
+      receivePreview,
       pushToast,
       refreshPretranslateChunkDetail,
       runTask,
@@ -2289,6 +2325,7 @@ export function App() {
   const handlePretranslateExtract = (includeAlreadyTranslated: boolean, chunkSize: number) => {
     if (!loadedRoot) return;
     void runTask('pretranslate-extract', async () => {
+      if (!(await confirmDiscardPreviewIfAny())) return;
       appendLog('正在扫描游戏脚本（.rpy / .rpa）并提取待译原文…');
       const session = await api.pretranslateExtract(
         loadedRoot,
@@ -2297,8 +2334,7 @@ export function App() {
       );
       setPretranslateSession(session);
       setPretranslateChunkIndex(0);
-      setPretranslatePreview(null);
-      setPretranslateImportText('');
+      clearImport();
       await refreshPretranslateChunkDetail(loadedRoot, 0, session);
       const msg = session.stats.rpyc_only
         ? `扫描完成：发现 ${session.stats.rpyc_files_found} 个编译文件，未能读取，请查看警告。`
@@ -2311,10 +2347,11 @@ export function App() {
   const handlePretranslateImportCacheQueue = (chunkSize: number) => {
     if (!loadedRoot) return;
     void runTask('pretranslate-import-queue', async () => {
+      if (!(await confirmDiscardPreviewIfAny())) return;
       const session = await api.pretranslateImportGameCacheQueue(loadedRoot, chunkSize);
       setPretranslateSession(session);
       setPretranslateChunkIndex(0);
-      setPretranslatePreview(null);
+      clearImport();
       await refreshPretranslateChunkDetail(loadedRoot, 0, session);
       const msg = `已从游戏运行时缓存导入 ${session.total_items} 条原文，共分 ${session.chunks.length} 片。`;
       appendLog(msg, 'success');
@@ -2332,29 +2369,17 @@ export function App() {
         filters: [{ name: '原文清单', extensions: ['jsonl', 'txt'] }],
       });
       if (typeof picked !== 'string' || !picked) return;
+      if (!(await confirmDiscardPreviewIfAny())) return;
       const session = await api.pretranslateImportQueueFile(loadedRoot, picked, chunkSize);
       setPretranslateSession(session);
       setPretranslateChunkIndex(0);
-      setPretranslatePreview(null);
+      clearImport();
       await refreshPretranslateChunkDetail(loadedRoot, 0, session);
       const msg = `已从外部文件导入 ${session.total_items} 条原文，共分 ${session.chunks.length} 片。`;
       appendLog(msg, 'success');
       pushToast(msg, 'success');
     });
   };
-
-  const confirmDiscardPreviewIfAny = React.useCallback(async (): Promise<boolean> => {
-    if (!pretranslatePreview) return true;
-    const { confirmed } = await showNotice({
-      mode: 'confirm',
-      tone: 'info',
-      title: '放弃尚未写入草稿的解析结果？',
-      body: `当前解析预览中还有 ${pretranslatePreview.entries.length} 条尚未写入草稿的译文，继续操作将清空当前预览与输入框。`,
-      confirmText: '放弃并继续',
-      cancelText: '留在当前分片',
-    });
-    return confirmed;
-  }, [pretranslatePreview, showNotice]);
 
   const handlePretranslateChangeChunkSize = (chunkSize: number) => {
     if (!loadedRoot) return;
@@ -2363,12 +2388,11 @@ export function App() {
       const seq = ++chunkSizeSeqRef.current;
       try {
         const session = await api.pretranslateSetChunkSize(loadedRoot, chunkSize);
-        if (chunkSizeSeqRef.current !== seq) return;
+        if (chunkSizeSeqRef.current !== seq || loadedRootRef.current !== loadedRoot) return;
         setPretranslateSession(session);
         const safeIdx = Math.min(pretranslateChunkIndex, Math.max(0, session.chunks.length - 1));
         setPretranslateChunkIndex(safeIdx);
-        setPretranslatePreview(null);
-        setPretranslateImportText('');
+        clearImport();
         await refreshPretranslateChunkDetail(loadedRoot, safeIdx, session);
         pushToast(`已切换为每片 ${session.chunk_size} 条（共 ${session.chunks.length} 片）`, 'info');
       } catch (err) {
@@ -2394,8 +2418,7 @@ export function App() {
       setPretranslateSession(session);
       setPretranslateChunkIndex(0);
       setPretranslateChunkDetail(null);
-      setPretranslatePreview(null);
-      setPretranslateImportText('');
+      clearImport();
       appendLog(clearDraft ? '已重置预译文队列并清空草稿。' : '已重置预译文队列（保留草稿）。', 'info');
       pushToast('已重置预译文队列', 'info');
     });
@@ -2406,8 +2429,7 @@ export function App() {
     void (async () => {
       if (!(await confirmDiscardPreviewIfAny())) return;
       setPretranslateChunkIndex(chunkIdx);
-      setPretranslatePreview(null);
-      setPretranslateImportText('');
+      clearImport();
       if (loadedRoot) {
         void refreshPretranslateChunkDetail(loadedRoot, chunkIdx, pretranslateSession);
       }
@@ -2423,6 +2445,10 @@ export function App() {
       .pretranslateBuildPrompt(loadedRoot, pretranslateChunkIndex, onlyIndices, onlyUntranslated)
       .then(async (promptText) => {
         await copyTextToClipboard(promptText);
+        if (onlyIndices && pretranslatePreview && loadedRootRef.current === loadedRoot) {
+          retryPreview.current = pretranslatePreview;
+          setPretranslateImportText('');
+        }
         const msg = onlyIndices
           ? `已复制 ${onlyIndices.length} 条缺失条目的补翻提示词到剪贴板！`
           : onlyUntranslated
@@ -2465,15 +2491,14 @@ export function App() {
   const handlePretranslateParseText = () => {
     if (!loadedRoot || !pretranslateImportText.trim()) return;
     void runTask('pretranslate-parse', async () => {
-      const preview = await api.pretranslatePreviewImport(
+      const preview = receivePreview(await api.pretranslatePreviewImport(
         loadedRoot,
         pretranslateChunkIndex,
         pretranslateImportText
-      );
-      setPretranslatePreview(preview);
+      ));
       const msg = `解析完成（${preview.detected_format}）：有效 ${preview.valid_count} 条，告警 ${preview.warning_count} 条，缺失 ${preview.missing_indices.length} 条。`;
       appendLog(msg, 'success');
-      pushToast(msg, preview.warning_count > 0 || preview.missing_indices.length > 0 ? 'warning' : 'success');
+      pushToast(msg, preview.error_count > 0 || preview.warning_count > 0 || preview.missing_indices.length > 0 ? 'warning' : 'success');
     });
   };
 
@@ -2487,15 +2512,14 @@ export function App() {
         filters: [{ name: '译文结果文件', extensions: ['json', 'txt', 'jsonl'] }],
       });
       if (typeof picked !== 'string' || !picked) return;
-      const preview = await api.pretranslatePreviewImportFile(
+      const preview = receivePreview(await api.pretranslatePreviewImportFile(
         loadedRoot,
         pretranslateChunkIndex,
         picked
-      );
-      setPretranslatePreview(preview);
+      ));
       const msg = `已解析文件（${preview.detected_format}）：有效 ${preview.valid_count} 条，告警 ${preview.warning_count} 条。`;
       appendLog(msg, 'success');
-      pushToast(msg, preview.warning_count > 0 ? 'warning' : 'success');
+      pushToast(msg, preview.error_count > 0 || preview.warning_count > 0 ? 'warning' : 'success');
     });
   };
 
@@ -2526,17 +2550,26 @@ export function App() {
   };
 
   const handlePretranslateCommitDraft = () => {
-    if (!loadedRoot || !pretranslatePreview) return;
+    if (!loadedRoot || !pretranslatePreview || pretranslatePreview.error_count) return;
     const payload = pretranslatePreview.entries
       .filter((e) => e.translation.trim().length > 0)
       .map((e) => ({ source: e.source, translation: e.translation }));
     if (payload.length === 0) return;
 
     void runTask('pretranslate-commit', async () => {
-      const res = await api.pretranslateCommitDraft(loadedRoot, payload);
+      const note = pretranslatePreview.format_note;
+      const count = pretranslatePreview.overwrite_count;
+      if (note || count) {
+        const { confirmed } = await showNotice({
+          mode: 'confirm', tone: 'info', title: '核对待写入的译文',
+          body: [note, count ? '将覆盖已有草稿 ' + count + ' 条。' : ''].filter(Boolean).join('\n'),
+          confirmText: '已核对，继续写入', cancelText: '返回检查',
+        });
+        if (!confirmed) return;
+      }
+      const res = await api.pretranslateCommitDraft(loadedRoot, payload, pretranslatePreview.queue_id);
       setPretranslateSession(res.session);
-      setPretranslatePreview(null);
-      setPretranslateImportText('');
+      clearImport();
       await refreshPretranslateChunkDetail(loadedRoot, pretranslateChunkIndex, res.session);
       const msg = `已写入 ${res.saved_count} 条译文到草稿（累计进度 ${res.session.translated_count}/${res.session.total_items}）。`;
       appendLog(msg, 'success');
@@ -2547,7 +2580,8 @@ export function App() {
   const handlePretranslateSaveSingleDraft = (source: string, translation: string) => {
     if (!loadedRoot) return;
     void runTask('pretranslate-commit', async () => {
-      const res = await api.pretranslateCommitDraft(loadedRoot, [{ source, translation }]);
+      if (!pretranslateChunkDetail) return;
+      const res = await api.pretranslateCommitDraft(loadedRoot, [{ source, translation }], pretranslateChunkDetail.queue_id);
       setPretranslateSession(res.session);
       await refreshPretranslateChunkDetail(loadedRoot, pretranslateChunkIndex, res.session);
       pushToast('已保存该条译文修改', 'success');
@@ -3033,7 +3067,7 @@ export function App() {
                     applyLoadedGame(await api.loadGame(loadedRoot));
                     const session = await api.pretranslateGetSession(loadedRoot);
                     setPretranslateSession(session);
-                    if (session.chunks.length) await refreshPretranslateChunkDetail(loadedRoot, 0, session);
+                    await refreshPretranslateChunkDetail(loadedRoot, pretranslateChunkIndex, session);
                   }
                 }}
               /></div>
@@ -3197,15 +3231,16 @@ export function App() {
                 onSelectChunk={handlePretranslateSelectChunk}
                 onCopyPrompt={handlePretranslateCopyPrompt}
                 onExportChunks={handlePretranslateExportChunks}
-                onImportTextChange={setPretranslateImportText}
+                onImportTextChange={(text) => {
+                  if (retryPreview.current && pretranslatePreview) retryPreview.current = pretranslatePreview;
+                  setPretranslateImportText(text);
+                  setPretranslatePreview(text.trim() ? null : retryPreview.current);
+                }}
                 onParseText={handlePretranslateParseText}
                 onImportResultFile={handlePretranslateImportResultFile}
                 onEditPreviewTranslation={handlePretranslateEditPreview}
                 onCommitDraft={handlePretranslateCommitDraft}
-                onClearPreview={() => {
-                  setPretranslateImportText('');
-                  setPretranslatePreview(null);
-                }}
+                onClearPreview={clearImport}
                 onSaveSingleDraftEdit={handlePretranslateSaveSingleDraft}
                 onAutoBatch={handlePretranslateAutoBatch}
                 onCancelAutoBatch={handlePretranslateCancelAutoBatch}

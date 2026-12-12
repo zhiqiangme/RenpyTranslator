@@ -212,8 +212,8 @@ export const api = {
       chunkIndex,
       filePath,
     }),
-  pretranslateCommitDraft: (root: string, entries: DraftEntryInput[]) =>
-    invoke<CommitDraftResult>('pretranslate_commit_draft', { root, entries }),
+  pretranslateCommitDraft: (root: string, entries: DraftEntryInput[], queueId: string) =>
+    invoke<CommitDraftResult>('pretranslate_commit_draft', { root, entries, queueId }),
   pretranslateExportPack: (root: string, options: ExportPackOptions) =>
     invoke<ExportPackResult>('pretranslate_export_pack', { root, options }),
   pretranslateAutoBatch: (

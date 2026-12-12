@@ -29,6 +29,8 @@ pub struct ParsedEntry {
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct ParsePreview {
+    pub queue_id: String,
+    pub overwrite_count: usize,
     pub detected_format: String,
     pub format_note: String,
     pub entries: Vec<ParsedEntry>,
@@ -916,7 +918,22 @@ pub fn parse_and_validate(
     let expected_set: HashSet<usize> = expected_items.iter().map(|i| i.index).collect();
 
     let detected_format: String;
-    let format_note = String::new();
+    let queue_id = super::queue_id(all_queue);
+    // 同一回复可能包含多个代码块。任何显式的旧编号集都应阻断整次导回。
+    static QUEUE_FIELD: OnceLock<Regex> = OnceLock::new();
+    let field = QUEUE_FIELD.get_or_init(|| Regex::new(r#""queue_id"\s*:\s*"([^"]*)""#).unwrap());
+    let mut verified = false;
+    for capture in field.captures_iter(clean) {
+        if capture[1] != queue_id {
+            return Err(CoreError::user("回复的 queue_id 与当前待译队列不一致，请检查游戏及原文文件。"));
+        }
+        verified = true;
+    }
+    let source_bound = matches!(&parsed, RawParsed::Objects { items, .. }
+        if items.iter().all(|row| row.source.is_some()));
+    let format_note = if !verified && !source_bound {
+        "回复只有编号或位置，没有队列标识。请逐条核对原文与译文，避免旧回复错位。".into()
+    } else { String::new() };
     let mut entries = Vec::<ParsedEntry>::new();
     let mut out_of_range_indices = Vec::<usize>::new();
     let mut matched_expected = HashSet::<usize>::new();
@@ -1099,6 +1116,8 @@ pub fn parse_and_validate(
     }
 
     Ok(ParsePreview {
+        queue_id,
+        overwrite_count: 0,
         detected_format,
         format_note,
         entries,

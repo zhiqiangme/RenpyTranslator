@@ -57,6 +57,7 @@ pub struct ChunkSummary {
 
 #[derive(Debug, Clone, Serialize)]
 pub struct PretranslateSessionView {
+    pub queue_id: String,
     pub exists: bool,
     pub game_root: String,
     pub game_name: String,
@@ -86,6 +87,7 @@ pub struct ChunkItemView {
 
 #[derive(Debug, Clone, Serialize)]
 pub struct ChunkDetail {
+    pub queue_id: String,
     pub chunk_index: usize,
     pub start_index: usize,
     pub end_index: usize,
@@ -334,6 +336,17 @@ pub fn save_draft_map(
     atomic_write(&draft_path(ws), &content)
 }
 
+// 编号只对特定顺序的原文有效。长度前缀避免分隔符歧义，迁移目录不改变编号。
+pub fn queue_id(queue: &[QueueItem]) -> String {
+    let mut hash = Sha256::new();
+    for item in queue {
+        hash.update((item.index as u64).to_le_bytes());
+        hash.update((item.source.len() as u64).to_le_bytes());
+        hash.update(item.source.as_bytes());
+    }
+    hex::encode(&hash.finalize()[..12])
+}
+
 fn summarize_chunks(
     queue: &[QueueItem],
     draft: &HashMap<String, String>,
@@ -418,6 +431,7 @@ fn build_session_view_inner(
 
     let Some(meta) = meta else {
         return Ok(PretranslateSessionView {
+            queue_id: String::new(),
             exists: false,
             game_root: valid_root.to_string_lossy().to_string(),
             game_name,
@@ -447,6 +461,7 @@ fn build_session_view_inner(
     let chunks = summarize_chunks(queue, draft, &effective_protected, meta.chunk_size);
 
     Ok(PretranslateSessionView {
+        queue_id: queue_id(queue),
         exists: true,
         game_root: valid_root.to_string_lossy().to_string(),
         game_name: meta.game_name,
@@ -660,6 +675,7 @@ pub fn get_chunk_detail(
         .collect();
 
     Ok(ChunkDetail {
+        queue_id: queue_id(&queue),
         chunk_index,
         start_index: slice.first().map(|i| i.index).unwrap_or(0),
         end_index: slice.last().map(|i| i.index).unwrap_or(0),
@@ -691,7 +707,7 @@ pub fn build_prompt_for_chunk(
     {
         is_retry = true;
         let wanted: std::collections::HashSet<usize> = indices.iter().copied().collect();
-        queue.iter().filter(|i| wanted.contains(&i.index)).collect()
+        slice.iter().filter(|i| wanted.contains(&i.index) && !draft.contains_key(&i.source)).collect()
     } else if only_untranslated {
         slice
             .iter()
@@ -713,6 +729,7 @@ pub fn build_prompt_for_chunk(
         &protected,
         &meta.game_name,
         &chunk_label,
+        &queue_id(&queue),
         is_retry,
     ))
 }
@@ -762,6 +779,7 @@ pub fn export_chunks(
         &meta.game_name,
         &protected,
         &chunks_to_export,
+        &queue_id(&queue),
         format,
     )
 }
@@ -788,7 +806,13 @@ pub fn preview_import_text(
 
     let protected = configured_protected_names(game_config).unwrap_or(meta.protected_names);
 
-    parse_and_validate(raw_text, &expected, &queue, &protected)
+    let mut preview = parse_and_validate(raw_text, &expected, &queue, &protected)?;
+    let draft = load_draft_map(&ws)?;
+    preview.missing_indices.retain(|idx| !expected.iter()
+        .any(|item| item.index == *idx && draft.contains_key(&item.source)));
+    preview.overwrite_count = preview.entries.iter()
+        .filter(|row| draft.contains_key(&row.source)).count();
+    Ok(preview)
 }
 
 pub fn commit_draft_entries(
@@ -796,6 +820,16 @@ pub fn commit_draft_entries(
     game_root: &Path,
     game_config: &Map<String, Value>,
     entries: &[DraftEntryInput],
+) -> CoreResult<CommitDraftResult> {
+    commit_checked_draft(paths, game_root, game_config, entries, None)
+}
+
+pub fn commit_checked_draft(
+    paths: &AppPaths,
+    game_root: &Path,
+    game_config: &Map<String, Value>,
+    entries: &[DraftEntryInput],
+    expected_queue_id: Option<&str>,
 ) -> CoreResult<CommitDraftResult> {
     let valid_root = validate_game_root(&game_root.to_string_lossy())?;
     let ws = workspace_dir_for_game(paths, &valid_root)?;
@@ -805,6 +839,10 @@ pub fn commit_draft_entries(
     } else {
         Vec::new()
     };
+    if let Some(expected) = expected_queue_id
+        && (meta.is_none() || expected != queue_id(&queue)) {
+        return Err(CoreError::user("待译队列已经变更，请重新解析后提交。"));
+    }
     let mut draft = load_draft_map(&ws)?;
 
     let names = configured_protected_names(game_config)

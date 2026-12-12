@@ -21,6 +21,7 @@ pub fn build_chunk_prompt(
     protected_names: &[String],
     game_name: &str,
     chunk_label: &str,
+    queue_id: &str,
     is_retry_missing: bool,
 ) -> String {
     let mut out = String::with_capacity(items.len() * 96 + 1024);
@@ -39,12 +40,12 @@ pub fn build_chunk_prompt(
         out.push_str(&protected_names.join("、"));
         out.push('\n');
     } else {
-        out.push_str("3. 人物英文姓名如无约定俗成译名，请保持英文原样或全篇统一。\n");
+        out.push_str("3. 人物姓名必须保留英文原样，不得翻译或音译。\n");
     }
 
     out.push_str("4. 部分条目前带有 `<说话人: XXX>` 标记，仅供判断说话者身份与语气，严禁把 `<说话人: ...>` 写进译文。\n");
-    out.push_str("5. 请不要复写英文原文！只返回一个严格合法的 JSON 对象，键为字符串编号，值为对应简体中文译文，例如：\n");
-    out.push_str("```json\n{\"1\": \"译文示例1\", \"2\": \"译文示例2\"}\n```\n");
+    out.push_str("5. 仅返回严格 JSON，原样带回 queue_id，translations 的键为原编号，值为简体中文译文。\n");
+    out.push_str(&format!("```json\n{{\"queue_id\":\"{queue_id}\",\"translations\":{{\"1\":\"译文示例1\",\"2\":\"译文示例2\"}}}}\n```\n"));
     out.push_str("6. 编号必须与下方完全一致，不要漏条、合条或输出额外说明。\n\n");
     out.push_str(&format!("【待译原文（共 {} 条）】\n", items.len()));
 
@@ -66,6 +67,7 @@ pub fn build_chunk_prompt(
 
 #[derive(Debug, Serialize)]
 struct ExportedJsonTask<'a> {
+    queue_id: &'a str,
     game_name: &'a str,
     chunk_label: String,
     output_contract: &'static str,
@@ -96,6 +98,7 @@ pub fn export_chunks_to_dir(
     game_name: &str,
     protected_names: &[String],
     chunks: &[(usize, Vec<&QueueItem>)],
+    queue_id: &str,
     format: &str,
 ) -> CoreResult<ExportChunksResult> {
     if chunks.is_empty() {
@@ -138,9 +141,10 @@ pub fn export_chunks_to_dir(
 
         let content = if fmt == "json" {
             let task = ExportedJsonTask {
+                queue_id,
                 game_name,
                 chunk_label,
-                output_contract: r#"返回严格 JSON 对象 {"<id>": "<简体中文译文>"}，保留 Ren'Py 标签/变量与保护人名，不要复写英文原文。"#,
+                output_contract: r#"返回严格 JSON 对象 {"queue_id":"<原样带回 queue_id>","translations":{"<id>":"<简体中文译文>"}}，保留 Ren'Py 标签/变量与保护人名，不要复写英文原文。"#,
                 protected_names,
                 items: items
                     .iter()
@@ -157,7 +161,7 @@ pub fn export_chunks_to_dir(
                 .map_err(|e| CoreError::Other(e.to_string()))?
                 + "\n"
         } else {
-            build_chunk_prompt(items, protected_names, game_name, &chunk_label, false)
+            build_chunk_prompt(items, protected_names, game_name, &chunk_label, queue_id, false)
         };
 
         atomic_write(&dest, &content)?;

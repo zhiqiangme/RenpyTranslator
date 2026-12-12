@@ -224,10 +224,7 @@ export function PretranslatePage({
     return mapped;
   }, [parsePreview, previewFilter]);
 
-  const committableCount = React.useMemo(() => {
-    if (!parsePreview) return 0;
-    return parsePreview.entries.filter((e) => e.translation.trim().length > 0).length;
-  }, [parsePreview]);
+  const committableCount = parsePreview?.valid_count ?? 0;
 
   const canExportPack =
     hasGame &&
@@ -781,7 +778,8 @@ export function PretranslatePage({
           </div>
 
           {/* 可折叠：当前分片原文与草稿逐条微调 */}
-          {showChunkItems && chunkDetail && (
+          {showChunkItems && chunkDetail && chunkDetail.chunk_index === activeChunk.chunk_index &&
+            chunkDetail.queue_id === session.queue_id && (
             <div className="rounded-xl border border-[var(--border)] bg-[var(--surface-sunken)] p-3 space-y-2">
               <div className="text-[12px] text-[var(--text-secondary)]">
                 本片明细（#{chunkDetail.start_index} ~ #{chunkDetail.end_index}，点击单条右侧可就地修订并保存到草稿）
@@ -931,7 +929,7 @@ export function PretranslatePage({
                     <Badge tone="warning">告警 {parsePreview.warning_count} 条</Badge>
                   )}
                   {parsePreview.error_count > 0 && (
-                    <Badge tone="danger">空译文 {parsePreview.error_count} 条</Badge>
+                    <Badge tone="danger">阻断错误 {parsePreview.error_count} 条</Badge>
                   )}
                   {parsePreview.missing_indices.length > 0 && (
                     <Badge tone="warning">缺失 {parsePreview.missing_indices.length} 条</Badge>
@@ -1051,11 +1049,11 @@ export function PretranslatePage({
 
               <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[var(--border)]">
                 <Hint>
-                  告警项（如标签或保护人名提示）可在上方直接微调；点击写入草稿将自动跳过空译文并实时保存到磁盘。
+                  请先修复空译文和缺少角色原名等阻断错误。其余告警可核对后写入。
                 </Hint>
                 <Button
                   variant="primary"
-                  disabled={busy || committableCount === 0}
+                  disabled={busy || committableCount === 0 || parsePreview.error_count > 0}
                   loading={busyTask === 'pretranslate-commit'}
                   onClick={onCommitDraft}
                 >

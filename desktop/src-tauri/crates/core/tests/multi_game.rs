@@ -387,3 +387,30 @@ fn retained_drafts_can_move_and_exports_stay_independent() {
     opts.custom_output_dir = Some(first.output_dir);
     assert!(pretranslate::export_standalone_pack(&app, &current, &opts).is_err());
 }
+
+#[test]
+fn numbered_replies_and_commits_stay_bound_to_their_queue() {
+    let (_tmp, app, game) = fixture();
+    manifest(&app, false);
+    let cfg = config::default_config(&app).unwrap();
+    let file = app.home.join("source.txt");
+    fs::write(&file, "First sentence.\nSecond sentence.\nThird sentence.").unwrap();
+    let first = pretranslate::import_queue_file_into_session(&app, &game, &cfg, &file, 50).unwrap();
+    let rows = [pretranslate::DraftEntryInput { source: "First sentence.".into(), translation: "第一句。".into() }];
+    pretranslate::commit_checked_draft(&app, &game, &cfg, &rows, Some(&first.queue_id)).unwrap();
+    let prompt = pretranslate::build_prompt_for_chunk(&app, &game, &cfg, 0, None, true).unwrap();
+    assert!(prompt.contains(&first.queue_id));
+    assert!(!prompt.contains("First sentence."));
+    let reply = json!({"queue_id":first.queue_id,"translations":{"2":"第二句。","3":"第三句。"}}).to_string();
+    let preview = |text: &str| pretranslate::preview_import_text(&app, &game, &cfg, 0, text);
+    let parsed = preview(&reply).unwrap();
+    assert!(parsed.format_note.is_empty() && parsed.missing_indices.is_empty());
+    let legacy = preview(r#"{"1":"另一句。"}"#).unwrap();
+    assert!(!legacy.format_note.is_empty());
+    assert_eq!(legacy.overwrite_count, 1);
+    fs::write(&file, "Choose a city.\nSelect a time.\nFinish now.").unwrap();
+    let next = pretranslate::import_queue_file_into_session(&app, &game, &cfg, &file, 50).unwrap();
+    assert_ne!(first.queue_id, next.queue_id);
+    assert!(preview(&reply).is_err());
+    assert!(pretranslate::commit_checked_draft(&app, &game, &cfg, &rows, Some(&first.queue_id)).is_err());
+}
