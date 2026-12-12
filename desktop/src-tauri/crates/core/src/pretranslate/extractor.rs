@@ -174,11 +174,16 @@ fn patterns() -> &'static Patterns {
 
 /// 统计一行文本在字符串字面量和 `#` 注释之外的括号净深度变化，用于准确识别单行/多行数组与字典闭合。
 fn bracket_delta_outside_strings(line: &str, open: u8, close: u8) -> i32 {
+    scan_line(line, open, close).1
+}
+
+// 注释和列表深度共享引号及转义处理，避免把颜色值里的井号截断。
+fn scan_line(line: &str, open: u8, close: u8) -> (&str, i32) {
     let bytes = line.as_bytes();
     let mut delta = 0i32;
     let mut quote: Option<u8> = None;
     let mut escaped = false;
-    for &b in bytes {
+    for (index, &b) in bytes.iter().enumerate() {
         if let Some(q) = quote {
             if escaped {
                 escaped = false;
@@ -190,7 +195,7 @@ fn bracket_delta_outside_strings(line: &str, open: u8, close: u8) -> i32 {
             continue;
         }
         if b == b'#' {
-            break;
+            return (&line[..index], delta);
         }
         if b == b'"' || b == b'\'' {
             quote = Some(b);
@@ -202,7 +207,7 @@ fn bracket_delta_outside_strings(line: &str, open: u8, close: u8) -> i32 {
             delta -= 1;
         }
     }
-    delta
+    (line, delta)
 }
 
 fn is_say_speaker(characters: &HashMap<String, String>, speaker: &str) -> bool {
@@ -412,7 +417,8 @@ pub fn should_keep_source(source: &str) -> bool {
     if p.file_like.is_match(stripped) {
         return false;
     }
-    if stripped.chars().count() <= 4 && p.short_code.is_match(stripped) {
+    if stripped.chars().count() <= 4 && p.short_code.is_match(stripped)
+        && !matches!(stripped, "OK" | "YES" | "NO" | "ON" | "OFF" | "SAVE" | "LOAD" | "QUIT" | "BACK" | "NEXT" | "EXIT" | "SKIP" | "AUTO" | "HELP" | "PLAY" | "MENU" | "HIDE" | "SHOW" | "STOP" | "GO" | "RUN" | "WAIT" | "OPEN") {
         return false;
     }
     true
@@ -949,6 +955,7 @@ pub(crate) fn extract_game_queue_with_paths(
         let mut lines = script.content.lines().enumerate();
         while let Some((idx, line)) = lines.next() {
             let line_no = idx + 1;
+            let line = if p.triple_say_start.is_match(line) { line } else { scan_line(line, b'[', b']').0 };
             let stripped = line.trim_start();
             let line_indent = line.len().saturating_sub(stripped.len());
             if let Some(caps) = p.monologue_directive.captures(line) {
@@ -1260,15 +1267,11 @@ pub fn import_queue_from_file(path: &Path) -> CoreResult<Vec<QueueItem>> {
         if trimmed.is_empty() {
             continue;
         }
-        let looks_like_json = is_jsonl_file || (trimmed.starts_with('{') && trimmed.ends_with('}'));
-        let (source, kind, speaker, speaker_name, file, line_no, label) = if looks_like_json {
-            let Ok(Value::Object(obj)) = serde_json::from_str::<Value>(trimmed) else {
-                // 损坏或非对象 JSONL 行直接跳过，绝不把原始 JSON 文本当成游戏台词。
-                continue;
-            };
-            let Some(src) = obj.get("source").and_then(Value::as_str) else {
-                continue;
-            };
+        let obj = if is_jsonl_file || trimmed.starts_with('{') {
+            serde_json::from_str::<Value>(trimmed).ok()
+        } else { None };
+        let (source, kind, speaker, speaker_name, file, line_no, label) = if let Some(obj) = obj.as_ref()
+            && let Some(src) = obj.get("source").and_then(Value::as_str) {
             (
                 src.to_string(),
                 obj.get("kind")
@@ -1296,6 +1299,9 @@ pub fn import_queue_from_file(path: &Path) -> CoreResult<Vec<QueueItem>> {
                     .unwrap_or("")
                     .to_string(),
             )
+        } else if is_jsonl_file {
+            // 损坏的 JSONL 不能当成台词。纯文本文件里的 {b}...{/b} 则必须保留。
+            continue;
         } else {
             (
                 trimmed.to_string(),

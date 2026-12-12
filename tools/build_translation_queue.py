@@ -74,6 +74,8 @@ def should_keep(source: str) -> bool:
         return False
     if FILE_LIKE_PATTERN.search(stripped):
         return False
+    if stripped in ('OK', 'YES', 'NO', 'ON', 'OFF', 'SAVE', 'LOAD', 'QUIT', 'BACK', 'NEXT', 'EXIT', 'SKIP', 'AUTO', 'HELP', 'PLAY', 'MENU', 'HIDE', 'SHOW', 'STOP', 'GO', 'RUN', 'WAIT', 'OPEN'):
+        return True
     if len(stripped) <= 4 and re.fullmatch(r"[A-Z0-9_+.-]+", stripped):
         return False
     return True

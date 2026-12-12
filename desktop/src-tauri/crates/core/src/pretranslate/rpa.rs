@@ -1234,7 +1234,18 @@ fn read_segments(file: &mut File, file_len: u64, header_key: u64, arena: &Pickle
 
 /// 识别只读取索引与短 options 文件，绝不执行游戏脚本。
 pub fn detection_clues(path: &Path) -> CoreResult<(Vec<String>, Vec<(String, Vec<u8>)>)> {
+    detection_clues_with_layouts(path, &[])
+}
+
+pub(crate) fn detection_clues_with_layouts(
+    path: &Path, layouts: &[ArchiveLayout],
+) -> CoreResult<(Vec<String>, Vec<(String, Vec<u8>)>)> {
     let ParsedRpaIndex { mut file, file_len, header_key, arena, root_id } = open_rpa_index(path)?;
+    // 尚未识别游戏时只尝试头标记唯一对应的布局，冲突时保留标准读取与文件名证据。
+    const MAX_OPTIONS_BYTES: usize = 512 * 1024;
+    let mut candidates = layouts.iter().filter(|l| u64::from(l.header_xor) == header_key)
+        .map(|l| u64::from(l.index_xor));
+    let alternate = candidates.next().filter(|key| *key != header_key && candidates.all(|k| k == *key));
     let PickleNode::Dict(entries) = arena.get(root_id) else { return Err(CoreError::user("RPA 索引无效。")); };
     let mut names = Vec::new();
     let mut options = Vec::new();
@@ -1243,7 +1254,9 @@ pub fn detection_clues(path: &Path) -> CoreResult<(Vec<String>, Vec<(String, Vec
         let Ok(name) = normalize_archive_rel_path(&raw) else { continue };
         let lower = name.to_ascii_lowercase();
         if matches!(lower.as_str(), "options.rpy" | "options.rpyc") && options.len() < 2
-            && let Ok(bytes) = read_segments(&mut file, file_len, header_key, &arena, segs, &name, 512*1024) {
+            && let Some(bytes) = std::iter::once(header_key).chain(alternate).find_map(|key| {
+                read_segments(&mut file, file_len, key, &arena, segs, &name, MAX_OPTIONS_BYTES).ok()
+            }) {
             options.push((lower, bytes));
         }
         names.push(name);

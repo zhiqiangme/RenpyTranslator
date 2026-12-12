@@ -3488,6 +3488,20 @@ fn bundled_pack_manifest_and_auto_detection() {
     assert_eq!(detect_bundled_pack(&paths, &by_archived_title).unwrap().id, "union-max");
     assert_eq!(renpy_translator_core::packs::display_title(&by_archived_title).as_deref(), Some("Union Max"));
 
+    // 只有定制归档中的标题能证明游戏归属，正文没有特征文件名。
+    let custom = make_game("neutral-title");
+    let profile = renpy_translator_core::packs::find_bundled_pack(&paths, "camp-buddy-scoutmaster").unwrap();
+    let layout = &profile.extraction.archive_layouts[0];
+    let mut data = build_test_rpa3(&[
+        ("options.rpy", b"", b"define config.name = \"Camp Buddy Scoutmaster Season\""),
+        ("scene.rpy", b"", b"label start:\n    \"Test custom archive.\"\n"),
+    ], layout.index_xor);
+    data[25..33].copy_from_slice(format!("{:08x}", layout.header_xor).as_bytes());
+    fs::write(custom.join("game/scripts.rpa"), data).unwrap();
+    assert_eq!(detect_bundled_pack(&paths, &custom).unwrap().id, profile.id);
+    let out = renpy_translator_core::pretranslate::extractor::extract_game_queue(&custom, true).unwrap();
+    assert!(out.items.iter().any(|i| i.source == "Test custom archive."));
+
     // 8. 原版 Camp Buddy（非 Scoutmaster Season）不能误匹配
     let original_cb = make_game("Camp Buddy");
     fs::write(original_cb.join("CampBuddy.exe"), b"stub").unwrap();
@@ -3516,4 +3530,31 @@ fn bundled_pack_manifest_and_auto_detection() {
         ),
         "未找到内置专属译文",
     );
+}
+
+#[test]
+fn visible_menu_and_tagged_text_survive_filters() {
+    use renpy_translator_core::pretranslate::extractor::{extract_game_queue, import_queue_from_file};
+    let tmp = TempDirGuard::new("visible");
+    let root = tmp.path();
+    fs::create_dir_all(root.join("game")).unwrap();
+    fs::create_dir_all(root.join("renpy")).unwrap();
+    fs::write(root.join("game/script.rpy"), r##"label start:
+    "Read #1" # _("Ignore this.")
+    menu:
+        "YES":
+            pass
+        "NO":
+            pass
+screen demo():
+    textbutton "OK"
+    text "{color=#abc}Read{/color}"
+    text "A_1"
+"##).unwrap();
+    let out = extract_game_queue(root, true).unwrap();
+    let rows: Vec<_> = out.items.iter().map(|i| i.source.as_str()).collect();
+    assert_eq!(rows, ["Read #1", "YES", "NO", "OK", "{color=#abc}Read{/color}"]);
+    let file = root.join("in.txt");
+    fs::write(&file, "{b}Read the story{/b}\n{color=#abc}Visit town{/color}\nVisit [city].").unwrap();
+    assert_eq!(import_queue_from_file(&file).unwrap().len(), 3);
 }

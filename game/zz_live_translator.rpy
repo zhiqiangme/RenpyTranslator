@@ -420,6 +420,10 @@ init 999 python:
         if not _live_translator_english_pattern.search(stripped):
             return False
         for skip_pattern in _live_translator_skip_patterns:
+            # 仅豁免默认的短代码规则；用户另设的规则仍然生效。
+            if (skip_pattern.pattern == "^[A-Z0-9_+.-]{1,4}$"
+                    and stripped in ('OK', 'YES', 'NO', 'ON', 'OFF', 'SAVE', 'LOAD', 'QUIT', 'BACK', 'NEXT', 'EXIT', 'SKIP', 'AUTO', 'HELP', 'PLAY', 'MENU', 'HIDE', 'SHOW', 'STOP', 'GO', 'RUN', 'WAIT', 'OPEN')):
+                continue
             if skip_pattern.search(stripped):
                 return False
         return True

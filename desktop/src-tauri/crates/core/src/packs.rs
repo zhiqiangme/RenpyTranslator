@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::config::AppPaths;
 use crate::fs_guard::no_links;
-use crate::pretranslate::rpa::detection_clues;
+use crate::pretranslate::rpa::detection_clues_with_layouts;
 use crate::{CoreError, CoreResult};
 
 pub const GENERIC_PACK_ID: &str = "custom";
@@ -301,8 +301,9 @@ pub fn identify_bundled_pack(paths: &AppPaths, game_root: &Path) -> Option<(Bund
             (priority, lower)
         });
 
+        let layouts = packs.iter().flat_map(|p| p.extraction.archive_layouts.iter().cloned()).collect::<Vec<_>>();
         for rpa_path in rpa_candidates {
-            if let Ok((entries, options)) = detection_clues(&rpa_path) {
+            if let Ok((entries, options)) = detection_clues_with_layouts(&rpa_path, &layouts) {
                 for (name, bytes) in options {
                     if name == "options.rpy" { extract_options_rpy_values(&String::from_utf8_lossy(&bytes), &mut option_strings); }
                     else { extract_rpyc_pickle_strings(&bytes, &mut option_strings); }
@@ -622,8 +623,10 @@ pub fn display_title(game_root: &Path) -> Option<String> {
     let mut archives = Vec::new();
     collect_game_dir_clues(&game, 0, &mut HashSet::new(), &mut archives);
     archives.sort();
+    let layouts = load_bundled_packs(&AppPaths::detect()).unwrap_or_default().into_iter()
+        .flat_map(|p| p.extraction.archive_layouts).collect::<Vec<_>>();
     for archive in archives {
-        if let Ok((_, mut options)) = detection_clues(&archive) {
+        if let Ok((_, mut options)) = detection_clues_with_layouts(&archive, &layouts) {
             options.sort_by(|a,b| a.0.cmp(&b.0));
             for (file, bytes) in options {
                 let name = if file == "options.rpy" { title(&bytes) } else { compiled_title(&bytes) };

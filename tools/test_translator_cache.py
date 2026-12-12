@@ -116,6 +116,16 @@ class CacheTests(unittest.TestCase):
             load(str(path), "pretranslated", exact, normalized)
             self.assertEqual(exact[sentence], sentence)
 
+    def test_short_choices_bypass_only_default_code_pattern(self):
+        rule = self.functions["_live_translator_should_translate"]
+        patterns = self.functions["_live_translator_skip_patterns"]
+        patterns.extend(re.compile(p) for p in self.functions["_live_translator_default_config"]["skip_patterns"])
+        for choice in ("YES", "NO", "OK"):
+            self.assertTrue(rule(choice))
+        self.assertFalse(rule("A_1"))
+        patterns.append(re.compile("^OK$"))
+        self.assertFalse(rule("OK"))
+
     def test_invalid_disk_rows_do_not_hide_valid_text(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "cache.jsonl"
