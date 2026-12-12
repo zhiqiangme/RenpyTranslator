@@ -58,64 +58,40 @@ fn resolve_standalone_pack_dir(
     let folder_name = format!("{slug}-{stamp}");
 
     let raw_custom = custom_output_dir.unwrap_or("").trim().trim_matches('"');
-    let mut target = if raw_custom.is_empty() {
-        paths.pretranslate_packs_dir().join(&folder_name)
+    let base = if raw_custom.is_empty() {
+        paths.pretranslate_packs_dir()
     } else {
-        let base = trim_trailing_sep(&normalize_absolute(Path::new(raw_custom))?);
-        no_links(&base)?;
-        if base.exists() {
-            if !base.is_dir() {
-                return Err(CoreError::user("所选输出路径不是文件夹。"));
-            }
-            // 绝不覆盖已有目录中的文件：若用户选择的目录已有内容，自动在其下创建时间戳子目录。
-            let has_entries = fs::read_dir(&base)
-                .map(|mut it| it.next().is_some())
-                .unwrap_or(true);
-            if has_entries {
-                base.join(&folder_name)
-            } else {
-                base
-            }
-        } else {
-            base
-        }
+        trim_trailing_sep(&normalize_absolute(Path::new(raw_custom))?)
     };
-
-    if is_inside(valid_game_root, &target) {
+    no_links(&base)?;
+    if is_inside(valid_game_root, &base) {
         return Err(CoreError::user(
             "独立预译文副本不能导出到游戏目录内部，请选择游戏目录之外的文件夹。",
         ));
     }
-
-    // 同一秒重复导出时自动追加序号，避免覆盖前次生成的副本。
-    if target.exists() {
-        let has_entries = fs::read_dir(&target)
-            .map(|mut it| it.next().is_some())
-            .unwrap_or(true);
-        if has_entries {
-            let parent = target
-                .parent()
-                .map(Path::to_path_buf)
-                .unwrap_or_else(|| paths.pretranslate_packs_dir());
-            let stem = target
-                .file_name()
-                .and_then(|s| s.to_str())
-                .unwrap_or(&folder_name)
-                .to_string();
-            for seq in 2..=999 {
-                let candidate = parent.join(format!("{stem}-{seq}"));
-                if !candidate.exists() {
-                    target = candidate;
-                    break;
-                }
-            }
+    // 安装器会递归合并目录。每次使用同级的新目录，不能在旧包内部嵌套另一个包。
+    for parent in base.ancestors() {
+        if parent.join("pretranslated.jsonl").is_file() || parent.join("protected-names.json").is_file() {
+            return Err(CoreError::user("输出位置位于已有汉化包中，请选择包外的父目录。"));
         }
     }
-
-    no_links(&target)?;
-    fs::create_dir_all(&target)?;
-    no_links(&target)?;
-    Ok(target)
+    fs::create_dir_all(&base)?;
+    no_links(&base)?;
+    for entry in fs::read_dir(&base)? {
+        let path = entry?.path();
+        if path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("jsonl")) {
+            return Err(CoreError::user("输出目录含有 JSONL，请选择独立的副本存放目录。"));
+        }
+    }
+    for seq in 1..=999 {
+        let target = if seq == 1 { base.join(&folder_name) } else { base.join(format!("{folder_name}-{seq}")) };
+        match fs::create_dir(&target) {
+            Ok(()) => return Ok(target),
+            Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(err) => return Err(err.into()),
+        }
+    }
+    Err(CoreError::user("同名副本过多，请稍后重试。"))
 }
 
 /// 生成独立预译文副本目录（标准 `.jsonl`），并通过现有 `install::merge_translations` 严格校验。

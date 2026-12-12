@@ -162,10 +162,17 @@ pub fn reconnect_workspace(paths: &AppPaths, previous: &Path, current: &Path) ->
     let new = workspace_path(paths, &current);
     no_links(&old)?;
     no_links(&new)?;
-    if new.exists() { return Err(CoreError::user("当前目录已有预译文工作区，不能覆盖。")); }
-    let mut meta = load_session_meta(&old)?.ok_or_else(|| CoreError::user("该历史目录没有预译文工作区。"))?;
-    if !Path::new(&meta.game_root).to_string_lossy().eq_ignore_ascii_case(&previous.to_string_lossy()) {
-        return Err(CoreError::user("旧工作区的目录记录不匹配。"));
+    if new.try_exists()? && (!new.is_dir() || fs::read_dir(&new)?.next().is_some()) {
+        return Err(CoreError::user("当前目录已有预译文工作区，不能覆盖。"));
+    }
+    // 旧版重置会删除元数据，仅保留按原游戏路径哈希定位的 draft.jsonl。
+    let mut meta = load_session_meta(&old)?;
+    if let Some(record) = &meta {
+        if !record.game_root.eq_ignore_ascii_case(&previous.to_string_lossy()) {
+            return Err(CoreError::user("旧工作区的目录记录不匹配。"));
+        }
+    } else if load_draft_map(&old)?.is_empty() {
+        return Err(CoreError::user("该历史目录没有预译文工作区。"));
     }
     let stage = paths.pretranslate_workspaces_dir().join(uuid::Uuid::new_v4().simple().to_string());
     fs::create_dir(&stage)?;
@@ -175,9 +182,15 @@ pub fn reconnect_workspace(paths: &AppPaths, previous: &Path, current: &Path) ->
             no_links(&file)?;
             if file.is_file() { fs::copy(file, stage.join(name))?; }
         }
-        meta.game_root = current.to_string_lossy().into_owned();
-        meta.game_name = extract_game_display_name(&current);
-        save_session_meta(&stage, &meta)?;
+        if let Some(record) = &mut meta {
+            record.game_root = current.to_string_lossy().into_owned();
+            record.game_name = extract_game_display_name(&current);
+            save_session_meta(&stage, record)?;
+        }
+        // Windows 不允许重命名到已有目录。remove_dir 只会移除仍然为空的目录。
+        if new.try_exists()? {
+            fs::remove_dir(&new)?;
+        }
         fs::rename(&stage, &new)?;
         Ok(())
     })();
@@ -241,7 +254,30 @@ pub fn save_queue(ws: &Path, items: &[QueueItem]) -> CoreResult<()> {
 }
 
 pub fn load_draft_map(ws: &Path) -> CoreResult<HashMap<String, String>> {
-    load_jsonl_map(&draft_path(ws))
+    // 草稿是玩家的原始编辑。容错跳行后整份重写会永久丢失可修复的内容。
+    let path = draft_path(ws);
+    no_links(&path)?;
+    let mut draft = HashMap::new();
+    if !path.try_exists()? {
+        return Ok(draft);
+    }
+    let file = fs::File::open(&path)?;
+    use std::io::BufRead;
+    for (idx, line) in std::io::BufReader::new(file).lines().enumerate() {
+        let invalid = || CoreError::user(format!(
+            "草稿第 {} 行读取失败、格式不正确或原文重复。已停止覆盖，请备份后修复：{}",
+            idx + 1, path.display()
+        ));
+        let raw = line.map_err(|_| invalid())?;
+        let line = raw.trim_start_matches('\u{feff}').trim();
+        if line.is_empty() { continue; }
+        let row: DraftEntryInput = serde_json::from_str(line).map_err(|_| invalid())?;
+        if row.source.trim().is_empty() || row.translation.trim().is_empty()
+            || draft.insert(row.source, row.translation).is_some() {
+            return Err(invalid());
+        }
+    }
+    Ok(draft)
 }
 
 /// 原子持久化草稿译文到 `draft.jsonl`，保持稳定顺序且零重复原文。

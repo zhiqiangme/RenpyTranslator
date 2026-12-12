@@ -1104,7 +1104,7 @@ export function PretranslatePage({
           </div>
 
           <div>
-            <FieldLabel htmlFor="pretranslate-output-dir">副本输出目录（可选，留空使用默认副本库）</FieldLabel>
+            <FieldLabel htmlFor="pretranslate-output-dir">副本存放目录（每次创建独立子目录，留空使用默认副本库）</FieldLabel>
             <div className="flex items-center gap-2">
               <Input
                 id="pretranslate-output-dir"

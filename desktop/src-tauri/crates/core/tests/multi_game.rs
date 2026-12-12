@@ -339,3 +339,51 @@ fn inspect_real_game_read_only() {
         queue.stats.warnings.join(" / ")
     );
 }
+
+#[test]
+fn corrupt_drafts_never_get_rewritten() {
+    let (_tmp, app, game) = fixture();
+    let cfg = config::default_config(&app).unwrap();
+    let ws = pretranslate::workspace_dir_for_game(&app, &game).unwrap();
+    fs::create_dir_all(&ws).unwrap();
+    let path = ws.join("draft.jsonl");
+    let row = r#"{"source":"Hello","translation":"你好"}"#;
+    for bad in ["{", r#"{"source":"Hello2","translation":null}"#, row, "{}"] {
+        let original = format!("{row}\n{bad}\n");
+        fs::write(&path, &original).unwrap();
+        let err = pretranslate::commit_draft_entries(&app, &game, &cfg, &[pretranslate::DraftEntryInput {
+            source: "Next".into(), translation: "下一个".into(),
+        }]).unwrap_err();
+        assert!(err.explain().contains("第 2 行"));
+        assert_eq!(fs::read(&path).unwrap(), original.as_bytes());
+    }
+}
+
+#[test]
+fn retained_drafts_can_move_and_exports_stay_independent() {
+    let (_tmp, app, game) = fixture();
+    manifest(&app, false);
+    let cfg = config::default_config(&app).unwrap();
+    pretranslate::extract_and_save_session(&app, &game, &cfg, true, 50).unwrap();
+    pretranslate::commit_draft_entries(&app, &game, &cfg, &[pretranslate::DraftEntryInput {
+        source: "Hello".into(), translation: "你好".into(),
+    }]).unwrap();
+    pretranslate::reset_session(&app, &game, false).unwrap();
+    let current = game.with_file_name("relocated");
+    fs::rename(&game, &current).unwrap();
+    fs::create_dir_all(pretranslate::workspace_dir_for_game(&app, &current).unwrap()).unwrap();
+    pretranslate::reconnect_workspace(&app, &game, &current).unwrap();
+    assert!(pretranslate::reconnect_workspace(&app, &game, &current).is_err());
+    let mut opts = pretranslate::export::ExportPackOptions {
+        custom_output_dir: Some(app.home.join("packs").to_string_lossy().into()),
+        merge_existing_pretranslated: false, merge_existing_cache: false,
+    };
+    let first = pretranslate::export_standalone_pack(&app, &current, &opts).unwrap();
+    let second = pretranslate::export_standalone_pack(&app, &current, &opts).unwrap();
+    assert_ne!(first.output_dir, second.output_dir);
+    for dir in [&first.output_dir, &second.output_dir] {
+        assert_eq!(install::merge_translations(std::path::Path::new(dir), true).unwrap().1, 1);
+    }
+    opts.custom_output_dir = Some(first.output_dir);
+    assert!(pretranslate::export_standalone_pack(&app, &current, &opts).is_err());
+}
