@@ -1,0 +1,436 @@
+{"source":"{i}The portal closes around us with a swirl of blue light. I glimpse the faint outlines of Haelo and Horne beside me, drifting weightlessly.{/i}","translation":"{i}蓝光旋舞，传送门在我们周围合拢。我依稀瞥见 Haelo 和 Horne 的轮廓，两人轻飘飘地浮在我身旁。{/i}"}
+{"source":"{i}Each jump feels longer than the last. Or maybe it’s just me, too aware of how little time I have left, too full of things I need to do.{/i}","translation":"{i}每次穿过传送门，都觉得比上一次更漫长。也可能只是我太清楚自己还剩多少时间，心里又装着太多非做不可的事。{/i}"}
+{"source":"{i}Supreme Being’s words echo through my skull. To him, I’m small and insignificant. A mortal speck trying to matter in a system that’s already made up its mind.{/i}","translation":"{i}Supreme Being 的话在脑海里回荡。在他眼里，我渺小得无足轻重。一个凡人，一粒微尘，偏要在一切早有定论的秩序里，证明自己也有分量。{/i}"}
+{"source":"{i}Probably nothing I do will ever reach Him. Or make Him really see me.{/i}","translation":"{i}也许不管我怎么做，都打动不了他。也没法让他真正看我一眼。{/i}"}
+{"source":"{i}I grit my teeth and shove the thought away. I can’t afford to look back. Not when there’s someone’s out there, waiting. Someone who needs us.{/i}","translation":"{i}我咬紧牙关，把这念头赶出脑海。我哪有工夫回头看。还有人在那头等着呢。有人需要我们。{/i}"}
+{"source":"{i}Who will it be this time? What choices will I have to make?{/i}","translation":"{i}这次会遇见谁？我又得做出什么选择？{/i}"}
+{"source":"{i}I don’t know. I never do. But I want to help them. Not because I’m meant to. Because I want to.{/i}","translation":"{i}我不知道。哪回都不知道。可我想帮那个人。跟使命无关。是我自己想。{/i}"}
+{"source":"{i}I want to listen. I want to try. Even if I can’t fix everything. Even if I never get remembered.{/i}","translation":"{i}我想听听那个人的心里话。想尽力试一试。哪怕我没法解决所有问题。哪怕最后谁也不会记得我。{/i}"}
+{"source":"{i}I think of Elie. Gerrard. Rishaan. Of all the things they gave me. Was I able to give them something in return?{/i}","translation":"{i}我想起 Elie，想起 Gerrard，想起 Rishaan。想起他们给过我的一切。那我呢？我有没有回报他们一点什么？{/i}"}
+{"source":"{i}Was it enough?{/i}","translation":"{i}那样就够了吗？{/i}"}
+{"source":"{i}Then the world shifts.{/i}","translation":"{i}眼前的世界忽然变了模样。{/i}"}
+{"source":"{i}Warm wind slaps my face. Rain follows a second later, slicing down hard.{/i}","translation":"{i}一阵暖风迎面扑来。紧接着，雨点劈头盖脸地砸了下来。{/i}"}
+{"source":"{i}It’s pouring. I stumble forward, my boots landing in mud. I blink hard as water rushes down my forehead. The scent of rust fills my nose.{/i}","translation":"{i}好大的雨。我踉跄着往前迈了一步，靴子陷进泥里。雨水顺着额头往下淌，我使劲眨了眨眼。鼻腔里满是铁锈味。{/i}"}
+{"source":"We’re in the junkyard again…","translation":"我们又回到废品场了……"}
+{"source":"{i}Nothing’s changed since we came here with Rishaan. I see the same piles of broken furniture. The rusted-out cars. The abandoned warehouse looming in the distance.{/i}","translation":"{i}跟上次陪 Rishaan 来的时候一模一样。还是那几堆破家具，那些锈穿了的汽车。远处，废弃的仓库黑压压地矗立着。{/i}"}
+{"source":"{i}My heart twists. That night in the tent. Rishaan’s arms around me, his voice low and urgent. The panic in his eyes when he asked what was wrong. And when he finally told me about his parents…{/i}","translation":"{i}心口猛地一揪。帐篷里的那一夜。Rishaan 搂着我，声音又低又急。问我怎么了的时候，他眼里满是惊慌。还有后来，他终于跟我说起爸妈的事……{/i}"}
+{"source":"{i}I miss him already.{/i}","translation":"{i}才刚分开，我就想他了。{/i}"}
+{"source":"{i}I press a hand to my chest, as if that’ll help keep the memories from spilling out.{/i}","translation":"{i}我用手按住胸口，仿佛这样就能不让回忆满溢出来。{/i}"}
+{"source":"Are you all right, Grey? Being here can’t be easy…","translation":"Grey，你还好吗？回到这里，你心里一定不好受……"}
+{"source":"Yeah, yeah, we get it, You’re pining for Rishaan. Snap out of it and focus.","translation":"行了行了，知道你舍不得 Rishaan。回回神，干正事了。"}
+{"source":"{i}Horne growls, then shakes water off like a furious dog. Some of it splashes on my face.{/i}","translation":"{i}Horne 低吼一声，像条气急败坏的大狗似的甩了甩身上的水。溅了我一脸。{/i}"}
+{"source":"And now he throws us in the middle of nowhere during a fucking rainstorm. Real classy, Supreme Dickhead.","translation":"这回倒好，挑这么个暴雨天，把咱们扔到这鸟不拉屎的地方。真他妈讲究啊，至高无上的大傻叉。"}
+{"source":"Ugh. It smells like mold and wet ass out here.","translation":"呕。这儿一股子霉味儿，还混着湿屁股的臭味。"}
+{"source":"Oh dear… Grey, you’re getting soaked. We should find cover before you start dripping in places you shouldn’t.","translation":"哎呀……Grey，你都快湿透了。快找个地方躲躲吧，免得连不该滴水的地方都开始滴水了。"}
+{"source":"How about we go inside that building? The door’s open.","translation":"要不进那栋楼里去？门开着呢。"}
+{"source":"{i}The warehouse’s door yawns open like a broken mouth. Shadows pour from the entrance. I shiver.{/i}","translation":"{i}仓库的大门敞着，像一张豁了口的嘴。黑暗从门里漫出来。我打了个寒战。{/i}"}
+{"source":"Rishaan said someone died here…","translation":"Rishaan 说过，这儿死过人……"}
+{"source":"Getting spooked already? Come on. Everything’s haunted if you’re sentimental enough.","translation":"这就吓着了？得了吧。你要是够多愁善感，看哪儿都闹鬼。"}
+{"source":"It’s okay to be scared. But we’re beside you. And I’m worried you’ll get sick if we wait too long…","translation":"害怕也没关系。有我们陪着你呢。再耽搁下去，我怕你会生病……"}
+{"source":"No, it’s not that. If we’re traveling back… that someone might still be here. Maybe they’re the one we’re supposed to find-","translation":"不，我是想说，要是这回我们又回到了过去……那个人可能还在这儿。说不定，我们要找的就是——"}
+{"source":"{i}I don’t finish.{/i}","translation":"{i}我没能说完。{/i}"}
+{"source":"{i}The stone on the choker pulses against my skin. A steady, quiet thrum, pulling me forward.{/i}","translation":"{i}颈环上的交界石贴着皮肤搏动起来。低低的嗡鸣声一下又一下，牵着我往前走。{/i}"}
+{"source":"The stone’s reacting. That means they must be close…","translation":"交界石有反应了。那个人一定就在附近……"}
+{"source":"{i}A sudden clang cuts through the rain and makes me jump. We all turn.{/i}","translation":"{i}一声金属撞击的脆响突然穿透雨幕，吓得我一跳。我们齐齐转头。{/i}"}
+{"source":"{i}Someone crouches behind the ruined bus, then stands.{/i}","translation":"{i}有人蹲在那辆报废的巴士后面，站了起来。{/i}"}
+{"source":"{i}He’s tall, with broad shoulders and a muscular frame. There’s something steady in his posture, even with his hair plastered to his forehead and rain soaking through his clothes.{/i}","translation":"{i}他个子很高，肩膀宽阔，一身结实的肌肉。头发湿漉漉地贴在额头上，衣服也淋透了，可往那儿一站，还是给人一种很踏实的感觉。{/i}"}
+{"source":"{i}His clothes are simple. Jeans and unbuttoned green overshirt, covered in places with thin animal fur.{/i}","translation":"{i}他穿得很简单。牛仔裤，一件敞着怀的绿色衬衫外套，上面东一撮西一撮地沾着细软的动物毛。{/i}"}
+{"source":"{i}He has cute little animal patches stitched on his pocket. And I notice cat ears in the overshirt's pattern.{/i}","translation":"{i}口袋上缝着可爱的小动物布贴。我还在衬衫的花纹里发现了猫耳朵。{/i}"}
+{"source":"{i}He blinks at us, startled at first. But then his expression shifts from alarm to worry.{/i}","translation":"{i}他冲我们眨了眨眼，起先像是吓了一跳，随即就担心起来。{/i}"}
+{"source":"Hey! What are you doing out here? It’s pouring. Are you okay?","translation":"喂！你们怎么在这儿啊？雨下这么大。没事吧？"}
+{"source":"Uh, yeah. We’re fine. Just… a little lost.","translation":"呃，嗯。我们没事。就是……有点迷路了。"}
+{"source":"Are you seriously asking if we’re okay? What kind of brain-damaged weirdo goes for a walk in the damn apocalypse?","translation":"你还有脸问我们有没有事？这他妈跟世界末日似的，什么脑子进水的怪胎会挑这时候出来遛弯？"}
+{"source":"Horne!","translation":"Horne！"}
+{"source":"Sorry, he, uh, sometimes confuses concern with verbal assault. We’re working on it.","translation":"对不起，他，呃，有时候一关心人，说出来的话就跟人身攻击似的。我们正帮他改呢。"}
+{"source":"Haha… Don’t worry about it. And there’s a perfectly logical explanation, I promise.","translation":"哈哈……没事没事。至于我为什么在这儿，我保证，理由绝对说得通。"}
+{"source":"I‘m sorry to interrupt but I really think we should find shelter.","translation":"抱歉打断一下，可我真的觉得，咱们该找个地方避雨了。"}
+{"source":"People shouldn’t be walking around in this weather without an umbrella. You’re soft and absorbent. You’ll catch a cold.","translation":"这种天气，人类可不能不打伞就在外面走。你们软绵绵的，又那么吸水。会着凉的。"}
+{"source":"I’m good. Appreciate the concern, though.","translation":"我没事。不过还是谢谢你关心。"}
+{"source":"So, um… What are you doing out here?","translation":"所以，嗯……你来这儿做什么呀？"}
+{"source":"{i}But before he can answer, a loud, pitiful meow cuts through the air. It’s coming from under one of the rusted cars.{/i}","translation":"{i}他还没来得及回答，一声响亮又凄惨的猫叫便划破了雨声。是从一辆锈得不成样子的车底下传出来的。{/i}"}
+{"source":"Oh. That.","translation":"喏。就为这个。"}
+{"source":"I was driving by and spotted a stray cat. Figured I’d try to help the little guy out.","translation":"我开车路过，瞧见一只流浪猫。就想下来帮帮这小家伙。"}
+{"source":"But the second I got out, he bolted. I guess I must look like a giant to him. He ran under the car. I think he’s stuck.","translation":"可我刚一下车，他就跑了。在他眼里，我大概跟个巨人似的。他钻到了车底下，好像被困住了。"}
+{"source":"{i}Another meow confirms it, this one even more desperate.{/i}","translation":"{i}又一声猫叫印证了他的猜测，这回叫得更凄切了。{/i}"}
+{"source":"Hang in there, bud!","translation":"再撑一会儿啊，小家伙！"}
+{"source":"I tried crawling under. But, well… I’m not exactly built for tight spaces.","translation":"我试过钻进去。可惜，呃……我这身板不太适合钻缝。"}
+{"source":"Doesn’t help that the sky decided to bring on the rain of the century…","translation":"偏偏老天爷还挑今天下了场百年一遇的大雨……"}
+{"source":"Yeah, no shit. You ever consider waiting it out instead of diving headfirst into the drain? The furball’s not going anywhere.","translation":"废话。你就没想过先等雨停了再说，非得一头扎进水沟里？那毛球又跑不了。"}
+{"source":"I know... But I couldn’t just drive off and pretend I didn’t see him.","translation":"我知道……可我总不能假装没看见，开车走人吧。"}
+{"source":"I think I’m small enough to crawl in there. If you and my, uh, friends lift the car a little, I’ll try to get him out.","translation":"我个子小，应该钻得进去。你跟我这两个，呃，朋友把车往上抬一点，我试试能不能把他弄出来。"}
+{"source":"You’d really do that?","translation":"你真的愿意？"}
+{"source":"Sure.","translation":"当然啦。"}
+{"source":"I’m happy to assist! Let us hurry.","translation":"我很乐意帮忙！咱们抓紧吧。"}
+{"source":"Your devotion to this little creature is admirable. But it’d be a shame if all that kindness turned into… pneumonia.","translation":"你对这小家伙如此尽心，实在令人钦佩。可要是这一腔好意到头来换了场……肺炎，那就太可惜了。"}
+{"source":"Name’s Kayden, by the way. Sorry, I should’ve led with that.","translation":"对了，我叫 Kayden。不好意思，早该先自我介绍的。"}
+{"source":"I’m Grey. And this is Haelo and Horne.","translation":"我是 Grey。这两位是 Haelo 和 Horne。"}
+{"source":"{i}Kayden beams at us. I whisper to my Guardians as we approach the car.{/i}","translation":"{i}Kayden 冲我们灿烂一笑。往车边走时，我压低声音叮嘱两位守护者。{/i}"}
+{"source":"No super-strength, okay? Pretend you’re human. Unless you want him running off screaming and us failing the Trial.","translation":"不许使出怪力，听见没？装得像个人类。除非你们想把他吓得尖叫着跑掉，害咱们试炼失败。"}
+{"source":"Of course. Frail mortal strength it is.","translation":"当然。就用凡人那点微薄的力气。"}
+{"source":"Fine. Let’s just get it over with.","translation":"行了。赶紧弄完走人。"}
+{"source":"{i}The three of them brace themselves on the rusted edges of the car. On the count of three, they lift. The frame groans, tires creaking slightly off the ground.{/i}","translation":"{i}三人攀住车身锈蚀的边缘，站稳脚跟。数到三，一起发力。车架发出一声哀鸣，轮胎吱呀一声，稍稍离了地。{/i}"}
+{"source":"{i}I drop to my stomach and crawl into the narrow gap.{/i}","translation":"{i}我趴下来，钻进那道窄缝。{/i}"}
+{"source":"{i}I see the cat, curled up and tangled in what looks like a mess of fishing wire or an old net. He’s thin. Too thin. His fur is matted and streaked with grime.{/i}","translation":"{i}我看见猫了。他蜷成一团，被一堆像是鱼线或旧渔网的东西缠住了。他好瘦。瘦得过了头。毛都打了结，一绺一绺沾满了污泥。{/i}"}
+{"source":"{i}He meows again when I get close, but doesn’t hiss or try to run. Just watches me. I look into his peculiar eyes. One is green, the other blue.{/i}","translation":"{i}我靠近时，他又叫了一声，没冲我哈气，也没想跑，只是看着我。我对上他那双奇特的眼睛。一只绿，一只蓝。{/i}"}
+{"source":"{i}I work the wire loose, careful not to cut either of us. It takes a minute, but I finally untangle the last bit from around his paw. I scoop him into my arms and slide back out.{/i}","translation":"{i}我小心翼翼地松开那些线，生怕割伤我们俩。费了点工夫，终于把缠在他爪子上的最后一截解开了。我将他揽进怀里，一点点退了出去。{/i}"}
+{"source":"It’s okay, kitty. I’ve got you.","translation":"没事啦，咪咪。我抱住你了。"}
+{"source":"{i}Kayden steps forward, pulling a blanket from his backpack and wrapping the cat gently. I watch how he cradles the animal, shielding it from the wind and rain.{/i}","translation":"{i}Kayden 迎上来，从背包里抽出条毯子，轻轻把猫裹住。我看着他把小家伙捧在怀里，用身体替他挡着风雨。{/i}"}
+{"source":"Even the storm couldn’t silence a moment turned into mercy","translation":"风雨再大，也盖不过这一刻的善意"}
+{"source":"Cradle the world, but not at the cost of your own breath.","translation":"想把世界护在怀里，也得给自己留口气"}
+{"source":"You really stopped for him. In this weather.","translation":"这么大的雨，你还真为了他停下车了。"}
+{"source":"Most people would’ve kept driving. Or pretended they didn’t see him.","translation":"换了大多数人，早就开过去了。要不就装没看见。"}
+{"source":"You even tried crawling under the car to get him. That’s… a lot for a stray cat.","translation":"你还自己往车底下钻，想把他救出来。为了只流浪猫……你可真够拼的。"}
+{"source":"I just… couldn’t leave him.","translation":"我就是……没法丢下他。"}
+{"source":"Yeah… I get it. He’s lucky you noticed and cared enough to help.","translation":"嗯……我懂。他真幸运，遇上了你。你看见了他，还愿意停下来帮他。"}
+{"source":"You’re completely soaked through.","translation":"你这身衣服都湿透了。"}
+{"source":"How long were you out here?","translation":"你在这儿淋多久了？"}
+{"source":"A while… Doesn’t really matter. It was worth it.","translation":"有一会儿了……没关系。值了。"}
+{"source":"That’s... You’re freezing. You should’ve called someone. Next time, think about yourself first.","translation":"你这……身上都冻得冰凉了。该叫人来帮忙的。下次先顾着点自己吧。"}
+{"source":"{i}He blinks at that. But then he shakes his head.{/i}","translation":"{i}他闻言眨了眨眼，随即摇摇头。{/i}"}
+{"source":"I didn’t know how long I had until something bad happened to him.","translation":"我不知道他还能撑多久。万一晚一步就出事了呢？"}
+{"source":"{i}Kayden looks at the cat again.{/i}","translation":"{i}Kayden 又低头看向怀里的猫。{/i}"}
+{"source":"It’s gonna be okay now, Beauie. You’re safe.","translation":"没事了，Beauie。你安全了。"}
+{"source":"Beauie?","translation":"Beauie？"}
+{"source":"Uh… yeah. He’s got one green eye and one blue. And he’s really pale and skinny, kinda looks like Dave Beauie. At least in his space alien phase.","translation":"呃……对呀。你看他一只眼睛绿，一只眼睛蓝。毛色又浅，身子又瘦，挺像 Dave Beauie 的。至少像他扮外星人那会儿。"}
+{"source":"I, um… I figured it fit.","translation":"我，嗯……觉得这名字挺合适的。"}
+{"source":"That’s an adorable name!","translation":"这名字真可爱！"}
+{"source":"Great. You named it. Now it’s never going away.","translation":"得，名字都起好了。这下甩不掉了。"}
+{"source":"That’s the idea. At least until he finds his forever home.","translation":"我就是这么打算的。至少要一直照顾他，直到他找到一个永远的家。"}
+{"source":"Forever home?","translation":"永远的家？"}
+{"source":"How about we chat later and get the Hell out of here first?","translation":"要不先他妈离开这鬼地方，回头再聊？"}
+{"source":"Good point. Come on, my car’s just over there. I’ll give you a ride.","translation":"有道理。来，我的车就在那边。捎你们一程。"}
+{"source":"{i}We jog across the yard, careful with Beauie bundled in the blanket. Kayden leads us to a beat-up car parked just outside the fence. The inside smells faintly of fur.{/i}","translation":"{i}我们小心护着裹在毯子里的 Beauie，一路小跑穿过废品场。Kayden 把我们领到栅栏外一辆破旧的车旁。车里隐约有股小动物的毛皮味儿。{/i}"}
+{"source":"{i}I settle into the passenger seat next to Kayden, holding the cat on my lap. His body is still trembling, but he stopped meowing.{/i}","translation":"{i}我在 Kayden 身旁的副驾驶座上坐好，把猫抱在腿上。他还在发抖，倒是不叫了。{/i}"}
+{"source":"{i}Kayden cranks the heat up and drives. I feel warmth start to seep into the air, not just from the car vents, but from behind me. Haelo and Horne are using their powers, trying to be subtle enough so he doesn’t notice.{/i}","translation":"{i}Kayden 开足暖气，发动车子。四周渐渐暖和起来。暖意除了从出风口吹来，也从我身后传来。Haelo 和 Horne 正悄悄动用力量，尽量不让他察觉。{/i}"}
+{"source":"{i}Kayden keeps glancing over. Not at us but at the cat. It seems the only thing that matters to him right now.{/i}","translation":"{i}Kayden 频频往这边瞥。他看的是猫，压根儿没留意我们。眼下，他心里好像只装得下这只猫。{/i}"}
+{"source":"{i}The rain fades by the time we reach Kayden’s neighborhood. It’s quiet here. Peaceful in a way that doesn’t seem to match the Trials.{/i}","translation":"{i}到了 Kayden 家附近，雨已经小了。这里很静。安宁得让人很难相信，又一场试炼要在这里开始。{/i}"}
+{"source":"{i}I see modest houses, worn with time, but clearly cared for. Bright paint. Trimmed lawns. Mailboxes with hand-painted flowers. The kind of place where people wave to each other on the sidewalk and mean it.{/i}","translation":"{i}眼前一栋栋朴素的房子虽然上了年头，却都有人悉心打理。油漆鲜亮，草坪齐整，信箱上还手绘着花朵。在这样的地方，人们走在街上碰见了，会真心实意地挥手问好。{/i}"}
+{"source":"{i}Kayden pulls into the driveway of a small green house near the end of the street. It’s humble, two-story, the shutters chipped and the garden fence leaning slightly. But it’s neat, with a clean porch and a big wooden sign hanging proudly above the front door:{/i}","translation":"{i}快到街尾时，Kayden 把车拐进一栋绿色小楼前的车道。小楼两层高，不怎么起眼，百叶窗磕掉了漆，花园篱笆也有点歪。可院子收拾得很齐整，门廊干干净净，正门上方还气派地挂着块大木牌。{/i}"}
+{"source":"{i}PET ADOPTION CENTER.{/i}","translation":"{i}宠物领养中心。{/i}"}
+{"source":"{i}We get out of the car and enter.{/i}","translation":"{i}我们下车进了屋。{/i}"}
+{"source":"{i}Inside, the shelter is not what I expected. There are no tiles or buzzing fluorescent lights, just soft rugs and a couple of worn-but-comfy chairs.{/i}","translation":"{i}收容所里跟我想的不太一样。没铺瓷砖，也没有嗡嗡响的日光灯，只有柔软的地毯和几把看着旧、坐着却一定很舒服的椅子。{/i}"}
+{"source":"{i}A large cat tree sits in the corner beside an animal bed. Water bowls are tucked neatly against the walls, alongside baskets of toys and folded blankets. Leashes hang in orderly rows above cubbies filled with pet care supplies.{/i}","translation":"{i}角落里摆着个大猫爬架，旁边是个宠物窝。水碗沿墙整齐地排开，旁边是成筐的玩具和叠好的毯子。格子柜里装满宠物护理用品，上方一排排挂着牵引绳。{/i}"}
+{"source":"{i}There’s a faint purring sound coming from somewhere. And outside the double glass doors, I spot an enclosed backyard. A colorful obstacle course winds between plastic tunnels and tug toys. A couple of dogs play and tumble in the grass.{/i}","translation":"{i}不知哪里传来轻轻的呼噜声。透过两扇玻璃门，我看见一个围起来的后院。五颜六色的障碍跑道绕过塑料隧道和拔河玩具，几只狗在草地上嬉闹打滚。{/i}"}
+{"source":"{i}Behind a glass wall, there’s a small veterinary space. Bright counters, steel sinks, and shelves of medical supplies.{/i}","translation":"{i}玻璃隔墙后是间小小的动物诊疗室。台面锃亮，配着不锈钢水槽，架子上摆满了医疗用品。{/i}"}
+{"source":"{i}Then a voice calls out from another room. It’s light and musical.{/i}","translation":"{i}这时，另一个房间传来一声招呼，轻快又悦耳。{/i}"}
+{"source":"Kayden? That you, honey?","translation":"Kayden？宝贝，是你回来了吗？"}
+{"source":"{i}A moment later, a woman steps out from behind a doorway. She’s short and dressed in a frilly blouse tucked under a brightly colored apron covered in tiny flower prints.{/i}","translation":"{i}没一会儿，一位女士从门后走了出来。她个子小巧，穿着荷叶边衬衫，外面系了条颜色鲜亮、缀满小碎花的围裙。{/i}"}
+{"source":"{i}She looks delicate, but the frailness doesn’t reach her eyes. Her gaze is calm and steady. The kind of eyes that don’t miss much.{/i}","translation":"{i}她身子骨看着单薄，眼神却一点也不显得柔弱。目光沉静而坚定。像是什么都逃不过她这双眼睛。{/i}"}
+{"source":"{i}Deep, smile-shaped lines trace her cheeks and the corners of her mouth. She looks like someone who’s spent a lifetime finding joy in everything around her.{/i}","translation":"{i}两颊和嘴角刻着深深的笑纹。看得出，这人一辈子都能从身边的大事小事里找着乐子。{/i}"}
+{"source":"{i}When she sees Kayden and the cat in his arms, her whole face lights up.{/i}","translation":"{i}一见 Kayden 和他怀里的猫，她顿时眉开眼笑。{/i}"}
+{"source":"Only my son would go out in this mess to rescue something with fur. I hope you didn’t get too soaked.","translation":"也就我儿子会挑这种鬼天气，跑出去救个毛茸茸的小家伙。没淋得太厉害吧？"}
+{"source":"{i}Then her gaze flickers to us, the three strangers standing stiff and awkward on her doorstep. But her smile doesn’t falter.{/i}","translation":"{i}接着她朝我们这边看了一眼。三个陌生人，拘谨又尴尬地杵在她家门口。她脸上的笑容却丝毫没减。{/i}"}
+{"source":"Well now. If I’d known you were bringing company, I would’ve cleaned up all that mess. And maybe brushed my hair.","translation":"哎呀。早知道你要带客人来，我就把这乱七八糟的屋子收拾收拾了。兴许还会梳个头呢。"}
+{"source":"Hi, mom. Sorry, we kinda met by accident. I wasn’t planning to bring anyone home today, it just… happened.","translation":"妈，我回来了。不好意思啊，我们也是碰巧遇上的。本来没打算今天带人回家，结果就……带回来了。"}
+{"source":"Ah. So that’s how you met.","translation":"啊。原来你们是这么认识的。"}
+{"source":"Sounds like you all found each other at just the right time.","translation":"听起来，你们几个遇上的时机可真是刚刚好。"}
+{"source":"{i}She steps forward and offers a hand to me first. Her handshake is gentle but firm.{/i}","translation":"{i}她走上前，先向我伸出手。握手时动作轻柔，却很有力。{/i}"}
+{"source":"I’m Gloria. Welcome. All of you, make yourselves at home.","translation":"我是 Gloria。欢迎你们来。都别拘束，就当自己家一样。"}
+{"source":"{i}She greets Haelo and Horne next. Haelo takes her hand with exaggerated care, as if she was a porcelain doll. Even Horne seems to hold himself back and not grab her too hard.{/i}","translation":"{i}接着她又去跟 Haelo 和 Horne 打招呼。Haelo 握她的手时小心得有点夸张，像是捧着个瓷娃娃。连 Horne 似乎也收着劲儿，生怕握疼了她。{/i}"}
+{"source":"{i}Then she disappears for a moment and returns holding a tray with a tea kettle and a plate of cookies balanced beside mismatched mugs. She sets it on the coffee table.{/i}","translation":"{i}她离开了一小会儿，回来时端着个托盘。几只各不相同的马克杯旁，稳稳当当摆着一壶茶和一盘饼干。她把托盘放在茶几上。{/i}"}
+{"source":"Help yourselves. Kayden and I need to take care of our little guest, but we won’t be long.","translation":"随便吃，茶自己倒啊。我和 Kayden 得先招呼一下这位小客人，很快就好。"}
+{"source":"{i}Her voice shifts as she turns her attention to the cat. That light, playful tone deepens into something quieter. Focused.{/i}","translation":"{i}一转向那只猫，她说话的声音就变了。方才那股轻快俏皮的劲儿沉静下来，人也专注了许多。{/i}"}
+{"source":"Let’s take a look at you. See what we can do to make you feel better.","translation":"来，让我们瞧瞧你。看看怎么能让你舒服点儿。"}
+{"source":"{i}Kayden walks with her to the veterinary space and carefully unwraps the blanket. His movements are confident now, practiced. He places the cat on the table with steady hands.{/i}","translation":"{i}Kayden 跟她一起走进诊疗室，小心地解开毯子。这会儿他的动作熟练又自信，双手稳稳地把猫放上了诊疗台。{/i}"}
+{"source":"It’s okay, buddy. We’re gonna get you fixed up, I promise.","translation":"没事的，小家伙。我们一定把你治好，我保证。"}
+{"source":"You still talk to them like they understand every word.","translation":"还是老样子，跟他们说起话来，好像他们每个字都听得懂似的。"}
+{"source":"Hey, you do the same thing. And they do understand. Just… selectively.","translation":"嘿，你还不也一样。再说他们确实听得懂。就是……挑着听。"}
+{"source":"Mm. Like your teenage years.","translation":"嗯。跟你十几岁那会儿一样。"}
+{"source":"{i}He chuckles softly. He checks the cat’s breathing first, then gently traces his fingers along his spine and legs, watching how the body moves.{/i}","translation":"{i}他轻声笑了起来。先检查了猫的呼吸，又用手指沿着脊背和四条腿轻轻摸过去，留意着猫的身体怎么动。{/i}"}
+{"source":"Breathing’s normal, posture looks okay. He was tangled in some kind of wire… There’s a shallow cut on his front paw, but no swelling so far.","translation":"呼吸正常，姿势看着也没问题。他让什么线给缠住了……前爪上有道浅浅的口子，目前还没肿。"}
+{"source":"Good. That’s good.","translation":"那就好。那就好。"}
+{"source":"{i}She reaches for a drawer and wordlessly hands him a thermometer and stethoscope. No instruction. No need.{/i}","translation":"{i}她伸手拉开抽屉，默默递过去一支体温计和一副听诊器。谁也没开口吩咐谁。根本用不着。{/i}"}
+{"source":"{i}Kayden takes them and gets to work. He slips the stethoscope into his ears and leans in, listening to the cat’s heart. Gloria stands beside him, stroking the cat’s head to keep him calm.{/i}","translation":"{i}Kayden 接过来就忙活开了。他戴上听诊器，俯身听猫的心跳。Gloria 站在一旁，轻轻摸着猫脑袋安抚他。{/i}"}
+{"source":"You’re too skinny. But don’t you worry. We’ll feed you so much you'll forget what hunger even feels like.","translation":"你也太瘦了。不过别担心。我们保准把你喂得饱饱的，叫你连饿肚子是什么滋味都忘了。"}
+{"source":"{i}The cat purrs faintly, despite everything.{/i}","translation":"{i}折腾了这一通，猫儿居然还轻轻打起了呼噜。{/i}"}
+{"source":"You’ve gotten faster, hon. Used to take you ten minutes just to hold a thermometer right.","translation":"手脚比以前麻利了嘛，宝贝。以前光是拿对体温计，你就得花上十分钟。"}
+{"source":"That’s because I used to think sticking a thermometer up a cat’s butt was a good way to lose a finger.","translation":"那是因为我以前一直觉得，往猫屁股里塞体温计，十有八九得赔上一根手指头。"}
+{"source":"But now I’ve mastered that “I’m touching your butt for medical reasons, not because I’m weird.” vibe.","translation":"现在就不同了。我已经练到浑身上下都透着一股“摸你屁股是为了给你看病，我可没什么怪癖”的气质了。"}
+{"source":"Haha, you sure did.","translation":"哈哈，那倒是真的。"}
+{"source":"{i}Kayden moves on to clean the wound. He dips gauze into disinfectant, but when he presses it to the cat’s paw, the little thing lets out a sharp hiss. Kayden winces. He pulls back.{/i}","translation":"{i}Kayden 接着清理伤口。他拿纱布蘸了点消毒液，可刚按上猫爪，小家伙就尖声哈了一下。Kayden 也跟着一哆嗦，缩回了手。{/i}"}
+{"source":"Maybe you should…","translation":"要不还是你来……"}
+{"source":"It’s okay. Better to sting now than hurt worse later.","translation":"没事的。现在蜇一下，总好过往后疼得更厉害。"}
+{"source":"Besides, he’s being dramatic. You can finish. He’s not upset enough to scratch, trust me.","translation":"再说了，他这反应有一半是演的。你接着来吧。相信我，还没气到要挠你的份儿上呢。"}
+{"source":"{i}Her tone is firmer now, more clinical. Kayden nods and goes back in. But I see how he slows down and hesitates.{/i}","translation":"{i}她的语气更坚定了些，像个老练的医生。Kayden 点点头，重新伸出手。可我看得出，他动作慢了下来，还有些迟疑。{/i}"}
+{"source":"Don’t worry. He’s not in too much pain. You can do it.","translation":"别担心。他没那么疼。你行的。"}
+{"source":"That’s it. Good job.","translation":"对了，就是这样。做得好。"}
+{"source":"{i}Next, they check the cat’s gums and eyes. Gloria holds the cat’s head steady while Kayden leans in to clean the eye discharge.{/i}","translation":"{i}接着，他们检查了猫的牙龈和眼睛。Gloria 扶稳猫脑袋，Kayden 俯下身，清理眼角的分泌物。{/i}"}
+{"source":"You remember the first time we did this? You were, what, eight?","translation":"还记得咱俩头一回做这个吗？你那时候多大来着，八岁？"}
+{"source":"Seven. And I cried for both of us.","translation":"七岁。连猫那份眼泪都让我一块儿哭了。"}
+{"source":"You were so mad the cat didn’t appreciate the effort. You said she owed you a thank-you.","translation":"你费了半天劲，那只猫却一点也不领情，可把你气坏了。你还说人家欠你一句谢谢。"}
+{"source":"He’s got a small tooth fracture here. Might need a vet dentist down the line.","translation":"这儿有颗牙裂了一点。以后可能得找个专看牙的兽医瞧瞧。"}
+{"source":"You just had to out-diagnose me in front of people.","translation":"非得当着客人的面，比你妈多查出点毛病来，是吧？"}
+{"source":"It’s your fault. I’m only like this because I had the best teacher.","translation":"这得怪你。谁让我摊上了个全世界最好的老师呢。"}
+{"source":"Flatter me all you want. You’re still cleaning the litter boxes tonight.","translation":"小嘴再甜，今晚的猫砂盆也得你来清。"}
+{"source":"{i}They both laugh. It makes me smile too.{/i}","translation":"{i}母子俩都笑了。我也忍不住跟着笑。{/i}"}
+{"source":"{i}They finish the check-up, and Kayden prepares a soft blanket in one of the nearby beds. He fills a small bowl with fresh water, then gently tucks the cat in. His mom watches him.{/i}","translation":"{i}检查完，Kayden 在旁边的一个小窝里铺好软毯，往小碗里添了些清水，再轻手轻脚地安顿好猫儿，给他掖好毯子。妈妈一直在旁边看着他。{/i}"}
+{"source":"Look at him. Fell asleep immediately. He knows he’s safe now.","translation":"瞧他。这就睡着了。他知道自己安全了。"}
+{"source":"Yeah… I’m glad the little guy trusted us.","translation":"嗯……真高兴这小家伙肯相信我们。"}
+{"source":"{i}They hold each other’s gaze. This is their space. Their rhythm. A lifetime built in moments like this.{/i}","translation":"{i}母子俩静静地对望。这里是他们的天地，他们有自己的默契。无数个这样的片刻，拼成了他们一起走过的岁月。{/i}"}
+{"source":"{i}I look at them together and feel something shift in my chest.{/i}","translation":"{i}看着他们俩，我心里有什么东西轻轻动了一下。{/i}"}
+{"source":"{i}I wonder if my mom ever looked at me that way. I wonder what she smelled like. How her voice sounded when she said my name.{/i}","translation":"{i}不知道妈妈以前有没有这样看过我。不知道她身上是什么味道。叫我名字的时候，声音又是什么样的。{/i}"}
+{"source":"{i}I wish I could remember more about her…{/i}","translation":"{i}要是能多想起一些她的事就好了……{/i}"}
+{"source":"{i}I smile again, but this one hurts a little.{/i}","translation":"{i}我又笑了笑。只是这次笑得心里有点疼。{/i}"}
+{"source":"Y-yeah, I’m okay.","translation":"嗯、嗯，我没事。"}
+{"source":"Like Hell you are. I know that pinched, teary-eyed look. You’re having feelings.","translation":"没事个屁。瞧你那张皱巴巴的脸，眼泪都快汪出来了。老子熟得很。又动感情了吧。"}
+{"source":"{i}Now that their job is done, Kayden and his mom walk up to us.{/i}","translation":"{i}忙完手头的活，Kayden 和妈妈一起朝我们走来。{/i}"}
+{"source":"That was… really impressive. You two just did all that like it was second nature.","translation":"刚才真是……太厉害了。你们俩合作起来，简直都不用想，手上就知道该干什么。"}
+{"source":"It was lovely. Like a waltz. A slightly clinical, fur-covered waltz, but graceful all the same.","translation":"真美。像一支华尔兹。虽说沾了点儿消毒水味，还粘了一身毛，可还是那么优雅。"}
+{"source":"Sentimental as fuck, but I guess that’s humans for you.","translation":"真他妈煽情。不过你们人类嘛，就这样。"}
+{"source":"We’ve been doing this dance for a long time. Kayden’s been helping out since he was barely tall enough to hold a stethoscope.","translation":"这支舞啊，我俩可跳了好多年了。Kayden 才那么丁点儿大，刚够得着听诊器，就来帮忙了。"}
+{"source":"And this little guy… well, this is just the beginning for him. We’ll need to fatten him up, run a few more tests, and keep a close eye on him before he’s ready for a forever home.","translation":"至于这个小家伙……他这才刚开始呢。得先养胖些，再做几项检查，好好观察一阵子，才好给他找个永远的家。"}
+{"source":"He’s not aggressive. Which is a great sign. He didn’t even try to bite when I checked his gums.","translation":"他没什么攻击性。好兆头。我检查牙龈的时候，他连咬我的意思都没有。"}
+{"source":"That kind of temperament goes a long way. With proper socialization, he’ll be the sweetest, most loving kitty. I’m sure he’ll find his person when the time comes.","translation":"这副好性子可帮了大忙了。好好教他跟人相处，以后准是只又乖又黏人的小猫。缘分到了，他一定能找到属于他的那个人。"}
+{"source":"Eventually. But not too soon. We always make sure they’re really ready. And that we find a home that’s right for them, too.","translation":"迟早会的。不过不能太快。我们每回都得确定他们真的准备好了。还得给他们找个真正合适的家。"}
+{"source":"We can’t control everything. But we give them the best chance we can.","translation":"有些事我们做不了主。能做的，就是尽量给他们多争取一点机会。"}
+{"source":"You poured so much love into that tiny creature. Even if he finds a new home someday, that kindness will stay with him. And so will you.","translation":"你们把这么多爱都倾注在了这么小的生命上。哪怕有一天他有了新家，这份温柔也会一直陪着他。你们也一样。"}
+{"source":"Lucky little bastard. Plucked at random and saved from starving. Meanwhile, every other pitiful furball out there wishes for a scrap.","translation":"走了狗屎运的小混蛋。偏就捡着了你，这下不用挨饿了。外头那帮可怜的毛球还巴巴地盼着能有口剩饭吃呢。"}
+{"source":"You can’t save them all…","translation":"总归没法把他们都救回来啊……"}
+{"source":"Oh! We still haven’t picked a name.","translation":"哎呀！咱们还没给他取名字呢。"}
+{"source":"I think Kayden already has. Didn’t you call him Beauie?","translation":"我想 Kayden 已经取好了吧。你刚才不是叫他 Beauie 吗？"}
+{"source":"Uh, yeah, I guess I did. But that was just… you know, in the moment. A dumb idea. We should pick something better.","translation":"呃，是，好像是叫过。不过那就是……你知道的，一时兴起。瞎起的。还是取个好听点的吧。"}
+{"source":"{i}Gloria watches him for a moment with a steady, keen expression. Then her smile returns.{/i}","translation":"{i}Gloria 定定地看了他一会儿，目光敏锐。随后，笑容又回到了她脸上。{/i}"}
+{"source":"Well, since we found him in a junkyard, what about Rusty?","translation":"既然是在废品场捡到的，叫 Rusty 怎么样？"}
+{"source":"Yeah. That works.","translation":"嗯。挺好。"}
+{"source":"{i}He doesn’t meet her eyes. I catch a flicker of something unspoken between them.{/i}","translation":"{i}他没看她的眼睛。有那么一瞬间，我隐约觉得，母子俩都有什么话没说出口。{/i}"}
+{"source":"Um, Rusty really has a great personality. He didn’t even scratch me when I pulled him out from under the car.","translation":"嗯，Rusty 的脾气真的很好。我把他从车底下抱出来的时候，他连挠都没挠我一下。"}
+{"source":"Thanks again for helping. I mean it. I was starting to run out of ideas out there. If you three hadn’t shown up…","translation":"再谢谢你们一次。真的。刚才我都快没辙了。要是你们三个没来……"}
+{"source":"We’re glad we could help.","translation":"能帮上忙，我们也很高兴。"}
+{"source":"Actually, this whole place… what you do here, it’s amazing. Could you tell us more?","translation":"其实，这地方……还有你们在这儿做的事，都特别了不起。能再给我们讲讲吗？"}
+{"source":"{i}They both perk up. Kayden grins at us. Gloria speaks with the practiced enthusiasm of someone who’s sold her pitch a hundred times.{/i}","translation":"{i}母子俩一下子都来了精神。Kayden 冲我们咧嘴一笑。Gloria 热情洋溢地开了口，这套介绍一听就知道她早说过上百遍了。{/i}"}
+{"source":"Sure! We’d love to.","translation":"好啊！我们可乐意了。"}
+{"source":"Are you thinking of adopting?","translation":"你们想领养一只吗？"}
+{"source":"What kind of companion are you looking for?","translation":"想找个什么样的小伙伴？"}
+{"source":"A soul worn thin in places, where my warmth might settle.","translation":"一颗受过伤的心，让我给它一点温暖"}
+{"source":"Someone who shines so fiercely it makes others ache to be close.","translation":"一个耀眼得让谁都想靠近的伙伴"}
+{"source":"I guess I want to feel like I’m helping. Like I have something to give.","translation":"我想，我大概是希望自己能帮上忙。能为谁做点什么。"}
+{"source":"I’d probably make mistakes, lots of them, especially at the beginning. But I’d do my best.","translation":"我肯定会犯错，还会犯好多错，尤其是刚开始的时候。不过我会尽全力的。"}
+{"source":"So, uh… it would be nice if they appreciated me… Showed me they liked me, even a little bit.","translation":"所以，呃……要是他能领我的情就好了……让我知道他喜欢我，哪怕只有一点点。"}
+{"source":"Honestly? We don’t know how good we have it with animals. They trust, they forgive, and when they love you… it’s all in.","translation":"说真的，能有动物陪着，咱们可真是身在福中不知福。他们愿意信你，愿意原谅你，爱起你来……更是全心全意。"}
+{"source":"They wouldn’t leave you behind just because you messed up. They’d stick around.","translation":"你搞砸了什么，他们也不会丢下你。他们会留下来陪你。"}
+{"source":"Grey… I think any creature lucky enough to be loved by you would feel it, and show it right back.","translation":"Grey……不管是哪个有幸被你爱着的小家伙，一定都能感受到你的心意，也会让你知道，他一样爱你。"}
+{"source":"I don’t know. A cool one, maybe. I guess I want to feel like… I have something other people would want.","translation":"不知道。也许想找个特别酷的吧。我大概是希望……自己也能拥有一样让别人眼馋的东西。"}
+{"source":"I’d do my best to keep them happy. And if they chose to stay with me, it’d mean everything. Just knowing they’d rather be with me than anyone else…","translation":"我会尽力让他过得开心。要是他自己愿意留在我身边，那对我来说就比什么都重要。只要知道，比起其他任何人，他都更想跟我在一起……"}
+{"source":"Yeah. That’d make me really happy.","translation":"嗯。那我一定会特别开心。"}
+{"source":"You want someone to choose you. I get that. I think everyone does, no matter if they admit it or not.","translation":"你希望有人选中你。我懂。承不承认都好，我想每个人心里都有这个愿望。"}
+{"source":"Animals are great that way. Super loyal if you treat them right. And they wouldn’t abandon you for no good reason.","translation":"动物在这点上就特别好。只要你对他们好，他们就对你死心塌地。绝不会无缘无故抛下你。"}
+{"source":"There we go again. Always acting like you’d be damn lucky just to get picked.","translation":"又来了。成天一副有人肯选你，你就该烧高香的样子。"}
+{"source":"If something you want tries to leave, you don’t beg. You remind it exactly who it belongs to.","translation":"你看上的东西要跑，求个屁。你得让它记清楚，自己到底是谁的。"}
+{"source":"Uh, sorry. The truth is we can’t actually adopt. We’re kind of… between housing situations.","translation":"呃，对不起。其实我们现在没法领养。我们住的地方……还没个着落。"}
+{"source":"And in enough trouble without adding a snout to feed.","translation":"麻烦事已经够多了，再添张嘴拿什么喂？"}
+{"source":"But emotionally, we’re very stable.","translation":"不过，我们的情绪都非常稳定。"}
+{"source":"No worries. There’s no harm in looking,","translation":"不要紧。看看又不碍事。"}
+{"source":"Even just meeting them makes a difference. And if you ever do decide to adopt, I promise they’ll repay you with all their heart.","translation":"哪怕只是来见见他们，对他们也有好处。以后你们真想领养了，我保证，他们一定会掏心掏肺地对你们好。"}
+{"source":"Do you guys own the shelter?","translation":"这间收容所是你们自己开的吗？"}
+{"source":"Yes. And as you can see, we try to keep this place as homey as possible. We only use cages when we absolutely have to.","translation":"是啊。你们也看到了，我们尽量把这儿布置得像个家。除非实在没办法，否则不用笼子。"}
+{"source":"The dogs get exercised every day in the backyard. And the cats get indoor free-roam time a few hours a day.","translation":"狗狗们每天都去后院运动。猫咪每天也有几个小时能在屋里自由活动。"}
+{"source":"We hire part-timers sometimes, but not often. We mostly do everything ourselves.","translation":"偶尔会请人来做做兼职，不过不多。大部分活儿都是我们自己干。"}
+{"source":"We give the pets as much affection as we can. It really makes a difference.","translation":"能多疼他们一点，就多疼他们一点。真的很管用。"}
+{"source":"Socialization is everything. Especially for the ones who came from bad situations. They need to feel safe again.","translation":"得让他们学会跟人、跟别的动物相处。这是头等大事。尤其是以前吃过苦的，得让他们重新有安全感。"}
+{"source":"I’m a veterinarian, and Kayden just graduated. He’s officially Dr. Kayden now. Even if he still forgets where I keep the bandages.","translation":"我是兽医，Kayden 也刚毕业。现在可得正式叫他 Kayden 医生了。虽说他还是老忘了我把绷带放在哪儿。"}
+{"source":"In my defense, you move them around a lot.","translation":"我得替自己说句公道话，明明是你老把绷带挪来挪去。"}
+{"source":"And speaking of movement… We’ve got to exercise the backyard crew.","translation":"说到挪动……也该让后院那帮小家伙活动活动了。"}
+{"source":"Right. Sorry, wish we could talk more.","translation":"对哦。不好意思，还想跟你们多聊会儿呢。"}
+{"source":"Can we help?","translation":"我们能帮忙吗？"}
+{"source":"Unfortunately, no. These ones are in socialization training. They’re… not beginner-friendly.","translation":"恐怕不行。后院这几只还在做社会化训练。对新手来说……有点难应付。"}
+{"source":"One of them chewed my shoe in half last week.","translation":"上星期有一只把我的鞋啃成了两半。"}
+{"source":"But thank you for offering. It means a lot.","translation":"不过谢谢你们有这份心。我们很感激。"}
+{"source":"We’re holding an adoption event at the park tomorrow. You should come. I’ll give you the address.","translation":"明天我们要在公园办领养活动。你们也来吧。我把地址给你们。"}
+{"source":"That’s great, thanks. We definitely will.","translation":"太好了，谢谢。我们一定去。"}
+{"source":"What’s that troubled face for? Anything you need?","translation":"怎么愁眉苦脸的？有什么需要帮忙的吗？"}
+{"source":"Uh… would it be okay… to borrow a little money? For the bus.","translation":"呃……能不能……借我们一点钱？坐公交用的。"}
+{"source":"{i}Kayden frowns slightly. His mom studies us, her smile fading.{/i}","translation":"{i}Kayden 微微皱起眉。妈妈打量着我们，笑意渐渐淡了下去。{/i}"}
+{"source":"You… don’t have any?","translation":"你们……一点钱都没带吗？"}
+{"source":"Do you need help? There’s no shame in asking, you know.","translation":"是不是遇到什么难处了？开口求助不丢人的，知道吗？"}
+{"source":"N-no, we’re okay. Just… bad planning. Long day. Sorry.","translation":"没、没有，我们没事。就是……出门没计划好。今天又折腾了一整天。不好意思。"}
+{"source":"{i}They exchange a worried glance, and Gloria pulls out a few bills from a drawer. She hands them to me, her smile returning.{/i}","translation":"{i}母子俩担忧地对视一眼。Gloria 从抽屉里拿出几张钞票，递给我时，脸上又有了笑容。{/i}"}
+{"source":"Here you go. And if you need anything else, anything at all, don’t be shy. We’re happy to help.","translation":"拿去吧。还缺什么，尽管开口，千万别不好意思。能帮上忙我们也开心。"}
+{"source":"Yeah. It’s thanks to you that we found another family member today.","translation":"是啊。多亏你们，我们家今天又添了个新成员。"}
+{"source":"See you tomorrow.","translation":"明天见。"}
+{"source":"It was lovely meeting you both.","translation":"今天能认识两位，真叫人高兴。"}
+{"source":"See you guys soon.","translation":"那咱们明天见啦。"}
+{"source":"You take care of yourselves.","translation":"你们要照顾好自己啊。"}
+{"source":"{i}The three of us walk to the bus stop. We catch the next one and ride in silence, heading toward a familiar scenery.{/i}","translation":"{i}我们三个步行到公交站，坐上了下一班车。一路上谁也没说话，车窗外的景色越来越熟悉。{/i}"}
+{"source":"{i}After a while, we get off and walk the rest of the way until we reach the place.{/i}","translation":"{i}坐了一阵，我们下车走完剩下的一段路，终于到了。{/i}"}
+{"source":"{i}There it is. Our beach. The sea is quiet today. The air smells of salt and driftwood.{/i}","translation":"{i}就在这儿。我们的海滩。今天海面很静。空气里有海盐和浮木的味道。{/i}"}
+{"source":"The cave is still there…","translation":"山洞还在……"}
+{"source":"Fucking knew it. Could’ve bet a minion you’d drag us back to this damp stretch of sand.","translation":"老子就他妈知道。拿个手下来打赌我都敢，你小子准得拖着我们回这片湿沙滩来。"}
+{"source":"It kinda became our base, you know. When we don't have anywhere else to sleep.","translation":"这儿也算是咱们的根据地了嘛。没别处能睡的时候就回来。"}
+{"source":"Oh, it’s wonderful to visit again. It seems as if the world pauses here, just long enough to let you breathe and sort through everything that happened.","translation":"噢，能再来这儿真好。好像整个世界到了这里，都会稍稍停一停，刚好够人喘口气，把经历的一切理出个头绪。"}
+{"source":"Perhaps shed a tear if you’re feeling overwhelmed. It has that kind of energy. Excellent crying potential.","translation":"实在受不住了，还可以掉几滴眼泪。这地方有那种氛围。非常适合哭一场。"}
+{"source":"Screw that. He’s gonna make us sleep on rocks again.","translation":"好个屁。他又要让咱们睡石头了。"}
+{"source":"Why the Hell didn’t you ask that bleeding-heart vets to take us in? I saw the way they both looked at us when you asked them for money. We were this close to getting our own room and matching pajamas.","translation":"你他妈怎么不求那俩心软的兽医收留咱们？你开口借钱的时候，我可看见他俩那眼神了。就差那么一点，咱们就有自己的房间，还能穿上成套的同款睡衣了。"}
+{"source":"Naive doesn’t even begin to cover it. We could’ve stayed a month and they’d probably thank us for it.","translation":"说他们天真都算轻的。咱们就是白住上一个月，搞不好他们还得谢谢咱呢。"}
+{"source":"It wouldn’t be right to take advantage of their kindness, of course… but they offered to help so openly.","translation":"当然，利用别人的好心是不对的……不过，他们主动提出要帮忙的时候，的确一点都没犹豫。"}
+{"source":"I truly believe they would’ve welcomed us. Happily, even.","translation":"我真觉得他们会欢迎我们留下。说不定还很高兴呢。"}
+{"source":"Yeah… I’m sure they would’ve let us stay. Even if they weren’t super comfortable with it. That’s the kind of people they are.","translation":"嗯……他们就算心里有点不自在，肯定也会让我们住下的。他们就是这样的人。"}
+{"source":"The thing is… I already forced myself into Rishaan’s life. He said he didn’t want us around, and we followed him anyway.","translation":"问题是……我已经硬闯进过 Rishaan 的生活了。他明说了不想我们跟着，我们还是一路跟了过去。"}
+{"source":"I know it was for the Trial, and I know he eventually said he was grateful we were there, but… I don’t want to force anyone again. Especially not Kayden. Or his mom.","translation":"我知道那是为了试炼，也知道后来他说过，很庆幸有我们陪他。可我……不想再勉强谁了。尤其是 Kayden。还有他妈妈。"}
+{"source":"Grey… You really thought this through, didn’t you?","translation":"Grey……你真的想了好多，对吗？"}
+{"source":"Tch. Would've saved us a lot of trouble. But if you want to do it the hard way, suit yourself.","translation":"啧。本来能省不少事儿的。你非要挑条难走的路，随你吧。"}
+{"source":"It doesn’t have to be hard. Kayden seems to like us. He invited us to that adoption event tomorrow.","translation":"也不一定就很难啊。Kayden 好像挺喜欢我们的。他还请我们明天去参加领养活动呢。"}
+{"source":"I think... it’ll be enough. It might sound weird, but after today, I kinda feel like a part of his life already. We don’t have to live with them to see him.","translation":"我想……这样就够了。说起来可能有点怪，可今天过后，我已经觉得自己多少也算是他生活里的一分子了。我们不住他们家也能见到他呀。"}
+{"source":"{i}I try to give them a reassuring smile. I don’t know if I succeeded, but Haelo smiles back. Horne rolls his eyes but doesn’t complain anymore.{/i}","translation":"{i}我努力笑了笑，想让他们放心。不知道有没有用，反正 Haelo 也回了我一个微笑。Horne 翻了个白眼，倒是没再抱怨。{/i}"}
+{"source":"And hey, we know the cave’s safe to sleep in. It’s not even cold. We’ll be fine.","translation":"再说，咱们都知道山洞里睡着很安全。连冷都不冷。没问题的。"}
+{"source":"{i}That’s not all.{/i}","translation":"{i}其实还有个原因。{/i}"}
+{"source":"{i}I want to tell them it’ll be nice to sleep beside them again. That I missed it more than I expected.{/i}","translation":"{i}我想告诉他们，能再挨着他们睡，我很开心。我比自己以为的还要怀念那种感觉。{/i}"}
+{"source":"{i}When Rishaan let us stay in one of his apartments, something felt... off. Distant.{/i}","translation":"{i}之前 Rishaan 让我们住进他的公寓，我总觉得……少了点什么。好像彼此隔远了。{/i}"}
+{"source":"{i}I keep searching for little everyday moments with them. Familiar things. Like curling up beside them. Pretending we’re just three people trying to get through the night.{/i}","translation":"{i}我总在找机会，想跟他们过上片刻熟悉的小日子。比如蜷在他们身边。假装我们只是三个普通人，凑在一起熬过这一夜。{/i}"}
+{"source":"{i}I know we’re not. Haelo is an angel, Horne is a devil, and I’m... dead. And we’re not together because we chose to.{/i}","translation":"{i}我知道我们不是。Haelo 是天使，Horne 是恶魔，而我……已经死了。我们会走到一起，也不是出于自己的选择。{/i}"}
+{"source":"{i}I did this during the last Ritual too. And I can’t help myself now.{/i}","translation":"{i}上次举行仪式时，我就这么胡思乱想过。现在又忍不住了。{/i}"}
+{"source":"{i}Once I started wishing for something normal, something human… it’s hard to stop.{/i}","translation":"{i}一旦开始盼着能像个普通人一样，过点平凡的日子……这念头就再也压不下去了。{/i}"}
+{"source":"Choker boy got all quiet. Bet he’s off in fantasy land again, rubbing against us in that cave and enjoying his tragic love sandwich.","translation":"项圈小子怎么不吭声了？八成又做上美梦了吧，想象自己在洞里夹在咱俩中间蹭来蹭去，美滋滋地当他那苦情三明治的夹心。"}
+{"source":"T-that’s not it- I wasn’t-","translation":"才、才不是——我没——"}
+{"source":"There’s no harm in a vivid imagination. And I look forward to us sleeping together.","translation":"想象力丰富点也没什么不好呀。我也很期待跟你们一起睡。"}
+{"source":"I wouldn’t mind being pressed up against you all night, Grey. I do enjoy the emotional closeness and… the shared body heat.","translation":"要是一整晚都能跟你紧紧贴在一起，我很乐意，Grey。我很喜欢那种心贴着心的感觉，还有……彼此分享的体温。"}
+{"source":"Oh. Wait. That sounded... suggestive, didn’t it? I think I’m starting to hear it now.","translation":"噢。等等。刚才那话听起来……是不是有点暧昧？我好像开始听得出来了。"}
+{"source":"You are? That’s, uh… that’s good.","translation":"真的？那，呃……挺好的。"}
+{"source":"Don’t sound so fucking disappointed. Glowstick will drop a hundred more filthy lines before he figures it out.","translation":"别他妈一副失望透顶的口气。等荧光棒真弄明白，他起码还能再冒出一百句荤话。"}
+{"source":"H-haha…","translation":"哈、哈哈……"}
+{"source":"{i}I try to laugh it off, but my cheeks are on fire.{/i}","translation":"{i}我想笑两声蒙混过去，脸颊却烫得厉害。{/i}"}
+{"source":"{i}I take a deep breath and glance out at the water. My thoughts circle back to Kayden.{/i}","translation":"{i}我深吸一口气，朝海面望去。思绪又绕回了 Kayden 身上。{/i}"}
+{"source":"This Trial is completely different…","translation":"这次的试炼完全不一样……"}
+{"source":"Before, we always saw the Sin first. Lots of it.","translation":"以前，咱们先看到的总是罪恶。还一大堆。"}
+{"source":"But now it’s all Virtue. Kayden ran into the rain and risked getting sick to save a stray cat. I mean… how much more wholesome can you get?","translation":"这回倒好，满眼都是美德。Kayden 为了救只流浪猫，冒着生病的风险冲进大雨里。我是说……上哪儿再找这么好的人去？"}
+{"source":"Yes. Kayden is… truly remarkable. The way he handled that check-up was so skilled yet gentle. Every movement was filled with care.","translation":"是啊。Kayden……真的很了不起。刚才给猫做检查时，手法那么娴熟，又那么温柔。每个动作都透着细心。"}
+{"source":"And the way he cradled the tiny creature… there was so much love in his hands.","translation":"还有他捧着那小家伙的样子……那双手里盛着多少爱呀。"}
+{"source":"He’s also incredibly devoted to his mother. It’s rare to see that kind of bond so brightly intact. And so full of unspoken affection…","translation":"他还特别孝顺母亲。母子间的感情这么深厚，这么明朗纯粹，实在难得。还有那么多不必说出口的爱意……"}
+{"source":"I can’t wait to speak with him again soon. I have so many questions.","translation":"真想快点再见到他，跟他聊聊天。我还有好多问题想问呢。"}
+{"source":"{i}I stare at the sand. Something twists in my chest, dark and ugly.{/i}","translation":"{i}我盯着沙地。胸口有什么东西拧成了一团，阴暗又丑陋。{/i}"}
+{"source":"{i}It’s the first time we’re meeting someone who’s truly Virtuous. It’s no wonder Haelo is singing his praises.{/i}","translation":"{i}这是我们头一回遇到真正称得上美德典范的人。难怪 Haelo 对他赞不绝口。{/i}"}
+{"source":"{i}Except… Haelo usually talks about me that way.{/i}","translation":"{i}只是……平时，Haelo 都是这么夸我的。{/i}"}
+{"source":"{i}I bury the thought quickly. It’s no big deal. I shouldn’t let it get to me.{/i}","translation":"{i}我赶紧把这个念头压了下去。又不是什么大事。我不该这么在意的。{/i}"}
+{"source":"{i}Horne huffs, kicking a pebble.{/i}","translation":"{i}Horne 哼了一声，踢开一颗小石子。{/i}"}
+{"source":"Yeah, yeah, he’s a shining, spotless goody-two-shoes. The kind of guy who cries over cartoons and adopts three-legged frogs just so they won’t feel left out.","translation":"行行行，他是个浑身放光、挑不出半点毛病的乖宝宝。看个动画片都能哭，碰上三条腿的青蛙也得抱回家养，就怕它受冷落。"}
+{"source":"You humans and your bottomless pit of emotions. Ugh. It’s exhausting just watching you.","translation":"你们人类那点情绪还真是个无底洞。啧。光看着都嫌累。"}
+{"source":"It’s not like we can turn them off.","translation":"我们又没个开关，想关就能关。"}
+{"source":"{i}I pause as I recall something Horne said before. About devils being able to block their emotions. I have to ask him about it when I get a chance.{/i}","translation":"{i}我顿了顿，想起 Horne 以前说过，恶魔能把自己的情感封起来。逮着机会得问问他。{/i}"}
+{"source":"Well, I think emotions are one of the things that make humans so special and beautiful to behold. I wouldn’t trade them for anything.","translation":"我倒觉得，人类之所以这么特别，这么美好，让人百看不厌，有一部分正是因为有感情。拿什么来我都不换。"}
+{"source":"Whatever. Meatbags love to sin. And no matter how fucking immaculate this guy looks on the surface, I’ll find his dirty little secrets.","translation":"随便吧。你们这帮肉做的蠢货就爱犯戒。甭管这小子表面上有多他妈清白，老子早晚能翻出他那点见不得人的秘密。"}
+{"source":"There’s always something. Somewhere deep and shameful. And I can’t wait to dig it out.","translation":"人人都有。藏得深，羞于启齿。老子已经等不及要挖出来了。"}
+{"source":"You may find darkness, but I believe the light in him will be strong enough to face it. And overcome it.","translation":"也许你真能找到黑暗。可我相信，他心里的光足以让他直面那片黑暗。也足以战胜它。"}
+{"source":"Heh. Been a while since I had a real challenge. Bring it on.","translation":"呵。好久没碰见个真有挑战性的了。放马过来吧。"}
+{"source":"{i}Horne grins, sharp teeth showing. Haelo holds his gaze without blinking. I look between them.{/i}","translation":"{i}Horne 咧嘴一笑，露出一口尖牙。Haelo 迎着他的目光，眼都没眨。我看看这个，又看看那个。{/i}"}
+{"source":"Uh, I’m sure we’ll see Sin eventually. There have to be both, right?","translation":"呃，咱们迟早也会见到罪恶的吧。两样都得有，对不对？"}
+{"source":"Yes. The Trials are always about Virtue and Sin.","translation":"是的。每一重试炼都离不开美德与罪恶。"}
+{"source":"Otherwise, what’s the fucking point?","translation":"不然还他妈试个什么劲儿？"}
+{"source":"{i}I exhale slowly. The image of them both returns. Kayden smiling at his mom. That quiet, effortless love between them.{/i}","translation":"{i}我慢慢吐出一口气。眼前又浮现出那对母子的身影。Kayden 冲妈妈微笑。他们之间的爱那么安静，那么自然。{/i}"}
+{"source":"I just hope… whatever we find doesn’t mess things up between Kayden and his mom.","translation":"我只希望……不管发现什么，都别伤了 Kayden 和他妈妈的感情。"}
+{"source":"They seemed… really happy.","translation":"他们看起来……真的很幸福。"}
+{"source":"Their bond feels precious. As if it was held through years of hardship and grace. ","translation":"那份亲情很珍贵。仿佛这些年来，无论日子是苦是甜，他们始终紧握着彼此的手。"}
+{"source":"Such things can be shaken… but I truly hope this one holds. And if it’s tested, I hope it endures.","translation":"再深的感情也会动摇……可我真心希望，他们能一直这样好下去。哪怕遇上考验，也能挺过去。"}
+{"source":"Hope’s got nothing to do with it. If there’s a crack in that picture-perfect family frame, the Trial will pry it open. It always does.","translation":"光盼着有个屁用。那张完美无缺的全家福，相框上只要有条缝，试炼就能把它撬开。回回都这样。"}
+{"source":"Looking at them… it made me wish I could remember more. About my life and… my parents.","translation":"看着他们……我就特别想再多想起点什么。想起我以前的生活，还有……我爸妈。"}
+{"source":"Because of Gerrard, I caught a glimpse of my mom. But I didn’t get any new memories last time. Just… when I was near Rishaan, sometimes I had this strange feeling.","translation":"多亏 Gerrard，我才想起了妈妈的模样。可上次没再想起什么新东西。只是……有时候待在 Rishaan 身边，我会有种很奇怪的感觉。"}
+{"source":"What kind of feeling?","translation":"什么样的感觉？"}
+{"source":"Like a string tugging at my chest. But no memory. No image. Just that… weird weight.","translation":"像有根线在我心口扯了一下。可想不起什么，眼前也没出现什么画面。就是心里……莫名地发沉。"}
+{"source":"Great. Your soul got a cramp. Doesn’t do anything for us.","translation":"得，你的灵魂抽筋了。对咱们屁用没有。"}
+{"source":"Yeah, it would be nice to get some kind of new information…","translation":"是啊，要是能有点新线索就好了……"}
+{"source":"I thought the cat might help us.","translation":"我还以为那只猫能帮上忙呢。"}
+{"source":"Name’s Rusty now. By the way, that was kinda weird, the way the guy changed his mind.","translation":"人家现在叫 Rusty。说起来，那小子突然改了主意，还挺怪的。"}
+{"source":"I thought so too…","translation":"我也这么觉得……"}
+{"source":"But yeah. I thought the cat might be the same one that scared us back when we were at the junkyard with Rishaan.","translation":"嗯，我本来以为，那就是上回咱们陪 Rishaan 去废品场时，吓了咱们一跳的那只猫。"}
+{"source":"I figured if it was the same cat, and Kayden took it home, that would’ve meant we’re moving forward in time.","translation":"我琢磨着，要是同一只猫，这回又让 Kayden 带回家了，那就说明时间是在往前走的。"}
+{"source":"But it wasn’t…","translation":"可惜不是同一只……"}
+{"source":"So we’ve got nothing. No sense of time and no idea how all this shit fits together. Again.","translation":"得，又是一无所获。搞不清时间，也不知道这堆破事儿之间到底有什么联系。又白忙活了。"}
+{"source":"That’s a bit… disheartening. But we’ll figure it out. Eventually.","translation":"是有点……让人泄气。不过我们总会弄明白的。迟早会的。"}
+{"source":"{i}I sigh. Haelo glances at me, his face full of concern. Horne drags his fingers through his hair.{/i}","translation":"{i}我叹了口气。Haelo 朝我看过来，满脸担忧。Horne 用手指耙了耙头发。{/i}"}
+{"source":"Would be a Hell of a lot easier if Big Blank tossed us a bone once in a while. But nooo, he’s too busy brooding in his divine bachelor pad, watching us flail around like rats in a maze.","translation":"那张大白板脸偶尔肯赏咱们点线索，事情就他妈好办多了。可人家偏不，忙着窝在他那神圣的单身公寓里装深沉，看咱们跟迷宫里的耗子似的四处乱窜。"}
+{"source":"Perhaps it’s part of His wisdom. To withhold what we’re not meant to know yet. Or maybe… He truly doesn’t know anything that would help us right now.","translation":"也许这正是他的智慧。还不到我们该知道的时候，就先不告诉我们。又或者……眼下能帮到我们的事，他真的一件也不知道。"}
+{"source":"Oh yeah? Did you forget the “all-powerful and all-knowing” part of the job description?","translation":"哦？你是不是忘了，他这差事有条任职要求叫“全知全能”？"}
+{"source":"But if I’m really some kind of anomaly, and my life and death are unknown... maybe this has never happened before. Maybe he really doesn’t know much.","translation":"可要是我真是个异数，连我是怎么活、怎么死的都查不出来……也许以前从没发生过这种事。说不定他真知道得不多。"}
+{"source":"Still… he must understand how the Trials work. Why we always end up here. Who we meet. How time works. Right?","translation":"可再怎么说……试炼是怎么运作的，他总该清楚吧？为什么我们每次都来这儿，会遇见谁，时间又是怎么走的。对吧？"}
+{"source":"He does know which Sin and Virtue it’ll be each time. He set it all up... to judge me. To send me to either Heaven or Hell in the end.","translation":"每次要面对哪种罪恶、哪种美德，他都知道。这一切都是他安排的……为了审判我。最后再决定送我上天堂，还是下地狱。"}
+{"source":"But Purgatory operates on its own. Perhaps... perhaps your Gate is the one generating the Trials. A… self-correcting, autonomous system.","translation":"可炼狱本身就能自行运转。也许……也许每一重试炼都是你的审判之门生成的。就像一套……能自我纠正、独立运行的系统。"}
+{"source":"Come on. Glowing Grandpa made the damn place. Even if the Gate’s pulling the strings, he should know how it all works.","translation":"得了吧。这鬼地方就是那位发光老大爷造的。就算是审判之门在背后操纵一切，他也该知道是怎么回事。"}
+{"source":"Otherwise, we’re talking a galactic-level design fail.","translation":"不然，这设计上的纰漏可就大到银河系去了。"}
+{"source":"{i}We fall quiet. The sea wind brushes past. For a moment, there’s only the sound of waves.{/i}","translation":"{i}我们都静了下来。海风拂过。有那么一会儿，耳边只剩下海浪声。{/i}"}
+{"source":"If I could make him see us. Not just watch us. Actually see us. Care about us, even a little... maybe he’d tell us more.","translation":"要是能让他看见我们就好了。别光在一旁看着。真正看见我们。在乎我们，哪怕只有一点点……也许他就肯多告诉我们一些了。"}
+{"source":"Sure, and maybe next week you’ll teach a toaster about empathy.","translation":"行啊，没准儿下星期你还能教会烤面包机什么叫感同身受呢。"}
+{"source":"Is that why... the last time you spoke to Him, you asked Him to remember Elie, Gerrard, and Rishaan?","translation":"所以……上次你跟他说话时，才会请他记住 Elie、Gerrard 和 Rishaan 的名字吗？"}
+{"source":"I guess I wanted to understand him. What he thinks. But also... I wanted him to understand me.","translation":"我想，我是想多了解他一点。知道他在想什么。可我也……希望他能懂我。"}
+{"source":"I didn’t expect to change anything, but... it felt important to say. To tell him what matters to me.","translation":"我没指望能改变什么，可……有些话，我觉得非说不可。我想让他知道，我在乎的是什么。"}
+{"source":"I wish I could help you, Grey…","translation":"真希望我能帮到你，Grey……"}
+{"source":"Wait. Am I hearing this right?","translation":"等等。老子没听错吧？"}
+{"source":"You? The Celestial Suck-up? Going against your holy programming? What’s next, rebellion? Gonna get yourself a leather jacket and some blasphemy tattoos?","translation":"你？天庭头号马屁精？居然敢违背你那套神圣的出厂设定了？下一步呢，造反？弄件皮夹克，再往身上文几句亵渎神明的话？"}
+{"source":"It’s not rebellion. It’s... service. As Grey’s Guardian.","translation":"这算不上造反。我是在……尽责。尽一个守护者对 Grey 的责任。"}
+{"source":"And perhaps... real faith means asking questions too.","translation":"也许……真正的信仰，也容得下疑问。"}
+{"source":"{i}Horne blinks then stares at Haelo, silent for once. The moment hangs in the air.{/i}","translation":"{i}Horne 眨了眨眼，直直看着 Haelo，破天荒地没吭声。时间仿佛停在了这一刻。{/i}"}
+{"source":"But even so… Supreme Being’s mind is beyond mine. Or anyone else’s, I suspect.","translation":"可即便如此……Supreme Being 的心思，依旧远非我所能揣度。恐怕谁也做不到。"}
+{"source":"He created Earth, angels, devils, everything. He’s seen every version of existence spring to life, repeat, and crumble, over and over. Watching, but… never truly inside. Never with us.","translation":"人间、天使、恶魔，世间万物，都是他创造的。他见过种种可能的世界诞生、重演、崩塌，周而复始。他一直看着，却……从未真正置身其中。从未和我们在一起。"}
+{"source":"Perhaps... by His very nature, He has to remain unreachable.","translation":"也许……他生来就注定要待在谁也触及不到的地方。"}
+{"source":"Which means you could be the best damn speaker in the universe, and it wouldn’t matter.","translation":"也就是说，你就算是全宇宙最他妈能说会道的人，也白搭。"}
+{"source":"He doesn’t give a damn. You’re not even a bug to him. You’re... a flake of dandruff on a bug’s ass.","translation":"他压根儿就不在乎。你在他眼里连只虫子都算不上。你顶多算是……虫子屁股上的一片头皮屑。"}
+{"source":"But he still talked to me last time. Didn’t immediately dismiss me. That has to mean something, right? Some tiniest sliver of hope.","translation":"可上次他还是跟我说话了啊。没一开口就打发我走。多少说明了点什么吧？哪怕只有一丁点儿希望呢。"}
+{"source":"Sure. And next time we pop in, I’ll hold him and you hit him with the power of friendship and a heart-to-heart monologue. That’ll do the trick.","translation":"行。下回一过去，老子按住他，你就拿出友情的力量，冲他来上一大段掏心窝子的独白。保准管用。"}
+{"source":"I know you’re joking, but… sometimes I think that is Grey’s power.","translation":"我知道你在开玩笑，可……有时候我觉得，那也许真是 Grey 的力量。"}
+{"source":"He might not have wings or divine origins, but it’s simply… the way he speaks, and somehow makes others listen.","translation":"他没有翅膀，也没有神圣的出身，可他就是……一开口说话，不知怎么的，就能让人愿意听下去。"}
+{"source":"I think you give me too much credit…","translation":"你也太看得起我了……"}
+{"source":"{i}I let out a soft laugh, shaking my head. The wind moves gently around us, carrying the sound of the sea.{/i}","translation":"{i}我轻笑着摇了摇头。微风在我们身边打着转，捎来阵阵海涛声。{/i}"}
+{"source":"{i}The night finally comes.{/i}","translation":"{i}夜幕终于降临。{/i}"}
+{"source":"{i}They stay beside me. Haelo watches me with that trusting, open look. Always listening to more than just my words. Horne’s arms are crossed, but he hasn’t moved away either. He’s looking at the sea, but I catch him glancing at me now and then.{/i}","translation":"{i}他们都还陪在我身边。Haelo 望着我，目光坦诚，满是信任。连那些话里没说出来的心思，他也总能听见。Horne 抱着胳膊，也没走开。他面朝大海，我却时不时逮到他往我这儿瞟。{/i}"}
+{"source":"{i}For a long moment, none of us speaks. And somehow, the silence doesn’t feel empty. Not when we’re here, together.{/i}","translation":"{i}好久好久，谁都没说话。奇怪的是，四周这么静，心里却一点也不空。只要我们还像这样待在一起，就不会。{/i}"}
+{"source":"I think… from now on, I’ll try harder to remember. Whenever I get the chance. Maybe if I make a conscious effort, something will come back.","translation":"我想……从现在起，一有机会，我就再多花点心思回忆过去。也许有意识地去想，真能想起点什么来。"}
+{"source":"{i}Maybe being near Kayden’s mom will help. She’s so warm and kind… Maybe it’ll bring back more memories of my own mom.{/i}","translation":"{i}也许多跟 Kayden 的妈妈待一会儿会有用。她那么温暖，那么亲切……说不定能让我再想起些我妈妈的事。{/i}"}
+{"source":"{i}Even if it’s just a flicker… I’ll be grateful for it.{/i}","translation":"{i}哪怕只有一闪而过的画面……我也会很感激的。{/i}"}
+{"source":"{i}Haelo slips into the cave first, his footsteps fading into the shadows.{/i}","translation":"{i}Haelo 先走进了山洞，脚步声渐渐消失在暗处。{/i}"}
+{"source":"{i}Horne lingers beside me.{/i}","translation":"{i}Horne 还留在我身边。{/i}"}
+{"source":"{i}His lips curl into that cocky smirk I’ve come to recognize far too well. And yet it still makes my pulse speed up. The moon paints sharp lines across his body. Broad shoulders, lean muscle.{/i}","translation":"{i}他嘴角一挑，露出那抹自以为是的坏笑。我对这笑容已经再熟悉不过了，可每次看见，心跳还是会加快。月光勾出他身上分明的线条。宽阔的肩，精悍的肌肉。{/i}"}
+{"source":"You know… this dump’s almost starting to grow on me.","translation":"你知道吗……老子都快有点喜欢上这破地方了。"}
+{"source":"Except these jagged bastard rocks. I fucking hate sleeping on them.","translation":"除了这些硌死人不偿命的破石头。老子最他妈讨厌睡在这上头。"}
+{"source":"I thought your skin was tougher than mine. Do you even feel them?","translation":"我还以为你的皮比我厚呢。你也会觉得硌啊？"}
+{"source":"Doesn’t matter. It’s the principle of the thing. I’m not some broke forest troll, ready to spend every night curled up in a cave.","translation":"跟那没关系。这是原则问题。老子又不是什么穷得叮当响的森林巨魔，哪能夜夜都蜷在洞里过。"}
+{"source":"To be fair, we are broke. And I, uh… like the cave.","translation":"有一说一，咱们确实穷得叮当响。再说我，呃……还挺喜欢这个山洞的。"}
+{"source":"{i}He closes the distance between us. I can feel the heat coming off him. My body reacts before my brain can catch up.{/i}","translation":"{i}他走近我。我能感觉到他身上散出的热气。脑子还没转过弯来，身体已经有了反应。{/i}"}
+{"source":"Last Ritual... you finally stopped pretending.","translation":"上次仪式的时候……你总算不装了。"}
+{"source":"P-pretending?","translation":"装、装什么？"}
+{"source":"Yeah. Dropped the whole innocent act and grabbed me like you couldn’t wait another second.","translation":"装纯啊。总算肯撕了那层皮，一把抓住老子，急得连一秒都等不了。"}
+{"source":"That wasn’t just hot. That was fucking savage.","translation":"那哪儿光是带劲啊。简直他妈野透了。"}
+{"source":"{i}His voice dips lower, heavier.{/i}","translation":"{i}他的嗓音又低了几分，沉甸甸的。{/i}"}
+{"source":"Makes me wonder what your dirty mind will cook up next time. I bet you’ve been thinking about it.","translation":"倒叫老子好奇了。下回你那一脑袋龌龊念头，又能想出什么新花样？肯定早就在琢磨了吧。"}
+{"source":"{i}My eyes trace the hard edges of his body, the tension under his skin.{/i}","translation":"{i}我的目光顺着他身上硬朗的轮廓游走，看着他皮肤下绷紧的肌肉。{/i}"}
+{"source":"{i}Horne notices. He always does.{/i}","translation":"{i}Horne 看出来了。他每次都看得出来。{/i}"}
+{"source":"Look at you. It’s all over your face. Fuck, you’re easy.","translation":"瞧瞧，全写脸上了。操，你也太好懂了。"}
+{"source":"{i}I swallow hard, and he steps even closer, practically brushing against me now.{/i}","translation":"{i}我用力咽了口唾沫。他又凑近一步，几乎和我贴在了一起。{/i}"}
+{"source":"Not that I’m complaining. We had fun, didn’t we? A few rounds, no rules. Just you and me…","translation":"老子又没说不好。咱俩玩得挺痛快，不是吗？连着几轮，百无禁忌。就你和我……"}
+{"source":"Would make glowstick chew off his own wings.","translation":"荧光棒知道了，非得气得把自己的翅膀啃下来不可。"}
+{"source":"And we could have it again. You just need to stop chasing every sob story that smiles at you.","translation":"咱们还能再来。只要你别见谁冲你一笑，就追着去听人家的辛酸史。"}
+{"source":"Don’t go getting wrapped up in the vet’s drama parade. Kumbaya circles and playdates with mommy… it isn’t what sets you on fire.","translation":"少掺和那兽医的一摊子破事。围个圈手拉手唱相亲相爱，陪妈妈玩过家家……靠这些可点不着你身上那把火。"}
+{"source":"I do. So keep your eyes on me.","translation":"老子能。所以，眼睛看着我。"}
+{"source":"{i}For just a second, something tight coils behind his confidence. But it’s gone before I can place it.{/i}","translation":"{i}有那么一瞬，他那副自信满满的样子底下，似乎有什么绷紧了。还没等我弄明白，那点异样就消失了。{/i}"}
+{"source":"{i}Then, without another word, he turns and heads into the cave. I follow.{/i}","translation":"{i}他没再说什么，转身进了山洞。我跟了上去。{/i}"}
+{"source":"{i}Horne disappears into the cave first, muttering something about rocks and indignity.{/i}","translation":"{i}Horne 先钻进了山洞，嘴里还嘟囔着什么石头啊、有失身份啊。{/i}"}
+{"source":"{i}Haelo lingers beside me a moment longer, then steps closer.{/i}","translation":"{i}Haelo 又在我身边站了一会儿，才朝我靠近一步。{/i}"}
+{"source":"{i}The way he smiles at me… as if it’s meant for me alone. It makes everything fall away.{/i}","translation":"{i}他冲我微笑的样子……仿佛那个笑容只为我一个人绽放。周围的一切都淡去了。{/i}"}
+{"source":"{i}My heart races. It always does when he looks at me like that. Like there’s no one else in the world he’d rather be standing next to.{/i}","translation":"{i}我的心跳得飞快。每次他这样看着我，我都会这样。仿佛这世上有那么多人，他却只想陪在我身边。{/i}"}
+{"source":"It’s, uh… a nice night. Really clear. Stars are everywhere.","translation":"今晚，呃……天气真好。天好晴。到处都是星星。"}
+{"source":"Do you... want to stay out for a bit and watch?","translation":"你想不想……在外面多待一会儿，看看星星？"}
+{"source":"That would be lovely. But I think I’d rather lie next to you than gaze at faraway lights.","translation":"那一定很美。不过，比起望着远方的星光，我想我更愿意躺在你身旁。"}
+{"source":"You're much closer. And… warmer.","translation":"你离我近得多。而且……更暖和。"}
+{"source":"{i}My cheeks flush. He steps forward again, closing the last bit of space between us, and gently takes my hand.{/i}","translation":"{i}我脸上一热。他又往前迈了一步，填上我们之间最后一点空隙，轻轻牵起我的手。{/i}"}
+{"source":"{i}His touch is soft, fingers warm and sure. When I meet his eyes, the intensity of his gaze makes it hard to breathe.{/i}","translation":"{i}他的动作很轻，手指温暖而坚定。我抬眼与他对视，那道目光里的浓情让我几乎喘不过气来。{/i}"}
+{"source":"The last Ritual… It was… special.","translation":"上次的仪式……很……特别。"}
+{"source":"I was ready to give you everything. My body, my Essence, anything you needed. But the way you touched me…","translation":"我早就准备好把一切都给你。我的身体，我的精气，你需要的任何东西。可你那样抚摸我……"}
+{"source":"It surprised me.","translation":"我没想到。"}
+{"source":"I, um, I hope that was a good surprise.","translation":"我，嗯，希望那算是个惊喜。"}
+{"source":"Oh, yes. I cherished every moment. Even when it got a bit... overwhelming.","translation":"噢，当然。每一刻我都很珍惜。哪怕有时候……有点招架不住。"}
+{"source":"You made me feel things I didn’t know I could feel. And I don’t just mean the tingling in my thighs afterward.","translation":"你让我有了许多从没想过自己也能有的感受。我说的可不光是事后大腿上那阵酥麻。"}
+{"source":"{i}That image hits me hard. I remember the Ritual. The way his breath hitched, and how his voice cracked when I touched him. The flushed look on his face as we clung to each other.{/i}","translation":"{i}那画面一下子撞进脑海。我想起了仪式。我抚摸他时，他的呼吸如何一滞，声音又是怎么发颤的。还有我们紧紧相拥时，他满脸潮红的样子。{/i}"}
+{"source":"{i}The soft sounds he made when he started to lose control.{/i}","translation":"{i}他开始失控时，唇间漏出的那几声轻吟。{/i}"}
+{"source":"{i}My body responds before I can stop it. Haelo’s eyes flicker down, just for a moment. His face reddens slightly, but he doesn’t let go of my hand.{/i}","translation":"{i}我还没来得及克制，身体就有了反应。Haelo 的视线往下一扫，只有一瞬。他脸上微微泛红，却没松开我的手。{/i}"}
+{"source":"Ah, we… we should probably be thinking about the Trials, shouldn’t we?","translation":"啊，我们……我们是不是该想想试炼的事了？"}
+{"source":"{i}He gives my hand a small, lingering squeeze.{/i}","translation":"{i}他轻轻握了握我的手，久久没松开。{/i}"}
+{"source":"I’m looking forward to the next Ritual… but what matters most is helping Kayden. He’s already important to you, isn’t he?","translation":"我很期待下一次仪式……不过眼下最要紧的，是帮 Kayden。他对你来说已经很重要了，对吧？"}
+{"source":"I’m so glad we met him. He’s remarkable. I can’t wait to speak with him again tomorrow.","translation":"真高兴我们遇到了他。他是个了不起的人。真盼着明天能早点再跟他聊聊。"}
+{"source":"{i}Hearing Kayden’s name, right here and now, snaps me out of it.{/i}","translation":"{i}偏偏在这一刻听见 Kayden 的名字，我一下子就清醒了。{/i}"}
+{"source":"{i}Just seconds ago, it was us. Now it’s someone else. Someone Haelo’s excited to see.{/i}","translation":"{i}几秒钟前，还只有我和他。现在，却多了另一个人。一个 Haelo 迫不及待想再见到的人。{/i}"}
+{"source":"{i}My hand is still in his, but his touch seems distant now. The warmth in my chest dims. Something curls there instead, tight and bitter.{/i}","translation":"{i}我的手还在他掌心里，他的触碰却像是隔得很远了。胸口的暖意渐渐淡去。取而代之的，是一团紧紧纠结在那里的酸涩。{/i}"}
+{"source":"Grey? Did I say something wrong?","translation":"Grey？我说错什么了吗？"}
+{"source":"No, it’s... nothing. Just... getting late. We should sleep.","translation":"没有……没什么。就是……天晚了。咱们该睡了。"}
+{"source":"{i}He watches me for a beat longer before nodding.{/i}","translation":"{i}他又看了我一会儿，才点点头。{/i}"}
+{"source":"{i}Then, we head into the cave.{/i}","translation":"{i}我们一起进了山洞。{/i}"}
+{"source":"{i}I settle down between my Guardians.{/i}","translation":"{i}我在两位守护者中间躺下。{/i}"}
+{"source":"{i}The ground is uneven, the air cool and damp. But they’re here, close enough to touch. And that’s all I need. At least for now.{/i}","translation":"{i}地上凹凸不平，空气又湿又凉。可他们就在身边，伸手就能碰到。有这就够了。至少现在够了。{/i}"}
+{"source":"{i}I let my eyes drift shut, breathing in their quiet presence, the warmth that anchors me in the dark.{/i}","translation":"{i}我慢慢闭上眼。每一次呼吸，都能感觉到他们静静陪在身旁。那份温暖让我在黑暗里也能安下心来。{/i}"}
+{"source":"{i}I’m grateful to be with them. I really am.{/i}","translation":"{i}能和他们在一起，我很感激。真的。{/i}"}
+{"source":"{i}But a part of me still aches for the life I’ll never have.{/i}","translation":"{i}可心底总有一处，还在为那种永远也过不上的日子隐隐作痛。{/i}"}
