@@ -24,6 +24,7 @@ use renpy_translator_core::fs_guard::{
 use renpy_translator_core::install::{
     inspect_installation, install, merge_translations, uninstall,
 };
+use renpy_translator_core::process::game_launch_command;
 use renpy_translator_core::regex_check::parse_string_array;
 use renpy_translator_core::secret;
 use renpy_translator_core::updates::{extract_zip_safe, prune_updates, select_release};
@@ -700,6 +701,40 @@ fn legacy_config_backfill_and_non_boolean_flag() {
     assert_user_err(read_bool(&bad_bool, "enabled"), "true 或 false");
 }
 
+#[test]
+fn launch_uses_only_a_unique_game_launcher_in_the_root() {
+    let tmp = TempDirGuard::new("launcher");
+    let root = tmp.path().join("游戏 1.0-pc");
+    let input = root.to_string_lossy();
+    fs::create_dir_all(root.join("game")).unwrap();
+    assert_user_err(game_launch_command(&input), "game 和 renpy");
+    fs::create_dir(root.join("renpy")).unwrap();
+    for name in [
+        "game/Nested.exe",
+        "game/Nested.py",
+        "unins000.exe",
+        "unins000.py",
+        "Patch.exe",
+    ] {
+        fs::write(root.join(name), []).unwrap();
+    }
+    assert_user_err(game_launch_command(&input), "未找到");
+
+    fs::write(root.join("Novel.py"), []).unwrap();
+    fs::write(root.join("Novel-32.exe"), []).unwrap();
+    let fallback = game_launch_command(&input).unwrap();
+    assert_eq!(fallback.get_program(), root.join("Novel-32.exe"));
+    fs::write(root.join("Novel.exe"), []).unwrap();
+    let cmd = game_launch_command(&input).unwrap();
+    assert_eq!(cmd.get_program(), root.join("Novel.exe"));
+    assert_eq!(cmd.get_current_dir(), Some(root.as_path()));
+    assert_eq!(cmd.get_args().count(), 0);
+
+    fs::write(root.join("Other.EXE"), []).unwrap();
+    fs::write(root.join("Other.sh"), []).unwrap();
+    assert_user_err(game_launch_command(&input), "多个游戏启动程序");
+}
+
 #[cfg(windows)]
 #[test]
 fn running_process_and_junction_guards() {
@@ -722,9 +757,22 @@ fn running_process_and_junction_guards() {
         .unwrap();
 
     let tx_res = transaction(&paths.backups, &root, &[], || Ok(()));
+    fs::write(root.join("Novel.py"), []).unwrap();
+    fs::copy(&guard_exe, root.join("Novel.exe")).unwrap();
+    let launch = game_launch_command(&root.to_string_lossy());
     let _ = child.kill();
     let _ = child.wait();
     assert_user_err(tx_res, "请先关闭");
+    assert_user_err(launch, "已有程序在运行");
+
+    // 用临时副本模拟启动器，确认实际子进程能从工作目录读取游戏文件。
+    let status = game_launch_command(&root.to_string_lossy())
+        .unwrap()
+        .args(["/d", "/c", "type", "Novel.py"])
+        .stdout(Stdio::null())
+        .status()
+        .unwrap();
+    assert!(status.success());
 
     // 目录联接检测与拒绝
     let junction = tmp.path().join("junction-game");

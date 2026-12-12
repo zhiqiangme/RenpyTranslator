@@ -1,7 +1,11 @@
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
+use std::process::Command;
 
+use crate::config::validate_game_root;
+use crate::fs_guard::no_links;
 use crate::local_model::job_object::{is_pid_alive_with_time, process_creation_time};
+use crate::packs::IGNORED_LAUNCHER_STEMS;
 use crate::{CoreError, CoreResult};
 
 #[derive(Clone, Debug)]
@@ -246,23 +250,70 @@ pub fn terminate_process_tree(_pid: u32, _expected_creation_time: Option<u64>) -
     false
 }
 
-/// 确认目标游戏目录内没有正在运行的可执行进程，防止改写文件时产生冲突或锁定失败。
-#[cfg(windows)]
-pub fn ensure_stopped(game_root: &Path) -> CoreResult<()> {
-    use crate::fs_guard::is_inside;
-
-    if snapshot_running_processes()
+fn has_running_process(game_root: &Path) -> bool {
+    snapshot_running_processes()
         .iter()
-        .any(|proc_info| is_inside(game_root, &proc_info.exe_path))
-    {
+        .any(|proc_info| crate::fs_guard::is_inside(game_root, &proc_info.exe_path))
+}
+
+/// 确认目标游戏目录内没有正在运行的可执行进程，防止改写文件时产生冲突或锁定失败。
+pub fn ensure_stopped(game_root: &Path) -> CoreResult<()> {
+    if has_running_process(game_root) {
         return Err(CoreError::user("请先关闭该游戏，再修改汉化文件。"));
     }
     Ok(())
 }
 
-#[cfg(not(windows))]
-pub fn ensure_stopped(_game_root: &Path) -> CoreResult<()> {
-    Ok(())
+/// 只启动根目录内与 Ren'Py 启动脚本配套的程序，避免误选卸载器或补丁工具。
+pub fn game_launch_command(root: &str) -> CoreResult<Command> {
+    let root = validate_game_root(root)?;
+    let mut launcher = None;
+    for entry in std::fs::read_dir(&root)? {
+        let entry = entry?;
+        let path = entry.path();
+        if !path
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("exe"))
+            || !entry.file_type()?.is_file()
+        {
+            continue;
+        }
+        let Some(stem) = path.file_stem().and_then(|s| s.to_str()) else {
+            continue;
+        };
+        // 部分发行包同时提供 Foo.exe 和 Foo-32.exe，两者共用 Foo.py。
+        let base = match stem.strip_suffix("-32") {
+            Some(base) if root.join(format!("{base}.exe")).is_file() => continue,
+            Some(base) if !path.with_extension("py").is_file() => base,
+            _ => stem,
+        };
+        if IGNORED_LAUNCHER_STEMS.contains(&base.to_ascii_lowercase().as_str()) {
+            continue;
+        }
+        if !["py", "sh"]
+            .iter()
+            .any(|ext| root.join(format!("{base}.{ext}")).is_file())
+        {
+            continue;
+        }
+        if launcher.replace(path).is_some() {
+            return Err(CoreError::user(
+                "找到多个游戏启动程序，请打开游戏目录手动选择。",
+            ));
+        }
+    }
+    let exe = launcher.ok_or_else(|| {
+        CoreError::user("未找到与 .py 或 .sh 启动脚本配套的游戏程序，请打开游戏目录手动启动。")
+    })?;
+    no_links(&exe)?;
+    if has_running_process(&root) {
+        return Err(CoreError::user(
+            "该游戏目录下已有程序在运行，请先关闭后再启动。",
+        ));
+    }
+    let mut command = Command::new(exe);
+    command.current_dir(root);
+    Ok(command)
 }
 
 #[cfg(test)]

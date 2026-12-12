@@ -91,6 +91,7 @@ export type BusyTask =
   | 'restore-backup'
   | 'export-log'
   | 'open-dir'
+  | 'launch-game'
   | 'local-save'
   | 'local-detect'
   | 'local-refresh-catalog'

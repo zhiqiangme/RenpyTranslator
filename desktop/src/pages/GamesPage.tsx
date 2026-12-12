@@ -2,6 +2,7 @@ import {
   AlertTriangle,
   ArrowUpCircle,
   FolderOpen,
+  Play,
   RefreshCw,
   ShieldCheck,
   Sparkles,
@@ -52,6 +53,7 @@ export interface GamesPageProps {
   onBrowseGame: () => void;
   onReloadGame: () => void;
   onOpenGameDir: () => void;
+  onLaunchGame: () => void;
   onPackChange: (pack: string) => void;
   onBrowseCustomPack: () => void;
   onFontPresetChange: (preset: number) => void;
@@ -80,6 +82,7 @@ export function GamesPage({
   onBrowseGame,
   onReloadGame,
   onOpenGameDir,
+  onLaunchGame,
   onPackChange,
   onBrowseCustomPack,
   onFontPresetChange,
@@ -201,6 +204,15 @@ export function GamesPage({
           >
             <FolderOpen className="h-3.5 w-3.5" />
             打开游戏目录
+          </Button>
+          <Button
+            disabled={busy || !isRootLoaded}
+            loading={busyTask === 'launch-game'}
+            title={!isRootLoaded ? '请先选择并读取游戏目录' : undefined}
+            onClick={onLaunchGame}
+          >
+            <Play className="h-3.5 w-3.5" />
+            启动游戏
           </Button>
         </div>
 

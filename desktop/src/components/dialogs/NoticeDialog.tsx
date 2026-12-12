@@ -12,11 +12,12 @@ export interface NoticeModalSpec {
   tip?: string;
   confirmText?: string;
   cancelText?: string;
+  secondaryAction?: React.ReactNode;
   showNeverAgain?: boolean;
   checkboxLabel?: string;
   checkboxDefaultChecked?: boolean;
   checkboxWarning?: string;
-  onResolve: (confirmed: boolean, extraChecked: boolean) => void;
+  onResolve: (action: 'confirm' | 'cancel' | 'secondary', extraChecked: boolean) => void;
 }
 
 export function NoticeDialog({
@@ -76,7 +77,7 @@ export function NoticeDialog({
     <DialogPrimitive.Root
       open
       onOpenChange={(open) => {
-        if (!open) spec.onResolve(false, extraChecked);
+        if (!open) spec.onResolve('cancel', extraChecked);
       }}
     >
       <DialogPrimitive.Portal>
@@ -132,13 +133,18 @@ export function NoticeDialog({
             </div>
             <div className="flex items-center gap-2">
               {spec.mode === 'confirm' && (
-                <Button onClick={() => spec.onResolve(false, false)}>
+                <Button onClick={() => spec.onResolve('cancel', false)}>
                   {spec.cancelText ?? '取消'}
+                </Button>
+              )}
+              {spec.secondaryAction && (
+                <Button onClick={() => spec.onResolve('secondary', extraChecked)}>
+                  {spec.secondaryAction}
                 </Button>
               )}
               <Button
                 variant={spec.tone === 'danger' ? 'danger' : 'primary'}
-                onClick={() => spec.onResolve(true, extraChecked)}
+                onClick={() => spec.onResolve('confirm', extraChecked)}
                 autoFocus
               >
                 {spec.confirmText ?? '确定'}

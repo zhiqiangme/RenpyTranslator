@@ -1040,6 +1040,27 @@ pub async fn export_log(destination: String, content: String) -> Result<(), Stri
 }
 
 #[tauri::command]
+pub async fn launch_game(state: State<'_, AppState>, root: String) -> Result<(), String> {
+    let loaded = state
+        .inner
+        .lock()
+        .map_err(|_| "内部状态锁定失败。")?
+        .loaded_root
+        .clone();
+    if loaded.is_empty() || loaded != root {
+        return Err("请先选择并读取游戏目录。".to_string());
+    }
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut command =
+            renpy_translator_core::process::game_launch_command(&loaded).map_err(to_err)?;
+        command.spawn().map_err(|e| format!("启动游戏失败：{e}"))?;
+        Ok(())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
 pub fn open_directory(
     state: State<'_, AppState>,
     kind: String,

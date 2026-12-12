@@ -225,6 +225,7 @@ fn main() {
             commands::restore_backup,
             commands::export_log,
             commands::open_directory,
+            commands::launch_game,
             commands::check_update,
             commands::apply_update,
             local_commands::local_get_snapshot,

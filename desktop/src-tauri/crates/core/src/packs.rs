@@ -59,7 +59,7 @@ const IGNORED_MEDIA_RPAS: [&str; 12] = [
 ];
 
 /// 非游戏本体启动器的常见工具程序名，不参与按可执行文件名匹配游戏。
-const IGNORED_LAUNCHER_STEMS: [&str; 9] = [
+pub(crate) const IGNORED_LAUNCHER_STEMS: [&str; 9] = [
     "unins000",
     "unins001",
     "uninstall",

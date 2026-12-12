@@ -2,7 +2,7 @@ import * as React from 'react';
 import { listen } from '@tauri-apps/api/event';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { open as openDialog, save as saveDialog } from '@tauri-apps/plugin-dialog';
-import { FolderInput } from 'lucide-react';
+import { FolderInput, Play } from 'lucide-react';
 import { api, errorMessage } from '@/lib/api';
 import {
   CANCELLED_ERR_MSG,
@@ -522,13 +522,15 @@ export function App() {
   }, []);
 
   const showNotice = React.useCallback(
-    (opts: Omit<NoticeModalSpec, 'onResolve'>): Promise<{ confirmed: boolean; neverAgain: boolean }> =>
+    (
+      opts: Omit<NoticeModalSpec, 'onResolve'>
+    ): Promise<{ confirmed: boolean; secondary: boolean; neverAgain: boolean }> =>
       new Promise((resolve) => {
         setModal({
           ...opts,
-          onResolve: (confirmed, neverAgain) => {
+          onResolve: (action, neverAgain) => {
             setModal(null);
-            resolve({ confirmed, neverAgain });
+            resolve({ confirmed: action === 'confirm', secondary: action === 'secondary', neverAgain });
           },
         });
       }),
@@ -1522,6 +1524,11 @@ export function App() {
     };
   }, []);
 
+  const launchGame = async (root: string) => {
+    await api.launchGame(root);
+    appendLog(`已启动游戏：${root}`, 'success');
+  };
+
   const handleInstall = () => {
     void runTask('install', async () => {
       const activeBundledPack = bundledPacks.find((p) => p.id === selectedPack) ?? null;
@@ -1589,7 +1596,7 @@ export function App() {
       if (noticeInstallSuccess) {
         const usesMagpie = result.loaded.config.use_magpie;
         const usesLocal = !usesMagpie && isLocalGatewayUrl(result.loaded.config.base_url, localPort);
-        const { neverAgain } = await showNotice({
+        const { neverAgain, secondary: shouldLaunch } = await showNotice({
           mode: 'alert',
           tone: 'success',
           title: '汉化成功！',
@@ -1602,11 +1609,23 @@ export function App() {
             ? '当前游戏使用本机模型翻译，玩游戏时请保持本管理器在系统托盘运行（退出游戏后将自动释放显存）。'
             : undefined,
           showNeverAgain: true,
+          secondaryAction: (
+            <>
+              <Play className="h-3.5 w-3.5" />
+              启动游戏
+            </>
+          ),
         });
         if (neverAgain) {
-          setNoticeInstallSuccess(false);
-          await api.setInstallSuccessNotice(false);
+          try {
+            await api.setInstallSuccessNotice(false);
+            setNoticeInstallSuccess(false);
+          } catch (err) {
+            appendLog(`未能保存成功提示设置：${errorMessage(err)}`, 'error');
+            pushToast('未能保存成功提示设置', 'warning');
+          }
         }
+        if (shouldLaunch) await launchGame(result.loaded.root);
       } else {
         pushToast(`汉化成功！${imported}请重启游戏生效`, 'success');
       }
@@ -3065,6 +3084,7 @@ export function App() {
                 onOpenGameDir={() =>
                   void runTask('open-dir', () => api.openDirectory('game', gameRoot))
                 }
+                onLaunchGame={() => void runTask('launch-game', () => launchGame(loadedRoot))}
                 onPackChange={setSelectedPack}
                 onBrowseCustomPack={handleBrowseCustomPack}
                 onFontPresetChange={setFontPreset}
