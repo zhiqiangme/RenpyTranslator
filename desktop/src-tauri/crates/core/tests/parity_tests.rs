@@ -461,6 +461,27 @@ fn full_install_repair_custom_pack_uninstall_and_dpapi() {
     let first_backend_line = backend_sample.lines().find(|l| !l.trim().is_empty()).unwrap();
     assert!(union_pretranslated.contains(first_backend_line.trim()));
 
+    // 第三个包沿用改名界面，但角色名单应随包切换。
+    let nexus_count = install(
+        &paths,
+        &paths.backups,
+        &root,
+        load_game_config(&paths, &root).unwrap(),
+        Some("seven-nexus"),
+        &sys_font,
+        None,
+    )
+    .unwrap();
+    assert!(nexus_count > 0);
+    let nexus = load_game_config(&paths, &root).unwrap();
+    let names = nexus["protected_names"].as_array().unwrap();
+    assert!(names.contains(&json!("Grey")));
+    assert!(!names.contains(&json!("Anwu")));
+    assert!(names.contains(&json!("ExtraDlcHero")));
+    let rules = &nexus["game_compatibility"];
+    assert_eq!(rules["input_screens"], json!(["rename"]));
+    assert_eq!(rules["persistent_name_lists"], json!(["save_names"]));
+
     // 自定义汉化包递归导入与错误隔离
     let custom_pack = tmp.path().join("custom-pack");
     fs::create_dir_all(custom_pack.join("chapters")).unwrap();
@@ -3358,11 +3379,12 @@ fn bundled_pack_manifest_and_auto_detection() {
     let tmp = TempDirGuard::new("pack-detect");
     let paths = test_paths(tmp.path());
 
-    // 1. 内置清单正确加载两个游戏，且两个包均能通过递归译文校验与保护人名校验
+    // 1. 每个内置包均能通过递归译文校验与保护人名校验
     let packs = load_bundled_packs(&paths).unwrap();
     let ids: Vec<&str> = packs.iter().map(|p| p.id.as_str()).collect();
     assert!(ids.contains(&"camp-buddy-scoutmaster"));
     assert!(ids.contains(&"union-max"));
+    assert!(ids.contains(&"seven-nexus"));
     for pack in &packs {
         let (_, count) = merge_translations(&paths.bundled_pack_dir(&pack.id), true).unwrap();
         assert!(count > 0, "empty bundled pack: {}", pack.id);
@@ -3381,6 +3403,18 @@ fn bundled_pack_manifest_and_auto_detection() {
     let st = inspect_installation(&paths, &union_by_folder).unwrap();
     assert_eq!(st.status, "未安装汉化");
     assert_eq!(st.detected_pack_id.as_deref(), Some("union-max"));
+
+    let nexus = make_game("Seven_Nexus");
+    assert_eq!(detect_bundled_pack(&paths, &nexus).unwrap().id, "seven-nexus");
+
+    // 七章反复使用 day_1 和 epilogue 等通用文件名，不能据此认领其他游戏。
+    let renamed = make_game("UnknownNovel");
+    for name in ["day_1.rpyc", "day_2.rpyc", "epilogue.rpyc"] {
+        fs::write(renamed.join("game").join(name), b"stub").unwrap();
+    }
+    assert!(detect_bundled_pack(&paths, &renamed).is_none());
+    fs::write(renamed.join("SevenNexus.exe"), b"stub").unwrap();
+    assert_eq!(detect_bundled_pack(&paths, &renamed).unwrap().id, "seven-nexus");
 
     // 3. 通用目录名 + 启动程序名命中
     let union_by_exe = make_game("MyVisualNovelA");

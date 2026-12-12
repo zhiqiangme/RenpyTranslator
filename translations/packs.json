@@ -84,6 +84,29 @@
           "save_names"
         ]
       }
+    },
+    {
+      "id": "seven-nexus",
+      "name": "Seven Nexus",
+      "extra_scripts": [],
+      "detect": {
+        "name_phrases": [
+          "Seven Nexus"
+        ]
+      },
+      "extraction": {
+        "priority_scripts": [
+          "script.rpyc"
+        ]
+      },
+      "runtime": {
+        "input_screens": [
+          "rename"
+        ],
+        "persistent_name_lists": [
+          "save_names"
+        ]
+      }
     }
   ]
 }
