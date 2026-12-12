@@ -1,0 +1,4 @@
+interface:
+  display_name: "Ren'Py 分批汉化"
+  short_description: "按游戏剧情接续人工汉化，核对跨章节共用台词并校验公开包与完整版"
+  default_prompt: "请用 $renpy-translate-batch 接着翻译 Seven Nexus 的下一批剧情，验证两版并报告进度。"
