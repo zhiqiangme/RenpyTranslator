@@ -203,6 +203,27 @@ fn unicode_titles_ambiguous_scripts_and_shared_defaults() {
     assert!(packs::detect_bundled_pack(&app, &game).is_none());
 }
 #[test]
+fn pack_detection_counts_distinct_packs_and_stops_on_ambiguity() {
+    let (_tmp, app, game) = fixture();
+    manifest(&app, true);
+    let root = game.with_file_name("第一部");
+    fs::rename(game, &root).unwrap();
+
+    // 同一个游戏的多个启动文件只算一次命中。不同游戏同时命中时不能回退到目录名。
+    fs::write(root.join("第二部.py"), []).unwrap();
+    fs::write(root.join("第二部.sh"), []).unwrap();
+    assert_eq!(packs::detect_bundled_pack(&app, &root).unwrap().id, "second");
+    fs::write(root.join("第一部.py"), []).unwrap();
+    assert!(packs::detect_bundled_pack(&app, &root).is_none());
+
+    // 更高优先级的脚本特征可以消除启动文件的歧义。
+    for name in ["shared", "scene3"] {
+        fs::write(root.join(format!("game/{name}.rpy")), []).unwrap();
+    }
+    assert_eq!(packs::detect_bundled_pack(&app, &root).unwrap().id, "second");
+}
+
+#[test]
 fn moved_workspace_keeps_original_and_refuses_overwrite() {
     let (_tmp, app, game) = fixture();
     manifest(&app, true);

@@ -317,23 +317,35 @@ pub fn identify_bundled_pack(paths: &AppPaths, game_root: &Path) -> Option<(Bund
         }
 
     }
-    let packs: Vec<_> = packs.into_iter().filter(|p| p.detect.required_stems.iter().all(|n| combined_stems.contains(&n.to_ascii_lowercase()))).collect();
-    {
-        match match_by_script_stems(&packs, &combined_stems) {
-            MatchOutcome::Unique(pack) => {
-                let stems = pack.detect.script_stems.iter().filter(|s| combined_stems.contains(*s)).cloned().collect::<Vec<_>>();
-                return Some((pack, format!("脚本 {}", stems.join("、"))))
-            },
-            MatchOutcome::Ambiguous => return None,
-            MatchOutcome::None => {}
+    let packs: Vec<_> = packs
+        .into_iter()
+        .filter(|p| {
+            p.detect
+                .required_stems
+                .iter()
+                .all(|n| combined_stems.contains(&n.to_ascii_lowercase()))
+        })
+        .collect();
+    match match_by_script_stems(&packs, &combined_stems) {
+        MatchOutcome::Unique(pack) => {
+            let stems = pack
+                .detect
+                .script_stems
+                .iter()
+                .filter(|s| combined_stems.contains(*s))
+                .cloned()
+                .collect::<Vec<_>>();
+            return Some((pack.clone(), format!("脚本 {}", stems.join("、"))));
         }
+        MatchOutcome::Ambiguous => return None,
+        MatchOutcome::None => {}
     }
 
     // 3. 检查 game/options.rpy 与 game/options.rpyc 中的游戏标题与构建名
 
     if !option_strings.is_empty() {
         match match_by_name_phrases(&packs, &option_strings) {
-            MatchOutcome::Unique(pack) => return Some((pack, "options 游戏元数据".into())),
+            MatchOutcome::Unique(pack) => return Some((pack.clone(), "options 游戏元数据".into())),
             MatchOutcome::Ambiguous => return None,
             MatchOutcome::None => {}
         }
@@ -343,7 +355,7 @@ pub fn identify_bundled_pack(paths: &AppPaths, game_root: &Path) -> Option<(Bund
     let launcher_names = collect_launcher_stems(game_root);
     if !launcher_names.is_empty() {
         match match_by_name_phrases(&packs, &launcher_names) {
-            MatchOutcome::Unique(pack) => return Some((pack, "启动程序名".into())),
+            MatchOutcome::Unique(pack) => return Some((pack.clone(), "启动程序名".into())),
             MatchOutcome::Ambiguous => return None,
             MatchOutcome::None => {}
         }
@@ -353,49 +365,56 @@ pub fn identify_bundled_pack(paths: &AppPaths, game_root: &Path) -> Option<(Bund
     if let Some(folder_name) = game_root.file_name().and_then(|n| n.to_str()) {
         let candidates = [folder_name.to_string()];
         if let MatchOutcome::Unique(pack) = match_by_name_phrases(&packs, &candidates) {
-            return Some((pack, format!("目录名 {folder_name}")));
+            return Some((pack.clone(), format!("目录名 {folder_name}")));
         }
     }
 
     None
 }
 
-enum MatchOutcome {
+enum MatchOutcome<'a> {
     None,
-    Unique(BundledPack),
+    Unique(&'a BundledPack),
     Ambiguous,
 }
 
-fn match_by_script_stems(packs: &[BundledPack], stems: &HashSet<String>) -> MatchOutcome {
-    if stems.is_empty() {
+fn unique_match<'a>(mut matches: impl Iterator<Item = &'a BundledPack>) -> MatchOutcome<'a> {
+    let Some(first) = matches.next() else {
         return MatchOutcome::None;
-    }
-    let mut winners: Vec<&BundledPack> = Vec::new();
-    for pack in packs {
-        if pack.detect.script_stems.is_empty() {
-            continue;
-        }
-        // 至少命中 2 个专属脚本文件（清单不足 2 项时要求全部命中），避免单文件重名误判。
-        let threshold = pack.detect.script_stems.len().min(2);
-        let hits = pack
-            .detect
-            .script_stems
-            .iter()
-            .filter(|stem| stems.contains(*stem))
-            .count();
-        if hits < threshold {
-            continue;
-        }
-        winners.push(pack);
-    }
-    match winners.as_slice() {
-        [] => MatchOutcome::None,
-        [single] => MatchOutcome::Unique((*single).clone()),
-        _ => MatchOutcome::Ambiguous,
+    };
+    if matches.next().is_some() {
+        MatchOutcome::Ambiguous
+    } else {
+        MatchOutcome::Unique(first)
     }
 }
 
-fn match_by_name_phrases(packs: &[BundledPack], candidates: &[String]) -> MatchOutcome {
+fn match_by_script_stems<'a>(
+    packs: &'a [BundledPack],
+    stems: &HashSet<String>,
+) -> MatchOutcome<'a> {
+    if stems.is_empty() {
+        return MatchOutcome::None;
+    }
+    unique_match(packs.iter().filter(|pack| {
+        // 至少命中 2 个专属脚本文件（清单不足 2 项时要求全部命中），避免单文件重名误判。
+        let threshold = pack.detect.script_stems.len().min(2);
+        threshold > 0
+            && pack
+                .detect
+                .script_stems
+                .iter()
+                .filter(|stem| stems.contains(*stem))
+                .take(threshold)
+                .count()
+                == threshold
+    }))
+}
+
+fn match_by_name_phrases<'a>(
+    packs: &'a [BundledPack],
+    candidates: &[String],
+) -> MatchOutcome<'a> {
     let tokenized_candidates: Vec<Vec<String>> = candidates
         .iter()
         .map(|s| tokenize_words(s))
@@ -405,9 +424,8 @@ fn match_by_name_phrases(packs: &[BundledPack], candidates: &[String]) -> MatchO
         return MatchOutcome::None;
     }
 
-    let mut winners: Vec<&BundledPack> = Vec::new();
-    for pack in packs {
-        let matched = pack.detect.name_phrases.iter().any(|phrase| {
+    unique_match(packs.iter().filter(|pack| {
+        pack.detect.name_phrases.iter().any(|phrase| {
             let phrase_tokens = tokenize_words(phrase);
             if phrase_tokens.is_empty() {
                 return false;
@@ -416,17 +434,8 @@ fn match_by_name_phrases(packs: &[BundledPack], candidates: &[String]) -> MatchO
             tokenized_candidates
                 .iter()
                 .any(|cand| tokens_match_phrase(cand, &phrase_tokens, &phrase_compact))
-        });
-        if matched {
-            winners.push(pack);
-        }
-    }
-
-    match winners.as_slice() {
-        [] => MatchOutcome::None,
-        [single] => MatchOutcome::Unique((*single).clone()),
-        _ => MatchOutcome::Ambiguous,
-    }
+        })
+    }))
 }
 
 /// 将任意标识符拆分为小写词序列，支持下划线/空格/连字符、驼峰边界以及字母与数字边界。
