@@ -1,6 +1,484 @@
 {"source":"{i}I hear a calling, but it has no voice. Only weight that settles deep inside my bones, like a memory I can’t recall. It’s pulling me forward through a fog that refuses to settle into shape.{/i}","translation":"{i}我听见了呼唤，却听不见任何声音。只有一股沉重感渗入骨髓，像一段怎么也想不起来的往事。它牵着我往前走，穿过变幻不定的浓雾。{/i}"}
 {"source":"Where… am I?","translation":"我这是……在哪儿？"}
 {"source":"I keep walking. Not because I know where I’m going, but because I’m afraid of what might happen if I stop.","translation":"我一个劲儿地往前走。我也不知道该往哪儿去，只是怕一停下来，就会出什么事。"}
+{"source":"Left? Right? Forward? The words mean nothing here. A step forward tilts me up, a turn to the side becomes a descent. I reach out, and my hand dissolves into the mist, as if it was never mine to begin with.","translation":"左？右？前？在这里，这些字眼毫无意义。往前迈一步，身子却向上倾去，一转身，又成了往下坠。我伸出手，那只手竟消散在雾里，仿佛从来就不属于我。"}
+{"source":"What is this place?","translation":"这是什么地方？"}
+{"source":"I keep waiting for something, anything, to feel certain. But the longer I wander, the more I realize.","translation":"我一直在等，等着能确定点什么，哪怕只有一件事也好。可我徘徊得越久，就越明白。"}
+{"source":"There is no right or wrong path. No obvious answer.","translation":"这里的路无所谓对错，也没有一目了然的答案。"}
+{"source":"Something soft and gentle, yet violent and sharp, glides through the mist. It tears the world apart.","translation":"有什么东西掠过雾气，轻柔温和，却又凌厉凶猛。它撕裂了整个世界。"}
+{"source":"I run.","translation":"我拔腿就跑。"}
+{"source":"The sky fractures as it follows.","translation":"它追了上来，天空随之崩裂。"}
+{"source":"It snarls behind me, the sound splitting the air – hot, sharp, alive with flame. I hear the teeth before I feel the heat, and then it rolls over my back, a breath from something that wants to consume me.","translation":"它在我身后咆哮，吼声划破长空，灼热、尖厉，燃着熊熊烈焰。我先是听见利齿咬合的声音，接着一股热浪卷过背脊。那是它的鼻息。它想把我一口吞下。"}
+{"source":"It glides through the leaves and whispers in my ear – sweet, delicate, cold as ice. It hums a lullaby as its chill slips into my skin, not cruel, but final. A slumber I was never meant to wake from.","translation":"它掠过树叶，在我耳边低语，甜美、轻柔，又冷得像冰。它轻哼着摇篮曲，寒意一点点渗入我的皮肤。那寒意并不残酷，却意味着终结。一旦睡去，我就再也不会醒来。"}
+{"source":"All around me, the forest unravels.","translation":"四周的森林开始分崩离析。"}
+{"source":"This… this can’t be happening. What…","translation":"这……这怎么可能。到底……"}
+{"source":"Light coils over the branches and kisses the earth. But everything it touches turns to dust. Flowers bloom in its wake, radiant and trembling, only to crumble seconds later as if reality itself refused to hold them.","translation":"光缠上树枝，轻吻大地。可它触及的一切都化作了尘埃。一路上，鲜花追着光盛放，明艳动人，微微颤抖。短短几秒后就碎了一地，仿佛连这个世界都容不下它们。"}
+{"source":"Shadow slashes through the air, and the trees scream. Their bark peels away, blackening to char. Claws slam into the ground, making roots boil and flowers ignite. All that remains is cinders and ash swirling in the air.","translation":"暗影破空而过，树木发出惨叫。树皮剥落，焦黑成炭。利爪狠狠砸向地面，树根翻涌，花朵燃起。只剩下漫天飞舞的火星与灰烬。"}
+{"source":"It howls as it destroys. It smiles as it smothers the life under it.","translation":"它一边肆虐，一边嚎叫。它微笑着，扼杀身下的一切生机。"}
+{"source":"No, no, no.","translation":"不，不，不要。"}
+{"source":"My legs burn. My lungs scream. But I can’t stop.","translation":"双腿火烧火燎，肺都快炸了。可我不能停。"}
+{"source":"The path splits.","translation":"前方出现了岔路。"}
+{"source":"The right side glows, too clean, too still. The trees stand akin to statues, perfectly shaped, unmoving. A road carved by rules I can’t see.","translation":"右边泛着光，干净得过了头，也静得出奇。树木宛如一尊尊雕像，形态完美，纹丝不动。仿佛有一套我看不见的规矩，雕出了这条路。"}
+{"source":"The left side stirs, thick with looming shadows. Crooked trees sway without wind. A passage strung with snares I’ll never see coming.","translation":"左边暗影重重，隐隐有什么在动。歪斜的树木无风自摇。这条路上布满了陷阱，等我察觉时，恐怕早就来不及了。"}
+{"source":"Which… which should I choose?","translation":"我……我该选哪边？"}
 {"source":"Take the left.","translation":"走左边。"}
 {"source":"Choose right.","translation":"走右边。"}
+{"source":"I go left but I don’t know if I made the right choice. It’s impossible to tell.","translation":"我走了左边，却不知道自己选得对不对。根本无从判断。"}
+{"source":"I turn right but maybe I made the wrong choice. I can’t tell.","translation":"我向右拐去，可我也许选错了。我说不准。"}
+{"source":"My foot catches on something. The world tilts as I fall. My knee slams into the ground, and I hiss as pain shoots through my leg.","translation":"脚下不知绊到了什么。我摔了下去，整个世界都歪向了一边。膝盖重重磕在地上，剧痛蹿过整条腿，我倒吸了一口凉气。"}
+{"source":"Ugh!","translation":"呃！"}
+{"source":"I grit my teeth and scramble to get up.","translation":"我咬紧牙关，手脚并用地想爬起来。"}
+{"source":"It’s not too late. I still have time. I just need to-","translation":"还不晚。我还有时间。我只要——"}
+{"source":"Everything is silent. Like the world itself was holding its breath.","translation":"万籁俱寂。仿佛整个世界都屏住了呼吸。"}
+{"source":"Shouldn’t I be running? I think I was running from something.","translation":"我不是该跑吗？我好像在躲什么东西。"}
+{"source":"No. That’s not right. I was running towards something.","translation":"不。不对。我是在朝什么东西跑去。"}
+{"source":"But I can’t remember what it was.","translation":"可我想不起来那是什么了。"}
+{"source":"I blink, disoriented. Did I fall? My body doesn’t hurt, but something feels off. As if someone stuffed my head full of cotton.","translation":"我茫然地眨了眨眼。我摔倒了？身上倒是不疼，可总觉得哪里不对劲。脑袋里像被人塞满了棉花。"}
+{"source":"My fingers sink into something soft. It resembles soil but it’s pitch black with tendrils of thin, dark smoke curling over it.","translation":"手指陷进一片松软的东西里。摸着像泥土，却黑得彻底，上面还盘绕着一缕缕黑烟。"}
+{"source":"I push myself up.","translation":"我撑起身子。"}
+{"source":"This… isn’t the same forest.","translation":"这……不是刚才那片森林。"}
+{"source":"The trees are still here but they’re tall and ancient, their bark a lifeless grey. I tilt my head up to look at their leaves…","translation":"周围依然是树，却都高大而古老，树皮泛着毫无生气的灰色（grey）。我仰头望向树叶……"}
+{"source":"I see no leaves, just shards of pure light, flickering and floating through the branches.","translation":"一片叶子也没有。枝丫间只有一片片纯粹的光，忽明忽暗，浮游不定。"}
+{"source":"A tiny speck drifts down. I reach out, and it brushes against my fingertips. I watch as it disappears into the ground.","translation":"一粒微光飘落下来。我伸出手，它轻轻擦过我的指尖。我看着它没入泥土，消失不见。"}
+{"source":"How did I get here? I can’t remember…","translation":"我是怎么到这儿来的？想不起来了……"}
+{"source":"I turn, searching for the path I came from. But there’s nothing. No footprints, no sign anyone has ever been here. Just endless black soil, faded trees, and shimmering lights.","translation":"我转过身，想找找来时的路。可身后什么也没有。没有脚印，也没有任何人来过的痕迹。只有望不到头的黑土、褪了色的树和闪烁的微光。"}
+{"source":"There’s no sun. And the strange, beautiful sky seems frozen, almost drained of color.","translation":"没有太阳。那片奇异又美丽的天空像是凝固了，色彩几乎被抽得一干二净。"}
+{"source":"This isn’t right…","translation":"不对劲……"}
+{"source":"I walk. The mist beneath my feet curls away with each step. The shiny fragments above illuminate my path. The trees arch overhead, some of the trunks bending and folding into each other to form…","translation":"我往前走去。每迈出一步，脚下的雾气便翻卷着散开。头顶闪亮的碎片照亮了前路。树木在上方拱起，有些树干弯折着交叠在一起，形成了……"}
+{"source":"Some kind of… empty doorways?","translation":"一扇扇……空荡荡的门框？"}
+{"source":"I hesitate at the threshold of one. Something stirs in my chest, something that tells me this is not the one. That I have to keep looking.","translation":"我在其中一扇门前踌躇不前。心里隐隐有个声音告诉我，不是这一扇。我还得继续找。"}
+{"source":"Finally, I see it. It stands alone, taller than the others, its stone frame as timeless as the trees.","translation":"终于，我看见了。它孤零零地立着，比其他的门都高，石砌的门框和那些古树一样，仿佛亘古便在。"}
+{"source":"Woah… Is that… a gate?","translation":"哇……那是……一座大门？"}
+{"source":"It’s… beautiful. It looks like it’s been here forever, just… waiting to be found.","translation":"真……真美。它好像一直都立在这里，就这么……等着有人发现它。"}
+{"source":"But why did someone build it here? There’s no trace of any house or other structure.","translation":"可谁会在这儿造一座门呢？附近连栋房子都没有，什么建筑的痕迹都找不到。"}
+{"source":"And… why was I searching for it?","translation":"还有……我为什么要找它？"}
+{"source":"I press my palm against the stone. It sends a chill through my body, but there’s something else… I feel it inside, like a beating heart.","translation":"我把掌心贴上石面。一阵寒意传遍全身，可还有别的什么……我能感觉到，就在里面，像一颗跳动的心脏。"}
+{"source":"At the center, I see two wings. One is sleek and severe, its surface so dark it doesn’t seem to reflect anything. The other is soft-looking, its feathers glimmering with faint white edges.","translation":"我在门中央看见了一对羽翼。一翼线条流畅而冷峻，黑得仿佛连一丝光都映不出来。另一翼看上去柔软蓬松，每根羽毛的边缘都泛着淡淡的白光。"}
+{"source":"My pulse quickens and my breath catches in my throat. I want to touch them.","translation":"我的心跳快了起来，呼吸也为之一滞。我想摸摸它们。"}
+{"source":"Press your palm against the devil wing.","translation":"把手掌按在恶魔的翅膀上。"}
+{"source":"Brush your fingers against the angel wing.","translation":"用指尖轻抚天使的翅膀。"}
+{"source":"I slide my fingers against the solid form of the devil wing. It seems hot to the touch. The edges are sharp enough to draw blood.","translation":"我用手指抚过恶魔坚硬的羽翼。摸起来有些烫，边缘锋利得足以划破皮肤。"}
+{"source":"I move my hand to the angel wing. It’s smooth and inviting. My fingers seem to push between the feathers. Was it made from something softer than stone? No, it can’t be…","translation":"我把手移向天使的羽翼。触感柔滑，令人忍不住想多摸一会儿。我的手指似乎陷进了羽毛之间。难道它是用比石头更软的东西做的？不，不可能……"}
+{"source":"I stand before the gate. The air is motionless. Even the floating shards of light among the trees seem to pause. And then…","translation":"我站在大门前。空气纹丝不动。就连林间飘浮的碎光也仿佛静止了。紧接着……"}
+{"source":"Behold, transient filament of consciousness.","translation":"抬眼看吧，转瞬即逝的一缕意识啊。"}
+{"source":"AHHH! Who said that?!","translation":"啊啊啊！谁在说话？！"}
+{"source":"Apprehension is unnecessary. You are in the presence of that which came before shadow learned to fall, and light uncoiled from stillness.","translation":"无须惊惶。早在影子学会垂落、光芒自沉寂中舒展之前，立于你面前的存在便已诞生。"}
+{"source":"{i}The voice is vast and echoing. It doesn’t just come from above. It becomes the sky.{/i}","translation":"{i}那声音浩瀚无边，回响不绝。它不只来自天上。它成了天空本身。{/i}"}
+{"source":"{i}I tilt my head up.{/i}","translation":"{i}我仰起头。{/i}"}
+{"source":"I see a figure floating high above, descending slowly towards me. It’s a man, tall and imposing in a way that makes the world around him stretch to make room.","translation":"高空中浮着一道人影，正缓缓朝我降下。那是个男人，高大威严，仿佛连周遭的天地都得向外延展，才容得下他。"}
+{"source":"He’s not wearing much, only a piece of cloth draped over his hips and a sash around his shoulders. Black smoke swirls around his hands and feet. Seven light fragments glimmer around a strange, tree-like structure attached to his chest.","translation":"他身上没穿多少东西，只有一块布围在胯间，肩上搭着一条披带。黑烟缭绕在他手脚周围。他胸前附着一个奇异的树形物体，七片碎光在四周闪烁。"}
+{"source":"His body is sculpted to perfection but more of a statue than flesh. And his face… a shiver runs up my spine as I look into his eyes.","translation":"他的身躯雕琢得完美无瑕，比起血肉之躯，更像一尊雕像。还有他的脸……对上他双眼的那一刻，我脊背一阵发凉。"}
+{"source":"They feel… empty.","translation":"那双眼睛……空无一物。"}
+{"source":"Welcome, {font=gui/fonts/NewRocker-Regular.ttf}Grey{/font}. The space between accepts the echo of your existence.","translation":"欢迎你，{font=gui/fonts/NewRocker-Regular.ttf}Grey{/font}。此间已接纳了你存在的回响。"}
 {"source":"{i}Grey. That’s right. That’s my name.{/i}","translation":"{i}Grey。对了，这就是我的名字。{/i}"}
+{"source":"{i}But why does it feel like I’m hearing it for the first time?{/i}","translation":"{i}可为什么我好像是头一回听见这个名字？{/i}"}
+{"source":"Wh-Who are you?","translation":"你、你是谁？"}
+{"source":"I am the Origin. The Surge of Becoming. The Foundation behind all Equilibrium.","translation":"吾乃万物之源，万象初生时的奔流，亦是一切平衡的根基。"}
+{"source":"I am the Supreme Being.","translation":"吾乃 Supreme Being。"}
+{"source":"And this is {font=gui/fonts/NewRocker-Regular.ttf}Purgatory{/font}, as humankind tends to call it. The space between your mortal end and spiritual reassignment.","translation":"此地便是人类口中的{font=gui/fonts/NewRocker-Regular.ttf}炼狱{/font}。凡世的生命已然终结，灵魂的归宿尚未分定，此地便在二者之间。"}
+{"source":"Wh-What? Purgatory?!","translation":"什、什么？炼狱？！"}
+{"source":"So, I’m…{w=1.0} dead?","translation":"所以，我已经……{w=1.0}死了？"}
+{"source":"Categorically. Unequivocally. Irreversibly. You are no longer a part of the physical world. Your former existence has concluded, and resistance to this truth will yield no alteration of outcome.","translation":"确凿无疑。毫无歧义。无可逆转。你已不属于物质世界。你从前的生命已告终结，纵使抗拒这一事实，结局也不会有丝毫改变。"}
+{"source":"{i}I stare at the man. And then, everything clicks into place.{/i}","translation":"{i}我盯着眼前的男人。突然间，一切都说得通了。{/i}"}
+{"source":"{i}Not remembering how I got here. Glowing trees. Divine thirst trap with a thesaurus.{/i}","translation":"{i}想不起自己怎么来的。会发光的树。还有个性感得要命、说话却跟背词典似的神仙。{/i}"}
+{"source":"{i}…This is a dream!{/i}","translation":"{i}……我在做梦啊！{/i}"}
+{"source":"Haha… Of course…","translation":"哈哈……我就说嘛……"}
+{"source":"You are demonstrating an unanticipated level of acceptance. This is a favorable outcome for all the entities involved.","translation":"你接受得如此坦然，实在出乎意料。对所有相关的存在而言，这都是个好结果。"}
+{"source":"Now, about the peculiar state of your existence…","translation":"那么，接下来谈谈你存在的特殊之处……"}
+{"source":"You are a {font=gui/fonts/NewRocker-Regular.ttf}Nexus Being{/font} and as such, you are unfit to be processed and judged by Purgatory.","translation":"你是{font=gui/fonts/NewRocker-Regular.ttf}交界之灵{/font}，因此炼狱无法依照常规接引你、审判你。"}
+{"source":"{font=gui/fonts/NewRocker-Regular.ttf}Seven Trials{/font} await you on Earth.","translation":"在人间，有{font=gui/fonts/NewRocker-Regular.ttf}七重试炼{/font}等着你。"}
+{"source":"You shall be accompanied by two {font=gui/fonts/NewRocker-Regular.ttf}Guardians{/font}, your fates intertwined until you reach the completion and traverse to your final destination.","translation":"将有两位{font=gui/fonts/NewRocker-Regular.ttf}守护者{/font}与你同行。你们的命运将交织在一起，直至你完成试炼，前往最终的归宿。"}
+{"source":"Wait what?","translation":"等等，什么？"}
+{"source":"Nexus Being?","translation":"交界之灵？"}
+{"source":"You’re sending me back to Earth?","translation":"你要送我回人间？"}
+{"source":"Seven Trials?","translation":"七重试炼？"}
+{"source":"Guardians?","translation":"守护者？"}
+{"source":"Nexus Being? What does that mean?","translation":"交界之灵？那是什么意思？"}
+{"source":"Your beginning, path, and end are unknown. You are an anomaly, neither aligned with light nor at peace with shadow.","translation":"你的起源、历程与结局皆不可知。你是个异数，既不归于光明，也无法安于暗影。"}
+{"source":"I don’t really get it. But it sounds so cool…","translation":"我没太听懂。不过听起来好酷啊……"}
+{"source":"Wait.","translation":"等等。"}
+{"source":"Am I… the Chosen One?!","translation":"我该不会是……天选之人吧？！"}
+{"source":"Chosen… by whom?","translation":"天选……是谁选的？"}
+{"source":"Uh, you know, like in stories… It’s this character who’s destined to do something special. Starts off weak, then gets really strong. Goes through a cool training montage. Gets the guy…","translation":"呃，就是故事里常有的那种人啊……命中注定要干一番大事。一开始弱得要命，后来厉害得不得了。中间再来一段超帅的特训剪辑。最后抱得帅哥归……"}
+{"source":"Or girl…","translation":"或者美女……"}
+{"source":"Your classification is neither a mark of honor nor a label of burden. You were not chosen. You are simply unaccounted for.","translation":"这一归类既非荣誉的象征，亦非重任的标记。无人选中你。你只是未被记录在册。"}
+{"source":"Oh. I see…","translation":"哦。这样啊……"}
+{"source":"{i}So he doesn’t know what happened to me and why I became this... Nexus Being. Or at least he says so.{/i}","translation":"{i}所以他也不知道我身上发生了什么，更不知道我为什么会变成这个……交界之灵。至少他是这么说的。{/i}"}
+{"source":"You’re sending me back? You mean, alive?","translation":"你要送我回去？你是说，让我活过来？"}
+{"source":"{font=gui/fonts/NewRocker-Regular.ttf}Nexus State{/font}. Functionally alive, situationally present. But it is a temporary condition, one that will require assistance to remain stable.","translation":"{font=gui/fonts/NewRocker-Regular.ttf}交界态{/font}。生理机能与活人无异，在特定条件下可现身于世。但这只是暂时的状态，须借助外力方能维持稳定。"}
+{"source":"Temporary? So I’m… half-dead?","translation":"暂时的？那我算是……死了一半？"}
+{"source":"And who’s going to assist me?","translation":"那谁来帮我呢？"}
+{"source":"Your Guardians.","translation":"你的守护者。"}
+{"source":"That all sounds… vague.","translation":"这话听着……好含糊啊。"}
+{"source":"{i}I don’t think he’s going to tell me more. Maybe I’ll be able to ask these Guardians about it.{/i}","translation":"{i}看来他是不打算多说了。也许我能找那两位守护者问问。{/i}"}
+{"source":"{i}Maybe it’ll wake me up from this weird dream.{/i}","translation":"{i}说不定还能让我从这场怪梦里醒过来。{/i}"}
+{"source":"Uh, but shouldn’t I go to Heaven or Hell if I’m… you know…?","translation":"呃，可我要是真……那个了，不就该上天堂或者下地狱吗？"}
+{"source":"Those terms, though human in origin, are not incorrect. The realms you call Heaven and Hell do exist.","translation":"这些称谓虽出自人类之口，却也不算错。你们称作天堂和地狱的两个领域确实存在。"}
+{"source":"However, before any soul is assigned its place, the judgment process must be completed. Here, in Purgatory.","translation":"然而，任何灵魂在归宿确定之前，都须先受审判。就在此地，炼狱。"}
+{"source":"But I’m here now. Why do I have to go back?","translation":"可我都已经在这儿了。为什么还得回去？"}
+{"source":"You are an aberration. Therefore, the usual methods of judgment do not apply to your circumstances.","translation":"你是个异数。常规的审判之法并不适用于你。"}
+{"source":"Uh, so… the system can’t figure out what to do with me? Sounds like an almighty “please hold”.","translation":"呃，所以……系统不知道该拿我怎么办？听起来就像老天爷亲自跟我说了句“请稍候”。"}
+{"source":"Your phrasing is insufficient, but thematically close.","translation":"措辞欠妥，大意相近。"}
+{"source":"This realm judges mortal souls through the passage of their Gate, where each relives and comes to terms with their sins.","translation":"在此界，凡人的灵魂须穿过各自的审判之门，接受审判。过门时，每个灵魂都会重历生前的罪过，学着坦然面对。"}
+{"source":"Those who emerge purified rise to eternal salvation, Heaven. Those who hold on to their sins fall into endless damnation, Hell.","translation":"洗净罪孽者，将升入永获救赎的天堂。执迷于罪孽者，将堕入永受惩罚的地狱。"}
+{"source":"But your soul thread is hidden. Your Gate cannot cast judgment.","translation":"可你的魂线隐而不显。你的审判之门无法对你作出裁决。"}
+{"source":"{i}So normally, all the souls are judged by Purgatory. And if you’re good, you go to Heaven. If you’re bad, you go to Hell.{/i}","translation":"{i}也就是说，一般的灵魂都得在炼狱受审。好人上天堂，坏人下地狱。{/i}"}
+{"source":"{i}I glance at the stone gate with the wings at its heart. It’s still calling to me… But I guess I wouldn’t be able to pass through. I have to go back to my world first.{/i}","translation":"{i}我瞥了一眼那座中央嵌着双翼的石门。它还在呼唤我……可我大概过不去。我得先回自己的世界一趟。{/i}"}
+{"source":"What are the Seven Trials?","translation":"七重试炼是什么？"}
+{"source":"You will return to the mortal realm, {font=gui/fonts/NewRocker-Regular.ttf}Earth{/font}. There, you will face trials of choice. Through your words and actions, the path of a soul will be decided.","translation":"你将重返凡人的世界——{font=gui/fonts/NewRocker-Regular.ttf}人间{/font}。在那里，你将面对一次次抉择的考验。你的一言一行，都将决定一个灵魂的去向。"}
+{"source":"Heavenward for the {font=gui/fonts/NewRocker-Regular.ttf}Virtuous{/font}. Hellbound for the {font=gui/fonts/NewRocker-Regular.ttf}Sinners{/font}.","translation":"{font=gui/fonts/NewRocker-Regular.ttf}行善者{/font}升入天堂，{font=gui/fonts/NewRocker-Regular.ttf}作恶者{/font}堕入地狱。"}
+{"source":"Choose wisely, for more than one fate hangs in the balance.","translation":"慎重抉择。悬于一线的命运，远不止一个。"}
+{"source":"More than one fate? What do you mean?","translation":"不止一个？什么意思？"}
+{"source":"All shall be revealed in due time.","translation":"时机一到，自会分晓。"}
+{"source":"{i}Will I just have to choose between good and bad? Sounds simple…{/i}","translation":"{i}我只要在善恶之间做选择就行了吗？听着挺简单的……{/i}"}
+{"source":"{i}“More than one fate”… Is he talking about the Guardians? Or someone else?{/i}","translation":"{i}“不止一个”……他是指守护者吗？还是另有其人？{/i}"}
+{"source":"So, um, these two {font=gui/fonts/NewRocker-Regular.ttf}Guardians{/font}…","translation":"那，呃，这两位{font=gui/fonts/NewRocker-Regular.ttf}守护者{/font}……"}
+{"source":"{i}Will they be hot like you?{/i}","translation":"{i}也会像你这么性感吗？{/i}"}
+{"source":"{i}No. Focus. Don’t look at the skimpy clothes. This is an epic-quest dream not a sex dream.{/i}","translation":"{i}打住。集中精神。别盯着人家那几块布看。这是要踏上史诗征途的冒险梦，可不是春梦。{/i}"}
+{"source":"Why two?","translation":"为什么是两位？"}
+{"source":"You lack alignment, direction, and the influence of experience. Therefore, balance must be applied from outside.","translation":"你没有明确的归属和方向，也无过往经历可供指引。因此，须借助外力达成平衡。"}
+{"source":"With two presences, opposite by design.","translation":"故而安排两位天性截然相反的存在。"}
+{"source":"And what exactly will they be doing?","translation":"那他们具体要做些什么？"}
+{"source":"They shall accompany you. They may advise, suggest, or interpret. But they are not allowed to interfere with your actions.","translation":"他们将与你同行。可以进言、提议，或为你解惑。但不得干涉你的行动。"}
+{"source":"Only your will can determine your fate. No outside force may direct your hand.","translation":"唯有你自己的意志能决定你的命运。任何外力都不得左右你的选择。"}
+{"source":"{i}Two magical bodyguards. Zero protection. 100%% backseat commentary. But might be good-looking. Fingers crossed.{/i}","translation":"{i}两个会魔法的保镖。保护作用为零，指手画脚倒是能占到 100%%。不过说不定长得很帅。拜托了。{/i}"}
+{"source":"I understand everything.","translation":"我都明白了。"}
+{"source":"Can I hear it all again?","translation":"能再讲一遍吗？"}
+{"source":"Has everything been understood and committed to memory?","translation":"方才所言，你可都已听懂，记在心中？"}
+{"source":"I understand everything. Or at least, I hope I do…","translation":"我都明白了。至少，希望我是真明白了……"}
+{"source":"Very well.","translation":"甚好。"}
+{"source":"I, uh, can I hear it all again, please?","translation":"我，呃，能麻烦你从头再讲一遍吗？"}
+{"source":"Guardians. Manifest.","translation":"守护者，现身。"}
+{"source":"{i}For a moment, nothing happens. And then…{/i}","translation":"{i}一时间，什么也没发生。然后……{/i}"}
+{"source":"{i}A soft, golden glow blooms high above. Right next to it, a black shadow tears through the sky.{/i}","translation":"{i}高空中绽开一团柔和的金光。紧挨着它，一道黑影撕开了天幕。{/i}"}
+{"source":"A soft, golden glow blooms high above. Right next to it, a black shadow tears through the sky.","translation":"高空中绽开一团柔和的金光。紧挨着它，一道黑影撕开了天幕。"}
+{"source":"Bask in the glow.","translation":"沐浴在金光中。"}
+{"source":"Peer into the shadow.","translation":"凝望那道黑影。"}
+{"source":"A humanoid shape forms at the center of the glow. I squint, trying to see through its radiance, but it’s no use. The only thing that’s impossible to miss is a pair of wings. Massive, unfurled wings.","translation":"金光中心渐渐浮现出一个人形。我眯起眼，想看穿那片耀眼的光芒，却是徒劳。唯独那对翅膀，怎么也不会看漏。一双舒展到极致的巨大羽翼。"}
+{"source":"The figure descends towards me, and I raise a hand to shield my eyes.","translation":"那人朝我降下，我抬手挡住眼睛。"}
+{"source":"Oh! I apologize, that’s… too bright for mortal eyes, isn't it?","translation":"噢！真抱歉，这光……对凡人的眼睛来说太亮了，对吗？"}
+{"source":"The light dims, like someone brushed it away with the tips of their fingers.","translation":"光芒暗了下来，像是有人用指尖轻轻将它拂去。"}
+{"source":"Is that better? I hope you can see me now.","translation":"这样好些了吗？希望你现在能看清我了。"}
+{"source":"{i}A man appears before me. Floating down gracefully, his white feathers still catching glimmers of light.{/i}","translation":"{i}一个男人出现在我面前。他姿态优雅地飘落下来，洁白的羽毛上还闪着点点微光。{/i}"}
+{"source":"{i}A halo hovers above his head. Pearl strands orbit around his bare torso and his arms are covered with strange, shimmering patterns.{/i}","translation":"{i}他头顶悬着一圈光环，一串串珍珠环绕着他赤裸的上身，双臂上满是闪着微光的奇异花纹。{/i}"}
+{"source":"{i}He’s wearing a robe over his waist, silky and loose. I have a feeling it might slip off if he turned too quickly.{/i}","translation":"{i}他腰间松松地裹着一袭丝滑的袍子。我总觉得他转身稍微快一点，那袍子就会滑下来。{/i}"}
+{"source":"{i}Not a man… I’m in the presence of an angel.{/i}","translation":"{i}不对……站在我面前的是一位天使。{/i}"}
+{"source":"{i}His face is kind, serene. His eyes are full of light, and he’s looking at me as if I’m the only person in the universe.{/i}","translation":"{i}他面容和善安详，眼里盛满了光。他就这么望着我，仿佛整个宇宙里只有我一个人。{/i}"}
+{"source":"{i}He smiles, and it makes me want to put my head on his shoulder. Close my eyes and ugly-cry while I tell him about everything that’s hurting me.{/i}","translation":"{i}他一笑，我就想把头靠在他肩上。闭上眼睛，痛痛快快地大哭一场，把心里所有的委屈都说给他听。{/i}"}
+{"source":"I’ve been waiting to meet you, Grey. Please call me Haelo.","translation":"我一直盼着能见到你，Grey。叫我 Haelo 就好。"}
+{"source":"It seems fate has brought us together… And I intend to honor the duty placed upon me.","translation":"看来是命运让我们相遇了……我定会尽到托付于我的职责。"}
+{"source":"{i}He extends his hand towards me, and I stare at him, completely lost for words.{/i}","translation":"{i}他向我伸出手，我呆呆地看着他，一句话也说不出来。{/i}"}
+{"source":"This is… how humans greet each other, isn't it? Did I remember it wrong?","translation":"人类见面时……是这样打招呼的吧？难道我记错了？"}
+{"source":"Oh. Y-Yes. Yes, it is.","translation":"噢。对、对。是这样的。"}
+{"source":"{i}I touch his smooth, delicate fingers. Every nerve in my body lights up.{/i}","translation":"{i}我碰到他光滑细腻的手指，浑身的每一根神经都像通了电。{/i}"}
+{"source":"N-Nice to meet you… Haelo.","translation":"很、很高兴认识你……Haelo。"}
+{"source":"My name… You make it sound so… precious. I never knew it could.","translation":"我的名字……从你口中念出来，竟如此……珍贵。我从不知道它还能这么动听。"}
+{"source":"I am one of your two Guardians. And my only wish is to be of service to you.","translation":"我是你的两位守护者之一。我唯一的心愿，就是能帮上你的忙。"}
+{"source":"I’m here to guide you through the Trials. I’ll do all I can to shield you from temptation and show you the path of Virtue.","translation":"我会引领你走过重重试炼。我会尽我所能，护你远离诱惑，为你指明美德之路。"}
+{"source":"Uh, th-thank you, you seem very… dependable.","translation":"呃，谢、谢谢。你看起来特别……靠得住。"}
+{"source":"I’m glad to hear that.","translation":"听你这么说，我很高兴。"}
+{"source":"It all happened so suddenly… Waking in an unfamiliar place, with no memory of how your life ended.","translation":"这一切来得太突然了……一觉醒来就身处陌生之地，连自己的生命是怎么结束的都不记得了。"}
+{"source":"But you don’t have to be afraid.","translation":"不过，你不必害怕。"}
+{"source":"You’re not alone. I’ll be with you every step of the way. Whatever you need, you can ask of me.","translation":"你不是孤身一人。往后的每一步，我都会陪着你。无论需要什么，你都可以向我开口。"}
+{"source":"Whatever I need…","translation":"需要什么都行……"}
+{"source":"{i}I try to focus on his words, but my eyes keep darting to his naked chest and stomach. And the robe around his waist, how if you just squint hard enough, you can totally see…{/i}","translation":"{i}我努力想听清他在说什么，目光却老往他裸露的胸膛和小腹上飘。还有腰间那件袍子，只要稍微眯起眼睛，真的就能看见……{/i}"}
+{"source":"Your eyes keep glancing… down. Is something troubling you?","translation":"你的视线一直在往……下面瞟。有什么让你困扰的吗？"}
+{"source":"Uh, n-no, everything’s fine. I was just admiring your, uh… ornaments. At your belt! They’re really something, the way they hang there, they look very… heavy.","translation":"呃，没、没有，挺好的。我就是在欣赏你的，呃……饰品。腰带上的那些！真是了不得啊，就那么垂在那儿，看起来特别……沉。"}
+{"source":"Oh. Thank you. Would you like to touch them?","translation":"噢。谢谢。你想摸摸看吗？"}
+{"source":"No, it’s okay, th-thanks! My hands are probably… sweaty. You, uh… might want to let go.","translation":"不了，不用了，谢、谢谢！我手上可能……都是汗。你，呃……要不先松开我吧。"}
+{"source":"It’s all right. Sweating is… a perfectly human response to elevated emotions.","translation":"没关系。出汗是……人类情绪激动时再正常不过的反应。"}
+{"source":"We’ll be travelling together for quite some time. It’s important that we build trust. And this must be your first time meeting an angel. It’s a lot to take in.","translation":"我们还要同行很长一段时间，彼此建立信任很重要。况且，你应该还是第一次见到天使吧。一下子要接受这么多，确实不容易。"}
+{"source":"Yeah, it’s definitely huge. I mean, a lot!","translation":"是啊，确实好大。呃，我是说，要接受的好多！"}
+{"source":"Uh, do all angels wear robes that are so… minimalistic?","translation":"那个，天使穿的袍子都这么……极简吗？"}
+{"source":"Our robes shape themselves so our essence can “breathe” properly. Dense materials can interfere with radiant flow. The more surface exposed, the more freely the light travels.","translation":"我们的衣袍会自行变化形态，好让体内的精气顺畅地“呼吸”。厚实的布料会阻碍光辉流动。肌肤露得越多，光就流动得越自在。"}
+{"source":"Sometimes they also gather around points of… concentrated vitality.","translation":"有时，衣袍也会聚拢在……生命力格外旺盛的部位。"}
+{"source":"Do they just stretch when you’re ha– glowing extra hard?! Uh, h-how stretchy are they… ?","translation":"那你硬起——使劲发光的时候，它就会自己撑开吗？！呃，弹、弹性到底有多好啊……？"}
+{"source":"You’re welcome to satisfy your curiosity. Please do not hesitate to touch them anywhere you wish.","translation":"你大可以亲自一探究竟。想摸哪里都可以，不用拘束。"}
+{"source":"{i}Why does this dream make me act like such a pervert?{/i}","translation":"{i}怎么做个梦就把我变成色狼了？{/i}"}
+{"source":"Supreme Being glances at Haelo, and he lets go of my hand. He takes a step back.","translation":"Supreme Being 朝 Haelo 瞥了一眼，Haelo 便松开我的手，后退了一步。"}
+{"source":"I hear a growl. Low and deep. It comes from the sky.","translation":"我听见一声低沉的咆哮。声音来自天上。"}
+{"source":"I snap my head towards the shadow.","translation":"我猛地扭头望向那道黑影。"}
+{"source":"Thick, dark smoke swirls around the shadow, obscuring its features. Everything except its eyes. I stare into two blazing flames. I have a feeling they’re looking straight back at me.","translation":"浓密的黑烟在暗影周围翻涌，遮住了它的模样。唯独那双眼睛清晰可见。我凝视着两团熊熊燃烧的火焰，只觉得它们也在直勾勾地盯着我。"}
+{"source":"{i}The creature closes the distance between us with wicked momentum. It grabs me, its phantom claws digging into my skin. I wince, not ready for the pain.{/i}","translation":"{i}那生物以骇人的速度朝我扑来。它一把抓住我，虚幻的利爪深深嵌进皮肉。猝不及防的疼痛让我皱起了脸。{/i}"}
+{"source":"Tch. You’re soft. Weak. Pathetic. I’ve ground tougher things beneath my feet.","translation":"啧。软绵绵的。弱得可怜。老子脚底下碾碎过的东西都比你硬气。"}
+{"source":"Fucking terrified, are you? Is there a spine under all that trembling flesh? Should we rip you open and find out?","translation":"吓得要死了吧？这身抖个不停的肉底下，到底有没有根脊梁骨？撕开来瞧瞧怎么样？"}
+{"source":"{i}The smoke peels away, and I see a man. A pair of red-gold eyes staring down at me. A wicked grin. Fangs glistening.{/i}","translation":"{i}烟雾层层褪去，露出一个男人。一双赤金色的眼睛居高临下地盯着我。嘴角咧出一抹邪笑，獠牙闪着寒光。{/i}"}
+{"source":"{i}Two giant horns protrude from his forehead, one broken clean off. Veiny, crimson wings spread behind his back.{/i}","translation":"{i}他额前生着两只巨角，其中一只齐根断了。背后一对猩红的翅膀豁然张开，翼膜上血脉纵横。{/i}"}
+{"source":"{i}His jagged armor gleams, resembling obsidian. It seems half fused with his skin, grown rather than forged. It barely qualifies as clothing, leaving most of his torso and legs exposed.{/i}","translation":"{i}棱角狰狞的铠甲泛着黑曜石般的光泽，半是嵌进了皮肉里，像是从身上长出来的，倒不像是打出来的。说它是衣服都勉强，躯干和双腿几乎全露在外面。{/i}"}
+{"source":"{i}This is not a man. What I’m facing is a devil.{/i}","translation":"{i}这不是人类。我面对的是个恶魔。{/i}"}
+{"source":"{i}He licks his lips, as if I was a tasty morsel he’s about to devour. Eyes on his shoulder plates twitch open and shut, their jittery pupils pointed at me.{/i}","translation":"{i}他舔了舔嘴唇，仿佛我是块即将被他一口吞下的美味点心。肩甲上的眼睛一抽一抽地开合着，颤动的瞳孔全都对准了我。{/i}"}
+{"source":"{i}His smirk widens, and somehow I know. He can see everything. All the bad things I’ve done. Everything that’s ugly and twisted, coming to the surface.{/i}","translation":"{i}他嘴角的笑意更深了。不知怎的，我就是知道，他什么都看得见。我做过的坏事，心底那些丑陋扭曲的东西，全都浮了上来。{/i}"}
+{"source":"“Grey”. Your name’s as pitiful as its owner. Can’t even commit to a color.","translation":"“Grey”。人窝囊，名字也窝囊。连挑个颜色都不敢挑明白，非得来个不黑不白的灰。"}
+{"source":"Th-That’s not very nice–","translation":"你、你这话可不太友善——"}
+{"source":"Listen up, human. I am Horne, the Lord of Hell. And I’m tied to your miserable Trials like a crown to a corpse. At least try not to bore me.","translation":"听好了，人类。我是 Horne，地狱之主。现在我跟你这狗屁试炼绑在了一起，就像给死尸戴上了王冠。好歹卖点力气，别让我太无聊。"}
+{"source":"{i}He brings his face closer to mine, his piercing gaze pinning me in place. For a moment, I forget how to breathe.{/i}","translation":"{i}他把脸凑近了些，锐利的目光将我钉在原地。有那么一瞬间，我连怎么呼吸都忘了。{/i}"}
+{"source":"I’m your so-called “Guardian”. One of the two, but the only one that’s worth a damn.","translation":"我是你所谓的“守护者”。虽说一共有两个，真正顶用的也就我一个。"}
+{"source":"Do not mistake that for loyalty. I bow my head to no creature. If anyone’s serving anyone, it’s you on your knees, begging for my next command.","translation":"可别以为这就叫效忠。老子不向任何东西低头。真要论谁伺候谁，那也得是你跪在地上，求我再给你下一道命令。"}
+{"source":"So... Indulge yourself deep enough, sinful enough… and maybe… I’ll let you lick my boots once in a while. I might even step on you if you’re lucky.","translation":"所以嘛……只要你放纵得够彻底，罪孽够深重……说不定……我偶尔会赏你个舔靴子的机会。运气好的话，没准还会踩你两脚。"}
+{"source":"S-Step on me…","translation":"踩、踩我……"}
+{"source":"{i}I glance at his exposed legs before I can stop myself. My eyes drift to the hard lines of his arms and stomach. Scars just make them hotter.{/i}","translation":"{i}我一时没忍住，瞄了眼他裸露的双腿。视线又顺着他手臂和腹部硬朗的线条游移。那些伤疤让他更性感了。{/i}"}
+{"source":"{i}Stop staring, you idiot. His eyes are up there. Except the one on his…{/i}","translation":"{i}别看了，白痴。他的眼睛在上面。除了他……上面那只。{/i}"}
+{"source":"{i}He chuckles, and the sound makes my skin tingle.{/i}","translation":"{i}他低笑一声，听得我浑身发麻。{/i}"}
+{"source":"You’ve got a hell of a death wish, meat sack. Fuck, I could hardly bother to spit at you let alone touch you.","translation":"你他妈还真是活腻了，肉包。老子连往你身上吐口唾沫都嫌费劲，还碰你？"}
+{"source":"And even if I’m bored enough to dig into the trash pile… Do you really think you could survive the Lord of Hell? Can you handle me without splitting in half?","translation":"就算我真闲到要去翻垃圾堆……你还真以为自己受得了地狱之主？就凭你，扛得住我，能不裂成两半？"}
+{"source":"N-No, it’s not like that, I was just, uh, looking at your armor… It’s doing a lot with very little. Design-wise! Not... size-wise.","translation":"不、不是你想的那样，我只是，呃，在看你的铠甲……用料那么少，效果却那么惊人。我说的是设计！不是……尺寸。"}
+{"source":"Who do you think you’re talking to?! I’m built for war. You’re built to snap in a stiff breeze.","translation":"你当你在跟谁说话？！老子生来就是打仗的料。你呢，风大点就能把你吹成两截。"}
+{"source":"I don’t need protection. I am the threat.","translation":"我用不着防身。该防的是我。"}
+{"source":"Let me make one thing clear, human. If I wasn’t on the leash, you’d be finding out how fast you can crawl right about fucking now.","translation":"有件事你给我听清楚了，人类。要不是我还被拴着，你他妈现在就该知道自己能爬多快了。"}
+{"source":"{i}This dream is making me go crazy.{/i}","translation":"{i}这梦快把我逼疯了。{/i}"}
+{"source":"Supreme Being glances at Horne, and he pushes me away. He turns his back to us.","translation":"Supreme Being 瞥了 Horne 一眼，Horne 便一把推开我，转过身去背对着我们。"}
+{"source":"I feel a gentle breeze, akin to a whisper. It drifts from the sky.","translation":"一阵轻风从天而降，拂过我身边，轻柔得像一句耳语。"}
+{"source":"I tip my head towards the glow.","translation":"我抬头望向那团金光。"}
+{"source":"{i}I glance between the devil and angel beside me. It seems my brain went all out on the costumes for this dream. Too bad it forgot to give them better names.{/i}","translation":"{i}我看看身边的恶魔，又看看天使。看来我这脑子做起梦来，在服装上还真下了血本。可惜忘了给他们起两个像样的名字。{/i}"}
+{"source":"{i}Horne smirks at Haelo who returns his gaze steadily. The atmosphere seems tense. There’s something between them I don’t yet understand.{/i}","translation":"{i}Horne 冲 Haelo 挑衅地一笑，Haelo 坦然迎上他的目光。气氛有些紧张。他们俩之间，似乎有什么我还没弄明白的过节。{/i}"}
+{"source":"You will “protect him from temptation”? So you’ll make the Trials so abysmally boring, he’s gonna wish he was truly dead?","translation":"你要“护他远离诱惑”？也就是说，你打算把试炼搞得无聊透顶，好让他恨不得自己真死了算了？"}
+{"source":"Leave it to virtue to suck the thrill out of everything. One word from you, angel, and the adventure dies screaming.","translation":"论扫兴还得看你们这些满嘴美德的。天使，你只要一开口，再刺激的冒险也得惨叫着咽气。"}
+{"source":"You can have a wonderful adventure without “indulging yourself” and polluting your soul with sin.","translation":"即使不“放纵自己”，不让罪孽玷污灵魂，也一样能有一场精彩的冒险。"}
+{"source":"Besides, the Trials are much more than just an “adventure”, devil. And he’s wise enough to understand his eternal fate is at stake.","translation":"况且，恶魔，试炼的意义远不止一场“冒险”。他有足够的智慧，明白这关乎他永恒的归宿。"}
+{"source":"No one truly wishes for damnation in Hell.","translation":"没人会真心盼着自己下地狱，永世受罚。"}
+{"source":"Heaven’s just a cage with prettier walls.. Don’t you–","translation":"天堂也就是个笼子，墙刷得漂亮点罢了。你别——"}
+{"source":"Enough.","translation":"够了。"}
+{"source":"{i}The word slams into me with an endless, impossible weight. My chest tightens and my thoughts scatter, drowned in the stillness that follows.{/i}","translation":"{i}短短两个字，挟着难以想象的千钧之重向我砸来。我胸口一紧，思绪四散，淹没在随之而来的死寂里。{/i}"}
+{"source":"{i}Haelo lowers his head, his wings folding behind him. Horne’s claws twitch, his mouth still curled in defiance, but he doesn't speak.{/i}","translation":"{i}Haelo 低下头，双翼收拢在身后。Horne 的利爪抽动了一下，嘴角仍倔强地扬着，却没再出声。{/i}"}
+{"source":"You are the chosen Guardians of the Nexus Being, a soul with no known beginning or end.","translation":"你们受命守护交界之灵。此灵魂从何而来，又往何处去，皆无人知晓。"}
+{"source":"You shall walk beside him – not as saviors, not as judges, but as reflections of possibility. You will exist in the skin of life, though not limited by the needs of mortal flesh.","translation":"你们将伴他左右，无须救赎他，亦无权审判他。你们的存在，是为了让他看见不同的可能。你们将披上生者的皮囊，却不受凡胎肉身的需求所限。"}
+{"source":"You are not to move the pieces. You are not to tilt the scale. Your counsel may be offered, but no hand shall be laid, no path obstructed, no fate rewritten by Guardian touch.","translation":"不得挪动棋子，不得令天平倾斜。你们可以进言，却不得出手干预，不得阻人去路，更不得以守护者之手改写任何人的命运。"}
+{"source":"Each Trial will shape a part of the Nexus Being’s unknown afterlife. And each time, the judgment will conclude with the {font=gui/fonts/NewRocker-Regular.ttf}Nexus Ritual{/font}.","translation":"每一重试炼，都将决定交界之灵死后归宿的一部分。每一次审判，都将以{font=gui/fonts/NewRocker-Regular.ttf}交界仪式{/font}告终。"}
+{"source":"Nexus Ritual?","translation":"交界仪式？"}
+{"source":"A ceremony to preserve your temporary state of existence.","translation":"一种让你得以暂时维持现状的仪式。"}
+{"source":"Guardians. You will use your own {b}Essence{/b} to sustain the Nexus Being and keep him anchored in the Nexus State.","translation":"守护者，你们须以自身的{b}精气{/b}供养交界之灵，令他稳固于交界态。"}
+{"source":"What? Essence?","translation":"什么？精气？"}
+{"source":"{i}My eyes dart to Haelo and Horne. Neither one looks at me. Great. Am I a parasite that’ll be sucking their blood? Or at least that’s how he made it sound.{/i}","translation":"{i}我飞快地看了看 Haelo 和 Horne。谁也没看我。好嘛，敢情我是条得靠吸他们的血过活的寄生虫？反正听他那口气就是这么回事。{/i}"}
+{"source":"I accept this responsibility with gratitude.","translation":"我心怀感激，愿担此责。"}
+{"source":"Sounds more like a punishment than a mission.","translation":"听着不像任务，倒像是惩罚。"}
+{"source":"The Trials are not yours to govern, Guardians. But the consequences will affect your fate as well.","translation":"守护者，试炼不由你们主宰。但试炼的结果，也会影响你们的命运。"}
+{"source":"If your presence turns into interference, you will pay the price.","translation":"若陪伴变成了干涉，你们便要付出代价。"}
+{"source":"Of course. Grey’s choices must be his own. I will serve as I’m commanded.","translation":"当然。Grey 的选择必须由他自己来做。我一定谨遵吩咐。"}
+{"source":"Fine. I won’t touch a thing. Unless it tries to touch me first.","translation":"行。我什么都不碰。除非有东西先来碰我。"}
+{"source":"{i}I glance between Haelo and Horne. One bathed in light, the other shrouded in darkness. Both overwhelming in completely different ways.{/i}","translation":"{i}我看看 Haelo，又看看 Horne。一个沐浴在光明里，一个笼罩在黑暗中。明明截然相反，却都让我有点喘不过气来。{/i}"}
+{"source":"Before you depart, the {font=gui/fonts/NewRocker-Regular.ttf}Nexus Stone{/font} must be bestowed.","translation":"启程之前，尚须赐予你{font=gui/fonts/NewRocker-Regular.ttf}交界石{/font}。"}
+{"source":"Supreme Being raises his arm, and I see the strange stone gate again. But this time, my eyes are drawn to the keystone embedded in its arch.","translation":"Supreme Being 抬起手臂，那座奇异的石门再次映入眼帘。这一次，吸引我目光的是嵌在拱顶正中的那块石头。"}
+{"source":"Seven faded gems placed in a circle around a seven-sided stone, each pulsing faintly. The stone seems lifeless, dull and plain, but as I peer into it, I feel… at peace. I'm wrapped in a warm embrace. I'm… loved.","translation":"七颗黯淡的宝石围着一块七边形的石头排成一圈，每一颗都在微微搏动。石头本身死气沉沉，灰暗而平凡。可我凝望着它，心里却感到……一片安宁。仿佛有个温暖的怀抱拥住了我。有人……爱着我。"}
+{"source":"{i}The stone zaps away and appears in front of me. It makes my throat ache as it presses against it. In the corner of my eye, I see a dark, thin shape. It wraps around my neck, and for a moment, I can’t breathe.{/i}","translation":"{i}石头一闪，转眼便出现在我面前，抵得我喉咙生疼。余光里，我瞥见一道细长的黑影。它缠上我的脖子，有那么一瞬间，我完全喘不过气来。{/i}"}
+{"source":"Wh-What?!","translation":"什、什么？！"}
+{"source":"What’s happening?!","translation":"这是怎么回事？！"}
+{"source":"Resistance is futile, little aberration. Accept the Mark of your Trials.","translation":"挣扎无济于事，小小的异数啊。接受属于你的试炼之印吧。"}
+{"source":"{i}The band around my neck loosens but stays in place. The stone lies cold and rigid against my throat. It doesn’t move an inch when I touch it. It seems fused with my skin.{/i}","translation":"{i}缠在脖子上的带子松了些，却没有脱落。那块石头冷硬地贴着我的喉咙。我伸手拨了拨，它纹丝不动，像是已经和皮肤长在了一起。{/i}"}
+{"source":"Wh-What is it? Why can’t I take it off?","translation":"这、这是什么？为什么摘不下来？"}
+{"source":"This is the {font=gui/fonts/NewRocker-Regular.ttf}Mark of the Trials{/font}. It shall not be unbound until the final threshold has been crossed.","translation":"此乃{font=gui/fonts/NewRocker-Regular.ttf}试炼之印{/font}。唯有跨过最后一道门槛，方可解开。"}
+{"source":"Why does it feel so… real…?","translation":"怎么感觉这么……真实……？"}
+{"source":"I thought this was a dream?","translation":"我不是在做梦吗？"}
+{"source":"{i}Silence. Haelo and Horne stare at me. The Supreme Being’s expression doesn’t change at all.{/i}","translation":"{i}一片沉默。Haelo 和 Horne 都盯着我。Supreme Being 的表情倒是丝毫没变。{/i}"}
+{"source":"A dream?","translation":"做梦？"}
+{"source":"You really think you imagined me? Your human brain doesn’t have the capacity to do that.","translation":"你真以为我是你想象出来的？就凭人类那点脑容量，可想不出我来。"}
+{"source":"I’m sorry… I wish I could tell you it was just a dream, and stay with you so it becomes a happy memory when you wake up.","translation":"对不起……我也希望能告诉你，这只是一场梦。然后一直陪着你，好让你醒来时，能留下一段美好的回忆。"}
+{"source":"Uh… Well, it’s kinda hard to believe. This place, and your outfits, I mean, not that anything’s wrong with them… but…","translation":"呃……这事儿确实有点难以置信嘛。这地方，还有你们穿的衣服，我是说，衣服也没什么不好……可是……"}
+{"source":"But I just can’t believe that… that I’m… d-dead…","translation":"可我就是不敢相信……我已经……死、死了……"}
+{"source":"Believing you're trapped in a dream or illusion is a sign of spiritual resistance. Your disbelief is holding you back.","translation":"认定自己受困于梦境或幻象，乃是灵魂抗拒的征兆。你心中的疑虑正令你止步不前。"}
+{"source":"But I don’t understand… It just doesn’t feel real, I mean, it feels real, it does, but my brain… I just can’t accept it. I can’t.","translation":"可我不明白……这一切感觉太不真实了。呃，我是说，感觉很真实，真的，可我脑子里……我就是接受不了。真的不行。"}
+{"source":"I’m not doing it to make you angry, I swear. Please don’t, uh… smite me.","translation":"我发誓，我没想惹你生气。求你别，呃……一道雷劈死我。"}
+{"source":"I do not smite.","translation":"吾不降雷罚。"}
+{"source":"I am witness, voice, instrument.","translation":"吾是见证者，是传声者，亦是执行者。"}
+{"source":"Purgatory is the place of judgement, governed by a mechanism of its own. It watches, measures, and decides. And when the threads of fate are bound and sealed, I carry out what must be done. I am but a gatekeeper.","translation":"炼狱乃审判之地，自有一套运转的法则。它观察，权衡，裁决。待命运之线结成定局，我便执行应行之事。我不过是个守门人。"}
+{"source":"Should Purgatory declare a soul irredeemable through disobedience or disruption, removal is not punishment. It is resolution.","translation":"若有灵魂因忤逆或扰乱秩序，被炼狱判定为无可救赎，抹去它便是了结此事，并非施以惩罚。"}
+{"source":"Guardians. Let your actions show your obedience to the order that governs you. Prove that the Nexus Being’s life has come to an end.","translation":"守护者，以行动表明你们服从此间的秩序。向交界之灵证明，他的生命已然终结。"}
+{"source":"{i}Haelo and Horne turn to me. I hold my breath.{/i}","translation":"{i}Haelo 和 Horne 转向我。我屏住呼吸。{/i}"}
+{"source":"You better not cry, human. You’re pathetic enough as it is.","translation":"最好别哭啊，人类。你已经够可怜了。"}
+{"source":"Don’t hold back your tears if it all becomes too much. But we’re going to do it gently… and with compassion.","translation":"要是实在受不了，就别忍着眼泪。我们会尽量温柔些……也会顾及你的感受。"}
+{"source":"He’s fucking dead. Comforting words won’t change anything.","translation":"他都他妈死了。说几句好听的又能改变什么？"}
+{"source":"We’re his Guardians. We’re all he has now, and it’s our duty to take care of him until he completes the Trials.","translation":"我们是他的守护者。现在他能依靠的只有我们了。在他完成试炼之前，我们有责任照顾好他。"}
+{"source":"And how are you gonna do that, angel? Wrap him in your wings so nothing bad ever happens to him?","translation":"那你打算怎么照顾他，天使？拿翅膀把他裹起来，好让他这辈子都碰不上糟心事？"}
+{"source":"I’d do it if I could. It’s better than pushing him over the edge and laughing as he falls.","translation":"要是可以，我真愿意这么做。总好过把他推下悬崖，再看着他往下掉，笑个不停。"}
+{"source":"Let him fall. It’s not like he’ll die a second time.","translation":"摔就摔呗。反正他又死不了第二回。"}
+{"source":"This is a serious matter, devil.","translation":"恶魔，这事可开不得玩笑。"}
+{"source":"{i}They stare at each other. Then, they look at me again.{/i}","translation":"{i}他们瞪着彼此。然后又一齐看向我。{/i}"}
+{"source":"Grey… Can you tell me something about yourself? Besides your name?","translation":"Grey……能跟我说说你自己的事吗？除了名字以外的事。"}
+{"source":"Sure. I, uh… I’m from… no, let me try again, I’m interested in…","translation":"当然。我，呃……我来自……不对，让我重新来。我喜欢……"}
+{"source":"{i}Guys. I know I like guys. But that’s about it.{/i}","translation":"{i}男人。我知道自己喜欢男人。可我知道的也就这么多了。{/i}"}
+{"source":"I… I can’t remember anything.","translation":"我……我什么都想不起来了。"}
+{"source":"Yeah, no shit. That’s because you’ve lost your memories. And no one knows how you’ve met your sorry end.","translation":"对啊，废话。因为你失忆了。而且谁也不知道你是怎么倒霉送了命的。"}
+{"source":"You’re the Nexus Being. Purgatory can’t judge your soul because your life’s record has been… lost, somehow.","translation":"你是交界之灵。炼狱无法审判你的灵魂，因为你生前的记录……不知怎么遗失了。"}
+{"source":"And in case your feeble, pea-sized brain still doesn’t get it, you’re dead.","translation":"要是你那颗豌豆大的破脑子还没转过弯来，我再说一遍。你死了。"}
+{"source":"But…","translation":"可是……"}
+{"source":"{i}It’s possible not to remember things in a dream... right?{/i}","translation":"{i}做梦的时候也会想不起事情来……对吧？{/i}"}
+{"source":"Gaze at Haelo.","translation":"凝望 Haelo。"}
+{"source":"Glance at Horne.","translation":"瞥向 Horne。"}
+{"source":"{i}Haelo extends his hand to me again, and I take it. He gives mine a little squeeze.{/i}","translation":"{i}Haelo 再次向我伸出手，我握住了。他轻轻捏了捏我的手。{/i}"}
+{"source":"We’ll do it gently, okay?","translation":"我们慢慢来，好吗？"}
+{"source":"{i}Haelo presses my palm against his chest.{/i}","translation":"{i}Haelo 把我的手掌按在他胸口。{/i}"}
+{"source":"Do you feel that?","translation":"感觉到了吗？"}
+{"source":"N-No, I don’t feel anything. Your heart… it’s not beating.","translation":"没、没有。我什么也没感觉到。你的心脏……没在跳。"}
+{"source":"That’s because I don’t need it.","translation":"因为我用不着它。"}
+{"source":"Y-You don’t need… a heart?","translation":"你、你不需要……心脏？"}
+{"source":"I apologize! I didn’t mean to make you sad.","translation":"对不起！我没想让你难过的。"}
+{"source":"I don’t need a heart the way humans do. My purpose was never to carry blood. It was to carry light.","translation":"我不像人类那样需要心脏。我生来就不是为了输送血液的。我所承载的，是光。"}
+{"source":"But that doesn’t mean I can’t experience emotions.","translation":"可这不代表我就没有感情。"}
+{"source":"May I feel your heart?","translation":"能让我也听听你的心跳吗？"}
+{"source":"Y-Yeah…","translation":"好、好啊……"}
+{"source":"{i}Haelo gently places our hands on my chest. He gives me a small, bittersweet smile.{/i}","translation":"{i}Haelo 轻轻把我们交握的手放在我胸口。他朝我浅浅一笑，笑里带着一丝苦涩。{/i}"}
+{"source":"You don’t need it anymore either. I wish there was a kinder way to say this… Grey, your body is dead. All that’s left is your soul.","translation":"现在，你也用不着它了。真希望我能说得再委婉些……Grey，你的身体已经死了。如今留下的，只有你的灵魂。"}
+{"source":"{i}I close my eyes and focus inward. But the familiar sensation inside my chest is… gone.{/i}","translation":"{i}我闭上眼，把全部注意力都集中在身体里。可胸膛里那熟悉的律动……消失了。{/i}"}
+{"source":"Oh, for fuck’s sake, we don’t have all day.","translation":"操，咱们可没空一直陪你耗。"}
+{"source":"{i}Horne grabs my shoulders and pulls me closer to him.{/i}","translation":"{i}Horne 抓住我的双肩，一把将我拽到他跟前。{/i}"}
+{"source":"There’s nothing a little inferno won’t fix.","translation":"放把地狱之火，什么都解决了。"}
+{"source":"{i}His eyes ignite, tiny sparks of fire dancing in his pupils. His face and shoulders burst into flames.{/i}","translation":"{i}他眼中燃起火光，细小的火星在瞳孔里跳跃。紧接着，他的脸和双肩都腾起了火焰。{/i}"}
+{"source":"W-Wait–","translation":"等、等等——"}
+{"source":"Don’t fight it. Just be grateful later.","translation":"别反抗。待会儿记得谢我就行。"}
+{"source":"{i}I try to break free, but he’s too strong. Fire swirls around his arms and reaches me. I scream as it envelops my body.{/i}","translation":"{i}我拼命想挣脱，可他的力气太大了。火焰缠着他的手臂朝我卷来。烈火吞没全身的那一刻，我尖叫起来。{/i}"}
+{"source":"AHH!","translation":"啊！！"}
+{"source":"Don’t be a spineless little worm.","translation":"别跟条没骨头的虫子似的。"}
+{"source":"You’re burning me!","translation":"你在烧我！"}
+{"source":"Am I?","translation":"是吗？"}
+{"source":"{i}I blink. I’m still on fire but it doesn’t seem to do anything. I was expecting pain, but there’s nothing.{/i}","translation":"{i}我眨了眨眼。身上还在着火，可我好像一点事也没有。我以为会很疼，结果什么感觉都没有。{/i}"}
+{"source":"Wh-What? Why…","translation":"怎、怎么回事？为什么……"}
+{"source":"Can’t burn a soul. And even if I knew how to do it, it’s not like you’d feel any pain. ","translation":"灵魂是烧不着的。就算我知道怎么烧，你也不会觉得疼。"}
+{"source":"You don’t feel shit. You’re already dead.","translation":"你他妈什么都感觉不到。你早就死了。"}
+{"source":"See that, angel? Problem solved. All it needed was some good old brutality.","translation":"瞧见没，天使？问题解决了。还得靠老办法，上点暴力就行。"}
+{"source":"It’s nowhere near solved, devil. Stop scaring him.","translation":"离解决还差得远呢，恶魔。别再吓他了。"}
+{"source":"{i}Haelo flaps his wings, and the flames go out.{/i}","translation":"{i}Haelo 扇了扇翅膀，火熄灭了。{/i}"}
+{"source":"{i}Their touch seems to linger but does it really? I stare at my body, and yet, it doesn’t seem to belong to me anymore.{/i}","translation":"{i}他们碰过的地方，似乎还留着一丝触感。可真的有吗？我低头盯着自己的身体看，却觉得它好像已经不属于我了。{/i}"}
+{"source":"But I’ve felt things… my hand was sweating when Haelo took it, and it hurt when Horne grabbed me before…","translation":"可我明明有感觉啊……Haelo 握住我的手时，我手心都出汗了。之前 Horne 抓住我的时候，我也觉得疼……"}
+{"source":"Souls in Purgatory retain echoes of their sensations. It helps them relive their memories and truly regret their sins. But their bodies are…","translation":"身处炼狱的灵魂，还保留着生前种种感受的余韵。这样他们才能重温记忆，打心底里忏悔自己的罪过。可他们的身体已经……"}
+{"source":"As dead as it gets. And it doesn’t matter if you spent your whole life kneeling and doing virtue’s bidding. You’ll still turn to ash.","translation":"死得不能再死了。就算你一辈子都跪着，任凭那套美德差遣，到头来还不是得化成灰。"}
+{"source":"I’d rather be forgotten doing good than remembered for what I destroyed.","translation":"我宁愿行善而被人遗忘，也不愿因为毁掉了什么而被人铭记。"}
+{"source":"So you’d rather fade into nothing? Great. You and the Nexus deadweight can hold hands on the way out.","translation":"所以你宁可消失得无影无踪？好极了。正好跟这交界拖油瓶手牵手，一块儿滚蛋。"}
+{"source":"But you both can touch me! If I were just a soul, wouldn’t your hand go right through me?","translation":"可你们俩都能碰到我啊！要是我只剩个灵魂，你们的手不就该直接穿过去吗？"}
+{"source":"Are you really that celestially stupid? You’re talking to a devil. Not a fucking badly-stitched skin puppet.","translation":"你这蠢劲儿还真他妈能上天啊？跟你说话的是个恶魔，可不是什么拿人皮胡乱缝起来的破布偶。"}
+{"source":"What he means is that we’re not fully corporeal either. We can interact with souls.","translation":"他的意思是，我们也并非完全的血肉之躯，所以能触碰灵魂。"}
+{"source":"But… I just can’t believe it.","translation":"可是……我还是没法相信。"}
+{"source":"{i}Supreme Being gazes steadily at the Guardians, and they avert their eyes.{/i}","translation":"{i}Supreme Being 定定地注视着两位守护者。他们都移开了目光。{/i}"}
+{"source":"Guardians. You have failed to prove the reality of the Nexus Being’s circumstances. Therefore it falls upon me…","translation":"守护者，你们未能向交界之灵证实他的处境。既然如此，便由我来……"}
+{"source":"Little aberration. The veil has lifted. You must now face the truth. Your former existence has concluded.","translation":"小小的异数啊。帷幕已揭，你须直面真相。你从前的生命已然终结。"}
+{"source":"N-No, I…","translation":"不、不，我……"}
+{"source":"Then I shall have you witness the undeniable revelation.","translation":"那便让你亲眼见证无可辩驳的真相。"}
+{"source":"Supreme Being raises his arm again, and Purgatory blinks out like a candle.","translation":"Supreme Being 再次抬起手臂，炼狱像一簇烛火，倏地熄灭了。"}
+{"source":"I’m standing in a different forest now. Dark. Cold. Familiar.","translation":"我站在另一片森林里。阴暗。寒冷。熟悉。"}
+{"source":"I walk, not knowing where I’m going. But every step brings back something. A feeling. An echo of a memory that stays buried no matter how hard I try to remember.","translation":"我迈步向前，不知道自己要去哪儿。可每走一步，就有什么东西回到我心里。一种感觉。一段记忆的回响。无论我怎么拼命回想，那段记忆依然深埋不露。"}
+{"source":"My foot catches on a stray root, and I stumble. Panic shoots through my body, but I don’t understand why.","translation":"一截横生的树根绊得我一个踉跄。恐慌霎时蹿遍全身，我却不知道自己在怕什么。"}
+{"source":"I freeze as I see something ahead, lying in the grass.","translation":"我僵在原地。前面的草丛里，躺着什么东西。"}
+{"source":"A hand, palm-up. The fingers curled slightly, as if reaching for something they never found.","translation":"一只手，掌心朝上。手指微微蜷着，仿佛想抓住什么，却到最后也没抓着。"}
+{"source":"The earth beneath it is green and pulsing with life, but the hand… the hand does not belong there.","translation":"手下的土地一片青翠，生机勃勃。可那只手……那只手不该在那里。"}
+{"source":"The skin is withered, colorless, but not from decay. It’s dried out in places, resembling old parchment. In others, it shines faintly, as if the flesh has turned to brittle glass just beneath the surface.","translation":"皮肤干瘪，毫无血色，却不是因为腐烂。有些地方干得像陈旧的羊皮纸。另一些地方却隐隐泛着光，仿佛薄薄一层皮下的血肉已经变成了易碎的玻璃。"}
+{"source":"The ground won’t take it back.","translation":"大地不肯收回它。"}
+{"source":"Blades of grass grow up around the wrist but never touch it. Flowers that bloom too close bend away. Even the soil seems to recoil, unsure of what it’s been asked to carry.","translation":"草叶沿着手腕往上长，却始终不碰它。花要是开得太近，就会弯下茎来躲开。就连泥土似乎也在退缩，弄不清自己究竟托着个什么东西。"}
+{"source":"I take a step closer.","translation":"我走近了一步。"}
+{"source":"I stare at the knuckles. The wrist. The lines on the palm.","translation":"我盯着那一节节指骨。手腕。掌心的纹路。"}
+{"source":"No.","translation":"不。"}
+{"source":"I know that hand.","translation":"我认得那只手。"}
+{"source":"It’s my hand.","translation":"那是我的手。"}
+{"source":"No, no, no–","translation":"不，不，不——"}
+{"source":"My eyes dart to my body. Unmoving, broken in ways that don’t make sense.","translation":"我的视线猛地转向自己的身体。它一动不动，残破得令人难以理解。"}
+{"source":"Curved, notched, almost patterned. As if something twisted me, following its own strange, unnatural design.","translation":"一道道弯曲，一处处缺口，几乎排成了某种图案。仿佛有什么东西依照它那诡异而反常的构想，把我拧成了这副模样。"}
+{"source":"And then, for just a second, I glance at my face.","translation":"然后，有那么短短一秒，我瞥见了自己的脸。"}
+{"source":"A sensation shoots through me, and I remember the pain. Pain that went past nerves and blood and thought. A searing, shattering noise that left nothing behind.","translation":"一股感觉猛然贯穿全身。我记起了那种疼。那痛穿透神经，穿透血肉，连念头都穿透了。化作一声灼热刺耳的巨响，把一切震得粉碎，什么都没留下。"}
+{"source":"I feel a strange pressure, something inside me still echoing from that final strike.","translation":"我感到一股奇异的压力。最后那一击的余震，仍在我体内某处回荡。"}
+{"source":"Haelo said… The soul remembers. But then, Horne… he made it clear the body is…","translation":"Haelo 说过……灵魂还记得。可 Horne……他也说得很清楚，身体已经……"}
+{"source":"So it’s… it’s true.","translation":"原来……是真的。"}
+{"source":"I’m... truly dead.","translation":"我……真的死了。"}
+{"source":"{i}I stagger as the forest dissolves around me. Haelo reaches out to steady me. I let him. I hear Horne growl under his breath.{/i}","translation":"{i}周围的森林渐渐消散，我脚下一个踉跄。Haelo 伸手来扶，我任他扶着。耳边传来 Horne 压低的咆哮声。{/i}"}
+{"source":"I think I’m going to be sick.","translation":"我好像要吐了。"}
+{"source":"{i}My breaths come out in quick, shallow bursts. Except I know I’m not really breathing. My stomach twists like I might throw up, but I can’t. I’m not even built for that anymore.{/i}","translation":"{i}我急促地喘着气，每一口都又短又浅。可我知道自己其实根本没在呼吸。胃里一阵翻搅，像是要吐出来，却又吐不出。我连能让我呕吐的身体都没有了。{/i}"}
+{"source":"It’s all right. You’re safe here. Take your time.","translation":"没事了。这里很安全。慢慢来。"}
+{"source":"You needed to see it. This is as real as it gets.","translation":"你得亲眼看看。这回你总该知道有多真了。"}
+{"source":"But… how? I can’t remember… I can’t remember anything… even my life…","translation":"可……怎么会呢？我想不起来……什么都想不起来了……连自己以前是怎么过的都……"}
+{"source":"How did it happen? Why am I this… this Nexus Being? Why me?","translation":"到底发生了什么？我为什么成了这个……这个交界之灵？为什么是我？"}
+{"source":"Your questions are acknowledged. But the answer won’t change what has already begun.","translation":"你的疑问，我已知晓。但即便得到答案，已经开始的一切也不会改变。"}
+{"source":"{i}Supreme Being’s expression doesn’t change. I realize it never does.{/i}","translation":"{i}Supreme Being 的表情毫无变化。我这才意识到，他的表情从来就没变过。{/i}"}
+{"source":"You shall now embark on the Seven Trials.","translation":"现在，你该踏上七重试炼之路了。"}
+{"source":"{i}I stare at the Supreme Being’s face.{/i}","translation":"{i}我直直地看着 Supreme Being 的脸。{/i}"}
+{"source":"{i}I see it now. The way his voice never shifts. His eyes never soften. There’s no comfort in him. No empathy. Just…{/i}","translation":"{i}这下我看清了。他的声调从无起伏，眼神也从未柔和过一分。在他身上找不到一丝安慰，一点同情。只有……{/i}"}
+{"source":"{i}Emptiness.{/i}","translation":"{i}空洞。{/i}"}
+{"source":"{i}No matter what I say or do, he’s not going to help me. He doesn’t care about me. He just wants me gone.{/i}","translation":"{i}不管我说什么、做什么，他都不会帮我。他根本不在乎我。他只想让我赶紧消失。{/i}"}
+{"source":"Guardians, escort the Nexus Being to the mortal plane.","translation":"守护者，护送交界之灵前往凡世。"}
+{"source":"You are already familiar with the passage for it has felt your defiance. Yet still you return to it, as a tree reaches for the woodcutter’s blade.","translation":"这条通道，你们已很熟悉。它曾亲历你们的忤逆。如今你们却仍要重返此地，犹如树木主动迎向樵夫的斧刃。"}
+{"source":"Whatever awaits, your devotion to the Seven Trials must remain absolute. Stand firm, even when echoes of past mistakes follow close behind.","translation":"无论前方有何等际遇，你们都须全心侍奉七重试炼。纵使昔日过错的回声紧随身后，也不可动摇。"}
+{"source":"Of course. I will fulfil my purpose with utmost sincerity.","translation":"当然。我必以至诚之心履行使命。"}
+{"source":"Of course, O Glorious Voice of Vague Instructions. Your will is my leash.","translation":"那当然，伟大的含糊其词之声啊。您的意志就是拴我的狗绳。"}
+{"source":"And you, little aberration…","translation":"至于你，小小的异数啊……"}
+{"source":"The stakes you see are but a glimpse of the truth behind the veil. When we meet again, may your choices speak clearly in the silence of judgment.","translation":"你眼前所见的利害，不过是帷幕背后真相的一角。待我们再度相见，愿你的每一次抉择，都能在审判的寂静中替你发出清晰的声音。"}
+{"source":"{i}And then, in a puff of fading mist, he’s gone.{/i}","translation":"{i}他化作一缕薄雾，转眼便消失了。{/i}"}
+{"source":"{i}We start forward, the trees shimmering softly around us.{/i}","translation":"{i}我们动身往前走，四周的树木闪烁着柔光。{/i}"}
+{"source":"Are you all right?","translation":"你还好吗？"}
+{"source":"Heh. Does he look all right? Void Face just showed him his fucking corpse.","translation":"呵。他看起来像是还好吗？那张死人脸刚让他亲眼看了自己的尸体，操。"}
+{"source":"That was brutal. Too bad I didn’t think of that.","translation":"真够狠的。可惜我怎么就没想到呢。"}
+{"source":"I’m sorry you had to experience it. It seems the Supreme Being thought it was… necessary. To show you the truth.","translation":"对不起，让你经历了这种事。看来 Supreme Being 觉得，为了让你看清真相……非这么做不可。"}
+{"source":"But I wish he’d chosen… a gentler revelation.","translation":"可我真希望他能选个……温和些的方式。"}
+{"source":"Yeah. M-Me too…","translation":"嗯。我、我也是……"}
+{"source":"Heh. You looked like a demon-infested ragdoll that dropped to the ground mid-exorcism.","translation":"嘿。你那样子活像个被一窝恶鬼附了身的布娃娃，驱魔驱到一半，啪叽一下摔在地上。"}
+{"source":"You’re making fun of my… death pose?","translation":"你是在嘲笑我的……死相？"}
+{"source":"Hey, most people just die, rotting away in the dirt, worms crawling through their guts. At least you did yours with style.","translation":"嘿，大多数人死了也就死了，往土里一烂，任虫子在肚肠里钻来钻去。你好歹还死出了点风格。"}
+{"source":"Could we give him a moment? This isn’t just something he saw. It’s something he felt. Again.","translation":"能让他缓一缓吗？他不只是亲眼看到了那一幕。他还亲身感受了一遍。又一次。"}
+{"source":"I guess humor doesn’t reach past the clouds, huh?","translation":"怎么，幽默感这东西穿不过云层啊？"}
+{"source":"Everything’s going to get better, I promise. Soon, you’ll see Earth again. Clouds in the sky, gentle breeze brushing your cheek, the hum of life all around you…","translation":"一切都会好起来的，我保证。很快，你就能再次见到人间了。天上的云，轻拂脸颊的微风，还有四周生生不息的喧响……"}
+{"source":"I know the sky is blue.","translation":"我知道天是蓝的。"}
+{"source":"And the fire’s hot. We have pits in Hell, but this is truly the rock bottom, human.","translation":"火还是烫的呢。人类，地狱里那么多深坑，也没见哪个比你这话的水平还低。"}
+{"source":"Does everything you say have to feel like a punch?","translation":"你就非得每句话都像往人身上揍一拳吗？"}
+{"source":"I guess it’s better to be as soft and aimless as a feather.","translation":"那看来还是学羽毛好，又软又没个方向。"}
+{"source":"No, what I meant is… I don’t even remember what I had for breakfast. But I know things about Earth. For example, the sky’s blue. Pizza exists. And I’m pretty sure raccoons are both cute and deadly.","translation":"不是，我的意思是……我连早饭吃了什么都不记得。可人间的事我还知道不少。比如，天是蓝的。世上有披萨。还有，我很确定浣熊这种东西既可爱又要命。"}
+{"source":"{i}I also seem to be into men and very horny for some reason.{/i}","translation":"{i}我好像还喜欢男人，而且不知道为什么，满脑子都是那档子事。{/i}"}
+{"source":"How do I know all this if I lost my memories?","translation":"我要是失忆了，怎么还知道这些？"}
+{"source":"What the hell? So your soul got wiped clean, except for dumb Earth trivia?","translation":"搞什么鬼？你的灵魂都给洗得一干二净了，偏偏留下这么些无聊的人间冷知识？"}
+{"source":"Hmm… It seems that things universal to the human experience stayed with you. But memories about yourself and your life are… gone.","translation":"唔……看来，人类共有的生活常识都留了下来。可关于你自己、关于你这一生的记忆却……消失了。"}
+{"source":"So, I lost my life story but kept the loading screen tips. Great…","translation":"所以，我把自己的人生剧情弄丢了，就剩加载界面那几条小提示。真棒……"}
+{"source":"Hey, maybe it’s for the best. Maybe your life was so miserable you wouldn’t want to go back to it anyway?","translation":"嘿，说不定还是好事呢。没准你以前过得太惨，压根儿就不想回去呢？"}
+{"source":"Or maybe the important things, the ones that truly define you, aren’t lost. Just… waiting to be found again.","translation":"也许那些重要的东西，那些真正决定了你是谁的东西，并没有丢。它们只是……等着你重新找到它们。"}
+{"source":"Yeah. And the world is made of dreams and fucking rainbows.","translation":"对对对。全世界都是用美梦和他妈的彩虹做成的。"}
+{"source":"It might as well be. And I’m looking forward to finding out.","translation":"没准真是呢。我很期待能亲眼去看看。"}
+{"source":"And I’m looking forward to, oh, I don’t know, maybe flying instead of walking? Getting the hell out of here? This place makes my skin crawl.","translation":"我也挺期待的，比如，呃，让我想想，咱能不能别走了，用飞的？赶紧滚出这鬼地方？在这儿待得我浑身发毛。"}
+{"source":"You can fly if you wish so. I’ll stay here, where I’m needed.","translation":"你想飞就飞吧。我会留在这里，有人需要我。"}
+{"source":"So, uh, you probably can’t tell me more about why I’m this… Nexus Being?","translation":"所以，呃，关于我为什么成了这个……交界之灵，你们大概也说不出更多了吧？"}
+{"source":"I apologize, but we simply don’t know.","translation":"很抱歉，我们确实不知道。"}
+{"source":"Best guess? You broke something on the way in.","translation":"要我猜？你进来的时候把什么东西弄坏了。"}
+{"source":"And Supreme Being calls me “little aberration”…","translation":"而且 Supreme Being 还叫我“小小的异数”……"}
+{"source":"More like an error with legs.","translation":"我看是个长了两条腿的系统错误。"}
+{"source":"I’d rather say you’re… a beautiful, chaotic accident!","translation":"我更愿意说，你是……一场美丽又混乱的意外！"}
+{"source":"Thanks…","translation":"谢谢啊……"}
+{"source":"And you’re my… Guardians, right? What exactly do you two do?","translation":"那你们就是我的……守护者，对吧？你们俩具体是做什么的？"}
+{"source":"We’re your Guides. Companions. Confidants.","translation":"我们是你的向导、旅伴，也是你能倾诉心事的知己。"}
+{"source":"Guards. Babysitters. Dramatic Foils. Pick one.","translation":"保镖。保姆。专门给你当陪衬的配角。挑一个吧。"}
+{"source":"We can advise. We can walk beside you. But we cannot force you to act.","translation":"我们可以为你出谋划策，可以陪你一路同行。唯独不能强迫你做任何事。"}
+{"source":"We can make what’s left of your life a hell of a lot more fun though. At least I can.","translation":"不过嘛，你剩下的那点日子，我们能让你过得有意思多了。至少我能。"}
+{"source":"And… the Nexus Ritual? Supreme Being said you’ll give me your {b}Essence…{/b} But won’t it hurt you?","translation":"还有……交界仪式呢？Supreme Being 说你们要给我你们的{b}精气……{/b}可这样不会伤到你们吗？"}
+{"source":"Please don’t worry. It’s our duty to help you.","translation":"请别担心。帮助你是我们的职责。"}
+{"source":"But…what will happen if I fail the Trials? Do you think he’ll change his mind and… smite me?","translation":"可是……要是我没通过试炼，会怎么样？你们觉得他会不会改变主意……一道雷劈了我？"}
+{"source":"Oh, no! Supreme Being might seem… strict at times, but He is a gracious, forgiving, benevolent–","translation":"噢，不会的！Supreme Being 有时看起来或许……严厉了些，可祂宽厚、仁慈，愿意原谅——"}
+{"source":"Don’t know. He looked like he was in a smiting mood.","translation":"难说。我看他刚才那样子，倒是挺想劈个人的。"}
+{"source":"{i}I see a portal. It gleams, a circle of fractured reality shimmering at the edge of the clearing.{/i}","translation":"{i}我看见了一道传送门。林间空地的边缘，现实仿佛裂开了一个圆形的缺口，闪烁着粼粼的光。{/i}"}
+{"source":"Woah…","translation":"哇……"}
+{"source":"So, do we just… walk inside, and it’ll take us to my world?","translation":"所以我们只要……走进去，它就会把我们送回我的世界？"}
+{"source":"Sure. Unless it throws a fit about the Big Bad tagging along.","translation":"对啊。除非它发现有个大反派跟着，闹起脾气来。"}
+{"source":"Then again, maybe it doesn’t mind a little chaos. Maybe what it doesn’t appreciate are stuck-up, self-righteous do-gooders who strangle all things fun and call it “order”.","translation":"话又说回来，说不定它根本不介意添点乱子。没准它讨厌的是那些自命清高、自以为是的老好人，掐死了世上一切乐趣，还美其名曰“秩序”。"}
+{"source":"Chaos destroys those who can’t defend themselves. Rules exist to protect them.","translation":"混乱会毁掉那些无力自保的人。规矩就是为了保护他们才存在的。"}
+{"source":"If it were Heaven’s decision, the human realm would be shielded from anyone who wishes to harm it.","translation":"要是由天堂做主，凡是想加害人间的，谁也休想靠近那里。"}
+{"source":"Good thing it’s not up to you guys then, eh?","translation":"那还好轮不到你们做主，是吧？"}
+{"source":"Um…","translation":"那个……"}
+{"source":"What?","translation":"干吗？"}
+{"source":"Is something wrong?","translation":"怎么了？"}
+{"source":"N-No, I just, uh…","translation":"没、没什么，我只是，呃……"}
+{"source":"{i}I’ve just discovered something about myself. I hate it when people fight. But I don’t know how to stop it.{/i}","translation":"{i}我刚刚又发现了自己的一件事。我讨厌别人吵架。可我不知道该怎么劝。{/i}"}
+{"source":"{i}I look at the portal again. The big, swirling unknown.{/i}","translation":"{i}我又望向传送门。眼前那一大团旋转不休的未知。{/i}"}
+{"source":"Reach for Haelo.","translation":"向 Haelo 伸出手。"}
+{"source":"Grab onto Horne.","translation":"一把抓住 Horne。"}
+{"source":"{i}Haelo smiles at me. Horne narrows his eyes at us, then turns away.{/i}","translation":"{i}Haelo 朝我微笑。Horne 眯起眼打量了我们一会儿，随后转过身去。{/i}"}
+{"source":"Try not to get lost on the way, human.","translation":"路上可别走丢了，人类。"}
+{"source":"{i}Horne steps into the portal. It folds around him like smoke, and he’s gone.{/i}","translation":"{i}Horne 迈进传送门。门像烟雾般将他裹住，转眼间，他就消失了。{/i}"}
+{"source":"Do you… know each other?","translation":"你们……以前就认识吗？"}
+{"source":"Yes… But that’s… not something I wish to revisit. Not here. Not now.","translation":"是的……不过那段往事……我不想再提了。至少在这里，在这一刻，我不想。"}
+{"source":"{i}Haelo doesn’t look at me. His voice is steady, but there’s something beneath it. A stain that refuses to wash out.{/i}","translation":"{i}Haelo 没看我。他的声音很平稳，可底下还藏着什么。像一块怎么也洗不掉的污渍。{/i}"}
+{"source":"Okay…","translation":"好吧……"}
+{"source":"What matters is that I’m here. And I truly wish to help you, Grey. I promise that I will lead you towards Virtue if you only let me.","translation":"重要的是，现在我就在你身边。我是真心想帮你，Grey。我保证，只要你愿意，我一定会引领你走上美德之路。"}
+{"source":"Take a breath. It will feel strange at first, but you’ll adjust in no time. And I’ll be with you the whole way.","translation":"深吸一口气。起初会觉得有点奇怪，不过很快就能适应的。我会一直陪着你。"}
+{"source":"{i}He touches my back gently, guiding me forward.{/i}","translation":"{i}他轻轻扶着我的背，引我往前走。{/i}"}
+{"source":"{i}I step through.{/i}","translation":"{i}我一步跨了进去。{/i}"}
+{"source":"{i}Horne scowls at me. I might as well be a filthy rag stuck to his armor. Haelo gives me a concerned look.{/i}","translation":"{i}Horne 黑着脸瞪着我，那眼神，活像我是块黏在他铠甲上的脏抹布。Haelo 担心地看了我一眼。{/i}"}
+{"source":"There’s nothing to be scared of. Watch me. Step forward, like this.","translation":"没什么好怕的。看着我。就这样，往前迈一步。"}
+{"source":"{i}Haelo walks into the portal, vanishing with a shimmer.{/i}","translation":"{i}Haelo 走进传送门，光芒一闪，身影便消失了。{/i}"}
+{"source":"Leave it. You’ve got enough problems without grabbing mine.","translation":"别问了。你自己的麻烦还不够多吗？少来揽我的。"}
+{"source":"{i}He glares at me. He doesn’t say anything else, but it’s there, plain to see. A scar he doesn’t want touched.{/i}","translation":"{i}他瞪着我，没再多说一个字。可我看得清清楚楚。那里有一道他不愿让人碰的伤疤。{/i}"}
+{"source":"O-Okay…","translation":"好、好吧……"}
+{"source":"Just do what I say, and I’ll show you what real fun is. You’ll Sin hard enough to last a hundred mortal lifetimes.","translation":"乖乖听我的，我就让你见识见识什么才叫真乐子。包你一口气把凡人一百辈子的罪都犯个够。"}
+{"source":"After you, human.","translation":"你先请，人类。"}
+{"source":"{i}He pushes me forward with a savage smirk.{/i}","translation":"{i}他咧嘴露出一个凶狠的笑，一把将我推了进去。{/i}"}
+{"source":"Slowly, my senses come back.","translation":"我的感官一点点苏醒过来。"}
+{"source":"The swirling blue light envelops me but doesn’t hurt my eyes. The sound reverberates through my body. I feel my Guardian’s touch warming my skin.","translation":"飞旋的蓝光将我包围，却并不刺眼。声响在我体内回荡。我能感觉到守护者碰着我的地方，皮肤正微微发暖。"}
+{"source":"It’s almost as if I’m waking up from a dream…","translation":"我仿佛正从一场梦里醒来……"}

@@ -1,0 +1,159 @@
+{"source":"Mark of Trials","translation":"试炼之印"}
+{"source":"End Replay","translation":"结束回放"}
+{"source":"Start","translation":"开始游戏"}
+{"source":"History","translation":"历史记录"}
+{"source":"Save","translation":"存档"}
+{"source":"Load","translation":"读档"}
+{"source":"Preferences","translation":"偏好设置"}
+{"source":"Main Menu","translation":"主菜单"}
+{"source":"About","translation":"关于"}
+{"source":"Help","translation":"帮助"}
+{"source":"Quit","translation":"退出"}
+{"source":"Update Game","translation":"更新游戏"}
+{"source":"Return","translation":"返回"}
+{"source":"Version [config.version!t]\n","translation":"版本 [config.version!t]\n"}
+{"source":"Made with {a=https://www.renpy.org/}Ren'Py{/a} [renpy.version_only].\n\n[renpy.license!t]","translation":"使用 {a=https://www.renpy.org/}Ren'Py{/a} [renpy.version_only] 制作。\n\n[renpy.license!t]"}
+{"source":"Empty Slot","translation":"空存档位"}
+{"source":"Autosave","translation":"自动存档"}
+{"source":"Rename","translation":"重命名"}
+{"source":"Delete","translation":"删除"}
+{"source":"Auto save","translation":"自动存档"}
+{"source":"Are you sure you want to rename this save?","translation":"确定要重命名这个存档吗？"}
+{"source":"Yes","translation":"是"}
+{"source":"No","translation":"否"}
+{"source":"Text Speed","translation":"文字速度"}
+{"source":"Autoplay Speed","translation":"自动播放速度"}
+{"source":"Skip Unseen Text","translation":"跳过未读文本"}
+{"source":"Screen Mode","translation":"显示模式"}
+{"source":"Fullscreen","translation":"全屏"}
+{"source":"Window","translation":"窗口"}
+{"source":"Master Volume","translation":"主音量"}
+{"source":"Background Music","translation":"背景音乐"}
+{"source":"Sound Effects","translation":"音效"}
+{"source":"Voice","translation":"语音"}
+{"source":"Mute All","translation":"全部静音"}
+{"source":"Lovense Devices","translation":"Lovense 设备"}
+{"source":"Reset Default","translation":"恢复默认设置"}
+{"source":"Delete persistent data","translation":"删除持久化数据"}
+{"source":"Quit Game","translation":"退出游戏"}
+{"source":"Are you sure you want to delete your save and/or persistent data?","translation":"确定要删除所选的存档或持久化数据吗？"}
+{"source":"! this cannot be undone !","translation":"！此操作无法撤销！"}
+{"source":"The game needs to be restarted after the deletion is completed.","translation":"删除完成后需要重启游戏。"}
+{"source":"Delete Save Data","translation":"删除存档数据"}
+{"source":"Delete Persistent Data","translation":"删除持久化数据"}
+{"source":"Confirm & Restart","translation":"确认并重启"}
+{"source":"The dialogue history is empty.","translation":"暂无对话记录。"}
+{"source":"Keyboard","translation":"键盘"}
+{"source":"Mouse","translation":"鼠标"}
+{"source":"Gamepad","translation":"手柄"}
+{"source":"Enter","translation":"回车键"}
+{"source":"Advances dialogue and activates the interface.","translation":"推进对话，或激活选中的界面元素。"}
+{"source":"Space","translation":"空格键"}
+{"source":"Advances dialogue without selecting choices.","translation":"推进对话，不会选中选项。"}
+{"source":"Arrow Keys","translation":"方向键"}
+{"source":"Navigate the interface.","translation":"在界面中移动焦点。"}
+{"source":"Escape","translation":"Esc 键"}
+{"source":"Accesses the game menu.","translation":"打开游戏菜单。"}
+{"source":"Skips dialogue while held down.","translation":"按住时快进对话。"}
+{"source":"Toggles dialogue skipping.","translation":"开启或关闭对话快进。"}
+{"source":"Page Up","translation":"上翻页键"}
+{"source":"Rolls back to earlier dialogue.","translation":"回退到之前的对话。"}
+{"source":"Page Down","translation":"下翻页键"}
+{"source":"Rolls forward to later dialogue.","translation":"回退后向前浏览对话。"}
+{"source":"Hides the user interface.","translation":"隐藏游戏界面。"}
+{"source":"Takes a screenshot.","translation":"截取屏幕画面。"}
+{"source":"Toggles assistive {a=https://www.renpy.org/l/voicing}self-voicing{/a}.","translation":"开启或关闭{a=https://www.renpy.org/l/voicing}自动朗读{/a}辅助功能。"}
+{"source":"Opens the accessibility menu.","translation":"打开无障碍菜单。"}
+{"source":"Left Click","translation":"单击左键"}
+{"source":"Middle Click","translation":"单击中键"}
+{"source":"Right Click","translation":"单击右键"}
+{"source":"Mouse Wheel Up","translation":"向上滚动滚轮"}
+{"source":"Mouse Wheel Down","translation":"向下滚动滚轮"}
+{"source":"Right Trigger\nA/Bottom Button","translation":"右扳机键\nA 键（Bottom Button）"}
+{"source":"Left Trigger\nLeft Shoulder","translation":"左扳机键\n左肩键"}
+{"source":"Right Shoulder","translation":"右肩键"}
+{"source":"D-Pad, Sticks","translation":"十字键、摇杆"}
+{"source":"Start, Guide, B/Right Button","translation":"开始键、导航键、B 键（Right Button）"}
+{"source":"Y/Top Button","translation":"Y 键（Top Button）"}
+{"source":"Calibrate","translation":"校准"}
+{"source":"The Mark of the Trials consists of seven outer sections, one for each chapter, and a central piece. When you complete a chapter, its section updates based on your choices. Selecting a chapter shows information about its progress. The central piece will show if the majority of your choices lead to sin, virtue or are tied-up. Once all Seven Trials are complete, it becomes either Pearl or Obsidian, revealing your final alignment.","translation":"试炼之印由外围的七个区块和中央的核心组成。每个区块对应一章，通关后会根据你的选择发生变化。选中章节即可查看进度。核心会显示你的选择更偏向罪恶、美德，还是两者相当。完成全部七重试炼后，核心将化作珍珠或黑曜石，揭示你最终的倾向。"}
+{"source":"Clicking on a section will give more information about the corresponding trial or your overall alignment.","translation":"点击相应区块，可查看各项试炼的详情或你的整体倾向。"}
+{"source":"You are","translation":"你是"}
+{"source":"Your","translation":"你的"}
+{"source":"UNDETERMINED","translation":"尚未确定"}
+{"source":"In the","translation":"在"}
+{"source":"Thank you for playing the Demo!","translation":"感谢游玩试玩版！"}
+{"source":"Visit our website to pre-order and support the development of the full game or wishlist it on Steam!","translation":"欢迎前往官网预购，支持完整版的开发，或在 Steam 上将本作加入愿望单！"}
+{"source":"Follow us on Social Media!","translation":"在社交平台上关注我们！"}
+{"source":"Website","translation":"官网"}
+{"source":"Disclaimer","translation":"免责声明"}
+{"source":"\nThis game / visual novel is strictly for {b}{color=#818181}ADULT AUDIENCES ONLY (R-18){/color}{/b}.\nIt contains sexually explicit scenes, imagery and graphic language which may be considered offensive by some viewers {b}{color=#818181}(NSFW){/color}{/b}.{size=-10}\n{/size}All sexual activity portrayed in this game is consensual and all characters portrayed are {b}{color=#818181}18 YEARS OF AGE AND ABOVE{/color}{/b}.{size=-10}\n\n{/size}This game is a {b}{color=#818181}work of fiction{/color}{/b}. Names, characters, organizations, places, and events are all products of the author’s imagination and used in a fictitious manner. Any resemblance to the aforementioned subjects is purely coincidental.\n\nAll content and assets in this game, whether in part or whole, may not be used for any other purposes without the creator’s permission and may be subject to action under the {b}{color=#818181}End User License Agreement{/color}{/b}.\n\nBy clicking the 'I agree' button below, you agree that you (and the viewers/players of this software) are 18 years of age and/or above. ","translation":"\n本游戏（视觉小说）{b}{color=#818181}仅限成年人游玩（R-18）{/color}{/b}。\n游戏含有露骨的性描写、画面及直白的用语，可能引起部分观众不适，{b}{color=#818181}不宜在公共场合观看（NSFW）{/color}{/b}。{size=-10}\n{/size}本游戏中描绘的所有性行为均出于双方自愿，所有出场角色均{b}{color=#818181}年满 18 周岁{/color}{/b}。{size=-10}\n\n{/size}本游戏为{b}{color=#818181}虚构作品{/color}{/b}。名称、人物、组织、地点和事件均源于作者的想象，仅用于虚构情节。如有雷同，纯属巧合。\n\n未经创作者许可，不得将本游戏的全部或部分内容及素材用于任何其他用途。违者可能依据{b}{color=#818181}最终用户许可协议{/color}{/b}受到追究。\n\n点击下方的“我同意”按钮（I Agree Button），即表示你确认自己及本软件的观看者和玩家均已年满 18 周岁。"}
+{"source":"All Rights Reserved © Heartskip & BLits 2026","translation":"© 2026 Heartskip & BLits 版权所有"}
+{"source":"I Agree","translation":"我同意"}
+{"source":"Read","translation":"阅读"}
+{"source":"I Disagree","translation":"我不同意"}
+{"source":"Continue","translation":"继续"}
+{"source":"Cancel","translation":"取消"}
+{"source":"Chapter [ch] is coming soon. Please check our blog for the latest update.","translation":"第 [ch] 章即将推出。请前往我们的博客查看最新消息。"}
+{"source":"Fast-Forward","translation":"快进"}
+{"source":"Autoplay","translation":"自动播放"}
+{"source":"Hide Window","translation":"隐藏对话框"}
+{"source":"Settings","translation":"设置"}
+{"source":"Lore","translation":"世界观"}
+{"source":"Save/Load Game","translation":"存档／读档"}
+{"source":"Glossary","translation":"词条"}
+{"source":"Dialogue History","translation":"对话记录"}
+{"source":"New Game","translation":"新游戏"}
+{"source":"Gallery","translation":"画廊"}
+{"source":"Are you sure you want to reset all settings to default?","translation":"确定要将所有设置恢复为默认值吗？"}
+{"source":"Are you sure you want to reset to default?","translation":"确定要恢复默认设置吗？"}
+{"source":"Currently Walking","translation":"当前所走的"}
+{"source":"The path of","translation":"道路通往"}
+{"source":"Current Path is","translation":"当前道路"}
+{"source":"You walked the path of","translation":"你选择的道路通往"}
+{"source":"Your path is","translation":"你所走的道路"}
+{"source":"Undetermined","translation":"尚未确定"}
+{"source":"SIN","translation":"罪恶"}
+{"source":"VIRTUE","translation":"美德"}
+{"source":"First Trial","translation":"第一重试炼"}
+{"source":"Lust","translation":"色欲"}
+{"source":"Chastity","translation":"贞洁"}
+{"source":"Elie chose his job.","translation":"Elie 选择了工作。"}
+{"source":"Elie chose love.","translation":"Elie 选择了爱情。"}
+{"source":"What will Elie choose?","translation":"Elie 会如何选择？"}
+{"source":"Second Trial","translation":"第二重试炼"}
+{"source":"Gluttony","translation":"暴食"}
+{"source":"Temperance","translation":"节制"}
+{"source":"Gerrard stayed at his restaurant.","translation":"Gerrard 留在了餐厅。"}
+{"source":"Gerrard retired from his restaurant.","translation":"Gerrard 退出了餐厅的经营。"}
+{"source":"What will Gerrard choose?","translation":"Gerrard 会如何选择？"}
+{"source":"Third Trial","translation":"第三重试炼"}
+{"source":"Greed","translation":"贪婪"}
+{"source":"Charity","translation":"慷慨"}
+{"source":"Rishaan chose to complete the bucket list.","translation":"Rishaan 选择完成心愿清单。"}
+{"source":"Rishaan chose to help others.","translation":"Rishaan 选择帮助别人。"}
+{"source":"What will Rishaan choose?","translation":"Rishaan 会如何选择？"}
+{"source":"Fourth Trial","translation":"第四重试炼"}
+{"source":"Envy","translation":"嫉妒"}
+{"source":"Gratitude","translation":"感恩"}
+{"source":"Kayden chose a music career.","translation":"Kayden 选择走上音乐之路。"}
+{"source":"Kayden chose to stay with his mom.","translation":"Kayden 选择留在妈妈身边。"}
+{"source":"What will Kayden choose?","translation":"Kayden 会如何选择？"}
+{"source":"Fifth Trial","translation":"第五重试炼"}
+{"source":"Sloth","translation":"懒惰"}
+{"source":"Diligence","translation":"勤勉"}
+{"source":"Colin didn't get published and chose to slow down.","translation":"Colin 的作品未能出版，他选择放慢脚步。"}
+{"source":"Colin got published and chose to keep working hard.","translation":"Colin 的作品得以出版，他选择继续努力。"}
+{"source":"What will Colin choose?","translation":"Colin 会如何选择？"}
+{"source":"Sixth Trial","translation":"第六重试炼"}
+{"source":"Pride","translation":"傲慢"}
+{"source":"Humility","translation":"谦逊"}
+{"source":"Hue promised to change but didn't take any action.","translation":"Hue 答应要改变，却没有付诸行动。"}
+{"source":"Hue decided to take care of his family.","translation":"Hue 决心照顾家人。"}
+{"source":"What will Hue choose?","translation":"Hue 会如何选择？"}
+{"source":"Seventh Trial","translation":"第七重试炼"}
+{"source":"Wrath","translation":"暴怒"}
+{"source":"Patience","translation":"忍耐"}
+{"source":"Rhett chose to hold onto his anger.","translation":"Rhett 选择抓住心里的怒火不放。"}
+{"source":"Rhett chose to let go of his anger.","translation":"Rhett 选择放下心中的愤怒。"}
+{"source":"What will Rhett choose?","translation":"Rhett 会如何选择？"}
