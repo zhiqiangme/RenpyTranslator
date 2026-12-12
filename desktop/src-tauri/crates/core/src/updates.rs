@@ -37,8 +37,10 @@ pub struct UpdateProgress {
     pub message: String,
 }
 
+pub type VersionParts = (u64, u64, u64, u64);
+
 /// 解析 3 段或 4 段版本号，缺省修订号按 0 处理（26.9.11 == 26.9.11.0）。
-pub fn parse_version(value: &str) -> Option<(u64, u64, u64, u64)> {
+pub fn parse_version(value: &str) -> Option<VersionParts> {
     let parts: Vec<&str> = value.trim().split('.').collect();
     if parts.len() != 3 && parts.len() != 4 {
         return None;
@@ -94,7 +96,8 @@ pub async fn check_update(current_version: &str) -> CoreResult<ReleaseInfo> {
 
 /// 从 GitHub 发行列表中选出最高稳定版本，跳过预发布和草稿并检查必备附件。
 pub fn select_release(releases: &[Value], current_version: &str) -> ReleaseInfo {
-    let mut best: Option<((u64, u64, u64, u64), String, &serde_json::Map<String, Value>)> = None;
+    type ReleaseCandidate<'a> = (VersionParts, String, &'a serde_json::Map<String, Value>);
+    let mut best: Option<ReleaseCandidate<'_>> = None;
 
     for item in releases {
         let Some(obj) = item.as_object() else {
@@ -254,7 +257,7 @@ pub fn prune_updates(root: &Path) {
         managed.push((dir, created));
     }
 
-    managed.sort_by(|a, b| b.1.cmp(&a.1));
+    managed.sort_by_key(|(_, created)| std::cmp::Reverse(*created));
     let cutoff = SystemTime::now()
         .checked_sub(Duration::from_secs(24 * 60 * 60))
         .unwrap_or(SystemTime::UNIX_EPOCH);

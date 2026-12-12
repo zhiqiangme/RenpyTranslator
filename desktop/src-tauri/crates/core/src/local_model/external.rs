@@ -463,20 +463,21 @@ fn find_strata_engine_exe(root: &Path) -> Option<PathBuf> {
     }
     // 兼容桌面端组件目录（如 %LOCALAPPDATA%\Strata\components\<ver>\strata.exe）
     let components = root.join("components");
-    if components.is_dir() && no_links(&components).is_ok() {
-        if let Ok(entries) = std::fs::read_dir(&components) {
-            let mut subdirs: Vec<PathBuf> = entries
-                .flatten()
-                .map(|e| e.path())
-                .filter(|p| p.is_dir() && no_links(p).is_ok())
-                .collect();
-            subdirs.sort();
-            subdirs.reverse();
-            for sub in subdirs {
-                for cand in [sub.join("strata.exe"), sub.join("engine").join("strata.exe")] {
-                    if is_server_file(&cand) {
-                        return Some(cand);
-                    }
+    if components.is_dir()
+        && no_links(&components).is_ok()
+        && let Ok(entries) = std::fs::read_dir(&components)
+    {
+        let mut subdirs: Vec<PathBuf> = entries
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| p.is_dir() && no_links(p).is_ok())
+            .collect();
+        subdirs.sort();
+        subdirs.reverse();
+        for sub in subdirs {
+            for cand in [sub.join("strata.exe"), sub.join("engine").join("strata.exe")] {
+                if is_server_file(&cand) {
+                    return Some(cand);
                 }
             }
         }

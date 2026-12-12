@@ -430,7 +430,7 @@ fn prune_tests(home: &Path) {
             (e.path(), t)
         })
         .collect();
-    dirs.sort_by(|a, b| b.1.cmp(&a.1));
+    dirs.sort_by_key(|(_, created)| std::cmp::Reverse(*created));
     for (dir, _) in dirs.into_iter().skip(TEST_RETENTION) {
         let _ = fs::remove_dir_all(dir);
     }

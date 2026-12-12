@@ -1383,7 +1383,7 @@ fn preset_integrity_checks_actual_size_and_upgrades_legacy_catalog() {
         parse_local_catalog(&raw.to_string(), "test", true)
             .unwrap()
             .models,
-        [gemma.clone()]
+        std::slice::from_ref(gemma)
     );
 
     let tmp = TempDirGuard::new("truncated-preset");
@@ -2386,9 +2386,7 @@ fn security_and_regression_guards_for_local_model_and_pretranslate() {
     assert_user_err(read_rpa_scripts(&bomb_path), "嵌套层级过深");
 
     let mut deep = vec![0x80, 0x02, b'N'];
-    for _ in 0..80 {
-        deep.push(0x85); // TUPLE1
-    }
+    deep.extend([0x85; 80]); // TUPLE1
     deep.push(b'.');
     let deep_path = tmp.path().join("deep.rpa");
     fs::write(&deep_path, wrap_rpa(&deep, "00000000")).unwrap();
@@ -2628,6 +2626,16 @@ fn security_and_regression_guards_for_local_model_and_pretranslate() {
 init python:
     e = Character(name="Elena")
     internal_debug = "Must not be extracted as narration"
+    details_info = [
+        # "Skip this list comment" ]
+        "Read the next clue.",
+    ]
+    text_reactions_sample = {
+        "win": [
+            # ("Skip this reaction comment", "hidden") }
+            ("Well played!", "reaction_key"),
+        ],
+    }
 
 default success_msg = ["You won the round!"]
 # "Comment string after single-line list must never leak"
@@ -2656,6 +2664,10 @@ translate chinese start_abc:
     let extracted = extract_game_queue(&g_root, false).unwrap();
     let srcs: Vec<&str> = extracted.items.iter().map(|i| i.source.as_str()).collect();
     assert!(srcs.contains(&"You won the round!"));
+    assert!(srcs.contains(&"Read the next clue."));
+    assert!(srcs.contains(&"Well played!"));
+    assert!(!srcs.contains(&"reaction_key"));
+    assert!(!srcs.iter().any(|s| s.starts_with("Skip this")));
     assert!(srcs.contains(&"Welcome home, friend!"));
     assert!(srcs.contains(&"Who goes there?"));
     assert!(srcs.contains(&"Line one Line two"));
@@ -2907,7 +2919,7 @@ fn basalt_and_strata_validation_discovery_scanning_and_payloads() {
     assert!(!strata_info.python_ready);
     assert!(strata_info.python_path.contains("terminal"));
 
-    let scanned_strata = scan_strata_profiles(&[strata_root.clone()]);
+    let scanned_strata = scan_strata_profiles(std::slice::from_ref(&strata_root));
     assert!(
         scanned_strata
             .iter()
@@ -2915,9 +2927,10 @@ fn basalt_and_strata_validation_discovery_scanning_and_payloads() {
     );
 
     // 4. 仅探测同级目录自动发现（不扫描全盘）
-    let detected_basalt = auto_detect_external_engine(LocalEngineKind::Basalt, &[llm_root.clone()]);
+    let roots = std::slice::from_ref(&llm_root);
+    let detected_basalt = auto_detect_external_engine(LocalEngineKind::Basalt, roots);
     assert!(detected_basalt.is_some_and(|p| p.ends_with("basalt.exe")));
-    let detected_strata = auto_detect_external_engine(LocalEngineKind::Strata, &[llm_root.clone()]);
+    let detected_strata = auto_detect_external_engine(LocalEngineKind::Strata, roots);
     assert!(detected_strata.is_some_and(|p| p.ends_with("strata")));
 
     // 5. 拖放识别覆盖 Basalt / Strata 文件与目录

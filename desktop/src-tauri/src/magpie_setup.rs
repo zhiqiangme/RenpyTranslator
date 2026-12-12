@@ -804,12 +804,10 @@ fn profile_owns_listener(table: &str, peer: SocketAddr, gateway: &ProfileGateway
         if local.port() != peer.port() || remote.port() != 0 || !remote.ip().is_unspecified() {
             continue;
         }
-        if local.ip() == peer.ip()
-            || (local.ip().is_unspecified() && (local.is_ipv6() || peer.is_ipv4()))
-        {
-            if let Some(pid) = cols.last().and_then(|s| s.parse::<u32>().ok()) {
-                owners.push((local.is_ipv4() == peer.is_ipv4(), pid));
-            }
+        let matches_peer = local.ip() == peer.ip()
+            || (local.ip().is_unspecified() && (local.is_ipv6() || peer.is_ipv4()));
+        if matches_peer && let Some(pid) = cols.last().and_then(|s| s.parse::<u32>().ok()) {
+            owners.push((local.is_ipv4() == peer.is_ipv4(), pid));
         }
     }
     // Windows 的双栈监听可能只显示为 [::]。优先采用实际连接所用协议族的监听项。

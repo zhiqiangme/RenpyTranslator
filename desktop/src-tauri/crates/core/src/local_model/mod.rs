@@ -783,12 +783,12 @@ pub fn validate_basalt_config(raw_path: &Path) -> CoreResult<BasaltConfigInfo> {
         return Err(CoreError::user("basalt_config.json 顶层必须是 JSON 对象。"));
     };
 
-    if let Some(v) = root.get("version") {
-        if v.as_i64() != Some(2) {
-            return Err(CoreError::user(
-                "Basalt 配置文件需要 version: 2（请先用 Basalt 的 config_v1_to_v2.py 升级旧配置）。",
-            ));
-        }
+    if let Some(v) = root.get("version")
+        && v.as_i64() != Some(2)
+    {
+        return Err(CoreError::user(
+            "Basalt 配置文件需要 version: 2（请先用 Basalt 的 config_v1_to_v2.py 升级旧配置）。",
+        ));
     }
     // 允许的顶层键与 Basalt serve/config.py 对齐，防止误把普通 JSON 识别为 basalt_config.json。
     for key in root.keys() {

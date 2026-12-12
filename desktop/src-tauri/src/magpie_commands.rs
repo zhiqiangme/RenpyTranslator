@@ -324,11 +324,11 @@ fn parse_size_ratio(line: &str) -> Option<(u8, String)> {
         let right = &line[idx + 1..];
         if let (Some((cur_bytes, cur_label)), Some((tot_bytes, tot_label))) =
             (parse_trailing_size(left), parse_leading_size(right))
+            && tot_bytes > 0.0
+            && cur_bytes <= tot_bytes * 1.05
         {
-            if tot_bytes > 0.0 && cur_bytes <= tot_bytes * 1.05 {
-                let pct = ((cur_bytes / tot_bytes) * 100.0).round().clamp(0.0, 100.0) as u8;
-                return Some((pct, format!("{cur_label} / {tot_label}")));
-            }
+            let pct = ((cur_bytes / tot_bytes) * 100.0).round().clamp(0.0, 100.0) as u8;
+            return Some((pct, format!("{cur_label} / {tot_label}")));
         }
     }
     None
@@ -337,12 +337,11 @@ fn parse_size_ratio(line: &str) -> Option<(u8, String)> {
 fn parse_standalone_percent(line: &str) -> Option<u8> {
     for token in line.split_whitespace() {
         let trimmed = token.trim_matches(|c: char| !c.is_ascii_digit() && c != '.' && c != '%');
-        if let Some(raw_num) = trimmed.strip_suffix('%') {
-            if let Ok(value) = raw_num.parse::<f64>() {
-                if value.is_finite() && (0.0..=100.0).contains(&value) {
-                    return Some(value.round().clamp(0.0, 100.0) as u8);
-                }
-            }
+        if let Some(raw_num) = trimmed.strip_suffix('%')
+            && let Ok(value) = raw_num.parse::<f64>()
+            && (0.0..=100.0).contains(&value)
+        {
+            return Some(value.round() as u8);
         }
     }
     None

@@ -275,7 +275,7 @@ pub fn prune_backups(backups_root: &Path) {
 
     for (_, mut list) in groups {
         // 按创建时间从新到旧排序
-        list.sort_by(|a, b| b.1.cmp(&a.1));
+        list.sort_by_key(|(_, created)| std::cmp::Reverse(*created));
         if list.len() <= BACKUP_RETENTION + 1 {
             continue;
         }

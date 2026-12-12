@@ -633,7 +633,11 @@ pub fn reset_session(paths: &AppPaths, game_root: &Path, clear_draft: bool) -> C
     Ok(())
 }
 
-fn slice_chunk<'a>(queue: &'a [QueueItem], chunk_size: usize, chunk_index: usize) -> CoreResult<&'a [QueueItem]> {
+fn slice_chunk(
+    queue: &[QueueItem],
+    chunk_size: usize,
+    chunk_index: usize,
+) -> CoreResult<&[QueueItem]> {
     let size = clamp_chunk_size(chunk_size);
     let start = chunk_index.saturating_mul(size);
     if start >= queue.len() {

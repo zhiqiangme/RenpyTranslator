@@ -1028,28 +1028,25 @@ pub(crate) fn extract_game_queue_with_paths(
                     dynamic_list_name.clear();
                     dynamic_list_depth = 0;
                 }
-            } else if !dynamic_list_name.is_empty() {
-                if !stripped.starts_with('#') {
-                    for sm in p.python_string.find_iter(line) {
-                        if let Some(decoded) = decode_python_string_literal(sm.as_str()) {
-                            if p.error_id.is_match(&decoded)
-                            {
-                                continue;
-                            }
-                            extracted.push((
-                                "minigame",
-                                String::new(),
-                                String::new(),
-                                decoded,
-                                line_no,
-                            ));
+            } else if !dynamic_list_name.is_empty() && !stripped.starts_with('#') {
+                for sm in p.python_string.find_iter(line) {
+                    if let Some(decoded) = decode_python_string_literal(sm.as_str()) {
+                        if p.error_id.is_match(&decoded) {
+                            continue;
                         }
+                        extracted.push((
+                            "minigame",
+                            String::new(),
+                            String::new(),
+                            decoded,
+                            line_no,
+                        ));
                     }
-                    dynamic_list_depth += bracket_delta_outside_strings(line, b'[', b']');
-                    if dynamic_list_depth <= 0 {
-                        dynamic_list_name.clear();
-                        dynamic_list_depth = 0;
-                    }
+                }
+                dynamic_list_depth += bracket_delta_outside_strings(line, b'[', b']');
+                if dynamic_list_depth <= 0 {
+                    dynamic_list_name.clear();
+                    dynamic_list_depth = 0;
                 }
             }
 
@@ -1067,25 +1064,23 @@ pub(crate) fn extract_game_queue_with_paths(
                     reaction_map_active = false;
                     reaction_map_depth = 0;
                 }
-            } else if reaction_map_active {
-                if !stripped.starts_with('#') {
-                    if let Some(caps) = p.reaction_pair.captures(line)
-                        && let Some(q) = caps.name("quoted")
-                        && let Some(decoded) = decode_python_string_literal(q.as_str())
-                    {
-                        extracted.push((
-                            "minigame",
-                            String::new(),
-                            String::new(),
-                            decoded,
-                            line_no,
-                        ));
-                    }
-                    reaction_map_depth += bracket_delta_outside_strings(line, b'{', b'}');
-                    if reaction_map_depth <= 0 {
-                        reaction_map_active = false;
-                        reaction_map_depth = 0;
-                    }
+            } else if reaction_map_active && !stripped.starts_with('#') {
+                if let Some(caps) = p.reaction_pair.captures(line)
+                    && let Some(q) = caps.name("quoted")
+                    && let Some(decoded) = decode_python_string_literal(q.as_str())
+                {
+                    extracted.push((
+                        "minigame",
+                        String::new(),
+                        String::new(),
+                        decoded,
+                        line_no,
+                    ));
+                }
+                reaction_map_depth += bracket_delta_outside_strings(line, b'{', b'}');
+                if reaction_map_depth <= 0 {
+                    reaction_map_active = false;
+                    reaction_map_depth = 0;
                 }
             }
 

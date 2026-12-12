@@ -1232,14 +1232,17 @@ fn read_segments(file: &mut File, file_len: u64, header_key: u64, arena: &Pickle
     Ok(content_bytes)
 }
 
+/// 归档内的相对路径列表，以及可读取的 options 文件名与原始内容。
+pub type DetectionClues = (Vec<String>, Vec<(String, Vec<u8>)>);
+
 /// 识别只读取索引与短 options 文件，绝不执行游戏脚本。
-pub fn detection_clues(path: &Path) -> CoreResult<(Vec<String>, Vec<(String, Vec<u8>)>)> {
+pub fn detection_clues(path: &Path) -> CoreResult<DetectionClues> {
     detection_clues_with_layouts(path, &[])
 }
 
 pub(crate) fn detection_clues_with_layouts(
     path: &Path, layouts: &[ArchiveLayout],
-) -> CoreResult<(Vec<String>, Vec<(String, Vec<u8>)>)> {
+) -> CoreResult<DetectionClues> {
     let ParsedRpaIndex { mut file, file_len, header_key, arena, root_id } = open_rpa_index(path)?;
     // 尚未识别游戏时只尝试头标记唯一对应的布局，冲突时保留标准读取与文件名证据。
     const MAX_OPTIONS_BYTES: usize = 512 * 1024;

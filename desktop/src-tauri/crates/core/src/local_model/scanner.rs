@@ -78,7 +78,7 @@ pub fn scan_existing_models(extra_dirs: &[PathBuf]) -> Vec<DiscoveredModel> {
         collect_gguf_dir(dir, "folder", 4, &mut seen_paths, &mut found);
     }
 
-    found.sort_by(|a, b| a.name.to_ascii_lowercase().cmp(&b.name.to_ascii_lowercase()));
+    found.sort_by_cached_key(|model| model.name.to_ascii_lowercase());
     found
 }
 
@@ -324,7 +324,7 @@ pub fn scan_basalt_models(extra_dirs: &[PathBuf]) -> Vec<DiscoveredModel> {
         collect_basalt_dir(dir, 3, &mut seen_paths, &mut found);
     }
 
-    found.sort_by(|a, b| a.name.to_ascii_lowercase().cmp(&b.name.to_ascii_lowercase()));
+    found.sort_by_cached_key(|model| model.name.to_ascii_lowercase());
     found
 }
 
@@ -449,7 +449,7 @@ pub fn scan_strata_profiles(extra_dirs: &[PathBuf]) -> Vec<DiscoveredModel> {
         collect_strata_profile_dir(&dir, 3, &mut seen_paths, &mut found);
     }
 
-    found.sort_by(|a, b| a.name.to_ascii_lowercase().cmp(&b.name.to_ascii_lowercase()));
+    found.sort_by_cached_key(|model| model.name.to_ascii_lowercase());
     found
 }
 

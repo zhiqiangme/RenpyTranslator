@@ -361,7 +361,7 @@ fn detect_gpus() -> Vec<GpuInfo> {
     }
 
     let mut result = Vec::new();
-    let proc = unsafe { GetProcAddress(module, b"CreateDXGIFactory1\0".as_ptr()) };
+    let proc = unsafe { GetProcAddress(module, c"CreateDXGIFactory1".as_ptr().cast()) };
     if let Some(proc_fn) = proc {
         let create_factory: CreateDxgiFactory1Fn = unsafe { std::mem::transmute(proc_fn) };
         let mut factory: *mut c_void = std::ptr::null_mut();

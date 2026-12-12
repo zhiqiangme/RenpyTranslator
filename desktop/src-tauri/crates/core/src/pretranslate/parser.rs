@@ -1071,7 +1071,7 @@ pub fn parse_and_validate(
                     expected_items.len()
                 )));
             }
-            for (q, tr) in expected_items.iter().zip(items.into_iter()) {
+            for (q, tr) in expected_items.iter().zip(items) {
                 matched_expected.insert(q.index);
                 let warnings = validate_entry(&q.source, &tr, protected_names);
                 entries.push(ParsedEntry {

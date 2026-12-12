@@ -33,10 +33,8 @@ fn sanitize_folder_slug(raw: &str) -> String {
     for ch in raw.chars() {
         if ch.is_ascii_alphanumeric() || ch == '-' || ch == '_' || ('\u{4E00}'..='\u{9FFF}').contains(&ch) {
             out.push(ch);
-        } else if ch.is_whitespace() || ch == '.' {
-            if !out.ends_with('-') {
-                out.push('-');
-            }
+        } else if (ch.is_whitespace() || ch == '.') && !out.ends_with('-') {
+            out.push('-');
         }
     }
     let trimmed = out.trim_matches(['-', '_']);
