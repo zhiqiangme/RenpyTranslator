@@ -148,6 +148,8 @@ pub struct LocalModelManager {
     default_models_dir: PathBuf,
     inner: Mutex<GatewayInner>,
     child: Mutex<Option<RunningChild>>,
+    // 仅重新导入当前模型时等待已发出的推理请求。先取得使用权，再取得 lifecycle_lock。
+    model_use: tokio::sync::RwLock<()>,
     lifecycle_lock: AsyncMutex<()>,
     gateway_stop: Mutex<Option<watch::Sender<bool>>>,
     gateway_tasks: Mutex<Vec<TokioJoinHandle<()>>>,
@@ -187,6 +189,7 @@ impl LocalModelManager {
                 last_stderr_diag: String::new(),
             }),
             child: Mutex::new(None),
+            model_use: tokio::sync::RwLock::new(()),
             lifecycle_lock: AsyncMutex::new(()),
             gateway_stop: Mutex::new(None),
             gateway_tasks: Mutex::new(Vec::new()),
@@ -254,6 +257,17 @@ impl LocalModelManager {
         self: &Arc<Self>,
         next: LocalModelSettings,
     ) -> CoreResult<LocalRuntimeSnapshot> {
+        self.apply_settings_after_import(next, None).await
+    }
+
+    /// 同路径配置可在 ID 和展示信息均未变化时改动推理参数，显式导入应重新加载。
+    pub async fn apply_settings_after_import(
+        self: &Arc<Self>,
+        next: LocalModelSettings,
+        imported_id: Option<&str>,
+    ) -> CoreResult<LocalRuntimeSnapshot> {
+        let reload = imported_id.is_some_and(|id| !id.is_empty() && id == next.active_model_id);
+        let _exclusive = if reload { Some(self.model_use.write().await) } else { None };
         let _guard = self.lifecycle_lock.lock().await;
         if self.shutting_down.load(Ordering::SeqCst) {
             return Ok(self.snapshot());
@@ -317,7 +331,7 @@ impl LocalModelManager {
             inner.gateway_port = next.port;
         }
 
-        let engine_config_changed = prev.engine != next.engine
+        let engine_config_changed = reload || prev.engine != next.engine
             || prev.active_model_id != next.active_model_id
             || prev.backend != next.backend
             || prev.ctx_size != next.ctx_size
@@ -2239,6 +2253,7 @@ async fn handle_http_connection(mgr: Arc<LocalModelManager>, mut stream: TcpStre
                 .await;
         }
         ("POST", "/v1/chat/completions" | "/chat/completions") => {
+            let _usage = mgr.model_use.read().await;
             mgr.note_game_pid(renpy_pid);
             let _inflight = InFlightGuard::acquire(Arc::clone(&mgr));
             let started = Instant::now();
@@ -2657,6 +2672,30 @@ mod tests {
 
     fn test_default_settings() -> LocalModelSettings {
         serde_json::from_str("{}").unwrap()
+    }
+
+    #[tokio::test]
+    async fn active_reimport_waits_for_requests_but_unrelated_import_does_not() {
+        let mut settings = test_default_settings();
+        settings.active_model_id = "fixture".into();
+        settings.enabled = true;
+        let mgr = LocalModelManager::new(settings.clone(), fallback_local_catalog(), PathBuf::from("."));
+        {
+            let mut inner = mgr.inner.lock().unwrap();
+            inner.gateway_listening = true;
+            inner.phase = "error".into();
+            inner.last_error = "old profile".into();
+        }
+        let usage = mgr.model_use.read().await;
+        mgr.apply_settings_after_import(settings.clone(), Some("other")).await.unwrap();
+        assert_eq!(mgr.snapshot().phase, "error");
+        let update = mgr.apply_settings_after_import(settings, Some("fixture"));
+        tokio::pin!(update);
+        assert!(tokio::time::timeout(Duration::from_millis(10), &mut update).await.is_err());
+        drop(usage);
+        let snap = update.await.unwrap();
+        assert_eq!(snap.phase, "standby");
+        assert!(snap.last_error.is_empty());
     }
 
     #[test]

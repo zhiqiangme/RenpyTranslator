@@ -637,9 +637,10 @@ pub async fn local_use_external_engine(
 
                 settings.normalize(&state.paths).map_err(to_err)?;
                 settings.basalt_server_version = info.version.clone();
+                let imported = cfg_info.as_ref().map(|_| settings.active_model_id.as_str());
                 state
                     .local_manager
-                    .apply_settings(settings.clone())
+                    .apply_settings_after_import(settings.clone(), imported)
                     .await
                     .map_err(to_err)?;
                 save_settings(&state.paths, &settings).map_err(to_err)?;
@@ -1039,12 +1040,12 @@ pub async fn local_import_model(
         // 模型导入只登记数据路径。引擎路径由用户在选择安装目录或检测引擎时绑定。
         if set_active || settings.active_model_id.trim().is_empty() {
             settings.engine = entry.format.engine();
-            settings.active_model_id = target_id;
+            settings.active_model_id = target_id.clone();
         }
         settings.normalize(&state.paths).map_err(to_err)?;
         state
             .local_manager
-            .apply_settings(settings.clone())
+            .apply_settings_after_import(settings.clone(), Some(&target_id))
             .await
             .map_err(to_err)?;
         save_settings(&state.paths, &settings).map_err(to_err)?;
