@@ -28,10 +28,20 @@ fn main() -> ExitCode {
 }
 
 fn run_update(args: &[String], testing: bool) -> Result<(), String> {
+    run_update_with_launcher(args, testing, |exe| {
+        if testing { Ok(()) } else { Command::new(exe).spawn().map(|_| ()) }
+    })
+}
+
+fn run_update_with_launcher(
+    args: &[String],
+    testing: bool,
+    launch: impl FnOnce(&Path) -> io::Result<()>,
+) -> Result<(), String> {
     let mut originals: HashMap<PathBuf, Option<PathBuf>> = HashMap::new();
     let mut _lease: Option<File> = None;
 
-    let result: Result<(), io::Error> = (|| {
+    let result: io::Result<(PathBuf, PathBuf)> = (|| {
         if args.len() != 3 {
             return Err(io::Error::other("更新参数不完整。"));
         }
@@ -125,55 +135,61 @@ fn run_update(args: &[String], testing: bool) -> Result<(), String> {
             fs::copy(&source, &destination)?;
         }
 
-        if !testing {
-            let exe = target.join("RenpyTranslator.exe");
-            let _ = Command::new(exe).spawn();
-        }
-        Ok(())
+        Ok((target.join("RenpyTranslator.exe"), backup))
     })();
 
-    if let Err(err) = result {
-        let mut recovery_failed = Vec::new();
-        for (path, saved) in originals {
-            let res = match saved {
-                None => {
-                    if path.exists() {
-                        fs::remove_file(&path)
-                    } else {
-                        Ok(())
-                    }
-                }
-                Some(backup_file) => {
-                    if let Some(parent) = path.parent() {
-                        let _ = fs::create_dir_all(parent);
-                    }
-                    fs::copy(&backup_file, &path).map(|_| ())
-                }
-            };
-            if res.is_err() {
-                recovery_failed.push(path.display().to_string());
-            }
+    // 替换已经完成。重启失败时保留新版本和备份，不能走文件替换失败的回滚分支。
+    let err = match result {
+        Ok((exe, backup)) => {
+            return launch(&exe).map_err(|err| {
+                let summary = format!(
+                    "更新文件已安装，但自动重启失败。{}\n请手动启动 {}。\n旧版备份位于 {}。",
+                    explain_io(&err), exe.display(), backup.display()
+                );
+                if !testing { show_error_dialog("Ren'Py 汉化管理器", &summary); }
+                summary
+            });
         }
-
-        let summary = format!(
-            "更新失败：{}{}",
-            explain_io(&err),
-            if recovery_failed.is_empty() {
-                "\n已恢复被修改文件。".to_string()
-            } else {
-                format!(
-                    "\n部分文件未能恢复，请使用更新目录中的 previous 备份：\n{}",
-                    recovery_failed.join("\n")
-                )
+        Err(err) => err,
+    };
+    let mut recovery_failed = Vec::new();
+    for (path, saved) in originals {
+        let res = match saved {
+            None => {
+                if path.exists() {
+                    fs::remove_file(&path)
+                } else {
+                    Ok(())
+                }
             }
-        );
-        if !testing {
-            show_error_dialog("Ren'Py 汉化管理器", &summary);
+            Some(backup_file) => {
+                if let Some(parent) = path.parent() {
+                    let _ = fs::create_dir_all(parent);
+                }
+                fs::copy(&backup_file, &path).map(|_| ())
+            }
+        };
+        if res.is_err() {
+            recovery_failed.push(path.display().to_string());
         }
-        return Err(summary);
     }
 
-    Ok(())
+    let summary = format!(
+        "更新失败：{}{}",
+        explain_io(&err),
+        if recovery_failed.is_empty() {
+            "\n已恢复被修改文件。".to_string()
+        } else {
+            format!(
+                "\n部分文件未能恢复，请使用更新目录中的 previous 备份：\n{}",
+                recovery_failed.join("\n")
+            )
+        }
+    );
+    if !testing {
+        show_error_dialog("Ren'Py 汉化管理器", &summary);
+    }
+    Err(summary)
 }
 
 fn collect_files(dir: &Path, out: &mut Vec<PathBuf>) -> io::Result<()> {
@@ -322,6 +338,7 @@ fn acquire_exclusive_lock(path: &Path) -> io::Result<File> {
         .read(true)
         .write(true)
         .create(true)
+        .truncate(false)
         .share_mode(0)
         .open(path)
 }
@@ -504,6 +521,24 @@ fn run_self_test() -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn restart_failure_reports_path_without_rolling_back() {
+        let root = std::env::temp_dir().join(format!("renpy-restart-test-{}", Uuid::new_v4().simple()));
+        let target = root.join("target");
+        let stage = root.join("stage");
+        fs::create_dir_all(&target).unwrap();
+        fs::create_dir_all(&stage).unwrap();
+        let exe = "RenpyTranslator.exe";
+        fs::write(target.join(exe), "old").unwrap();
+        fs::write(stage.join(exe), "new").unwrap();
+        let args = vec![u32::MAX.to_string(), target.display().to_string(), stage.display().to_string()];
+        let err = run_update_with_launcher(&args, true, |_| Err(io::Error::other("fixture"))).unwrap_err();
+        assert!(err.contains("自动重启失败") && err.contains("previous"));
+        assert_eq!(fs::read_to_string(target.join(exe)).unwrap(), "new");
+        assert_eq!(fs::read_to_string(root.join("previous").join(exe)).unwrap(), "old");
+        fs::remove_dir_all(root).unwrap();
+    }
 
     #[test]
     fn updater_replace_and_rollback_fixtures() {
