@@ -230,10 +230,13 @@ init 999 python:
                         continue
                     try:
                         record = _live_translator_json_module.loads(line)
-                        source = _live_translator_to_text(record["source"])
-                        translation = _live_translator_to_text(
-                            record["translation"]
-                        )
+                        source = record["source"]
+                        translation = record["translation"]
+                        # JSON 字符串在 Python 2 中解码为 unicode。禁止把 null、数字等强转为可显示译文。
+                        if (not isinstance(source, _live_translator_text_type)
+                                or not isinstance(translation, _live_translator_text_type)
+                                or not source.strip() or not translation.strip()):
+                            continue
                         if _live_translator_missing_names(source, translation):
                             continue
                         if runtime and _live_translator_is_echo(source, translation):

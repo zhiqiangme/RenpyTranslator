@@ -116,6 +116,22 @@ class CacheTests(unittest.TestCase):
             load(str(path), "pretranslated", exact, normalized)
             self.assertEqual(exact[sentence], sentence)
 
+    def test_invalid_disk_rows_do_not_hide_valid_text(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "cache.jsonl"
+            records = [{"source": "Hello!", "translation": t}
+                       for t in ["你好", None, 12, False, [], {}, "", "  "]]
+            records += [{"source": None, "translation": "无效"}]
+            path.write_text("\n".join(map(json.dumps, records)), encoding="utf-8")
+            for runtime in (True, False):
+                exact = {}
+                count = self.functions["_live_translator_load_cache"](str(path), "test", exact, {}, runtime)
+                self.assertEqual(count, 1)
+                self.assertEqual(exact, {"Hello!": "你好"})
+        echo = self.functions["_live_translator_is_echo"]
+        self.assertTrue(echo("I am", "I am"))
+        self.assertFalse(echo("NORTH", "NORTH"))
+
     def test_conflicts_keep_first_fallback_and_exact_variants(self):
         records = [
             {"source": "Hello!", "translation": "你好"},
