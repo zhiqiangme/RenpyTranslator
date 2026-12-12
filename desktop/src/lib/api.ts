@@ -92,8 +92,8 @@ export const api = {
     invoke<string[]>('fetch_models', { input }),
   testApi: (input: ConfigFormInput) => invoke<ApiTestResult>('test_api', { input }),
 
-  validateTranslations: (pack: string, customDirectory: string) =>
-    invoke<ValidateTranslationsResult>('validate_translations', { pack, customDirectory }),
+  validateTranslations: (pack: string, customDirectory: string, protectedNames: string) =>
+    invoke<ValidateTranslationsResult>('validate_translations', { pack, customDirectory, protectedNames }),
   exportCache: (root: string, destination: string) =>
     invoke<void>('export_cache', { root, destination }),
   clearCache: (root: string) => invoke<CacheStats>('clear_cache', { root }),

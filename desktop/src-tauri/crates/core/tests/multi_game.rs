@@ -414,3 +414,39 @@ fn numbered_replies_and_commits_stay_bound_to_their_queue() {
     assert!(preview(&reply).is_err());
     assert!(pretranslate::commit_checked_draft(&app, &game, &cfg, &rows, Some(&first.queue_id)).is_err());
 }
+
+#[test]
+fn validation_and_install_agree_on_custom_and_player_names() {
+    let (_tmp, app, game) = fixture();
+    manifest(&app, false);
+    let dir = app.home.join("custom");
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(dir.join("part.jsonl"), r#"{"source":"Hello Eve!","translation":"你好！"}"#).unwrap();
+    for player in [false, true] {
+        let mut cfg = config::default_config(&app).unwrap();
+        cfg.insert("protected_names".into(), if player {json!(["Eve"])} else {json!([])});
+        fs::write(dir.join("protected-names.json"), if player {"[]"} else {r#"["Eve"]"#}).unwrap();
+        let check = install::validate_pack_for_game(&app, Some(&game), cfg.clone(), None, Some(&dir)).unwrap_err();
+        assert!(check.explain().contains("part.jsonl:1"));
+        let result = install::install(&app, &app.backups, &game, cfg, None, "", Some(&dir.to_string_lossy()));
+        assert_eq!(result.unwrap_err().explain(), check.explain());
+        assert!(!game.join("game/zz_live_translator.rpy").exists());
+    }
+}
+
+#[test]
+fn upgrading_replaces_legacy_font_before_cleanup() {
+    let (_tmp, app, game) = fixture();
+    manifest(&app, false);
+    let legacy = game.join("game").join(config::LEGACY_BUNDLED_FONT);
+    for path in [config::LEGACY_BUNDLED_FONT.to_string(), legacy.to_string_lossy().to_string()] {
+        fs::create_dir_all(legacy.parent().unwrap()).unwrap();
+        fs::write(&legacy, "old font").unwrap();
+        let cfg = config::default_config(&app).unwrap();
+        install::install(&app, &app.backups, &game, cfg, None, &path, None).unwrap();
+        let saved = config::load_game_config(&app, &game).unwrap();
+        assert_eq!(saved["font"], config::default_font());
+        assert!(std::path::Path::new(saved["font"].as_str().unwrap()).is_file());
+        assert!(!legacy.exists());
+    }
+}

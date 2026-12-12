@@ -2817,7 +2817,7 @@ export function App() {
 
   const handleValidateTranslations = () => {
     void runTask('validate-pack', async () => {
-      const res = await api.validateTranslations(selectedPack, customPackDir);
+      const res = await api.validateTranslations(selectedPack, customPackDir, params.protected_names);
       const msg = `${res.label}校验通过：${res.count} 条译文，无重复原文。`;
       appendLog(msg, 'success');
       pushToast(msg, 'success');

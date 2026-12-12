@@ -889,14 +889,23 @@ pub async fn validate_translations(
     state: State<'_, AppState>,
     pack: String,
     custom_directory: String,
+    protected_names: String,
 ) -> Result<ValidateTranslationsResult, String> {
+    let (root, mut config) = {
+        let inner = state.inner.lock().map_err(|_| "内部状态锁定失败。")?;
+        (inner.loaded_root.clone(), inner.config.clone())
+    };
     let paths = state.paths.clone();
     let trimmed_pack = pack.trim().to_string();
     tauri::async_runtime::spawn_blocking(move || {
+        let game = (!root.is_empty()).then(|| Path::new(&root));
+        if !trimmed_pack.is_empty() && trimmed_pack != GENERIC_PACK_ID {
+            let names = parse_string_array(&protected_names, "protected_names")?;
+            config.insert("protected_names".into(), serde_json::json!(names));
+        }
         if trimmed_pack == CUSTOM_FOLDER_PACK_ID {
             let dir = validate_translation_directory(&custom_directory)?;
-            pack_protected_names(&dir)?;
-            let (_, count) = merge_translations(&dir, true)?;
+            let count = install::validate_pack_for_game(&paths, game, config, None, Some(&dir))?;
             return Ok::<_, CoreError>(ValidateTranslationsResult {
                 label: "自定义汉化包".to_string(),
                 count,
@@ -936,7 +945,7 @@ pub async fn validate_translations(
                 )));
             }
         }
-        let (_, count) = merge_translations(&paths.bundled_pack_dir(&bp.id), true)?;
+        let count = install::validate_pack_for_game(&paths, game, config, Some(&bp), None)?;
         Ok(ValidateTranslationsResult {
             label: format!("{} 专属译文", bp.name),
             count,

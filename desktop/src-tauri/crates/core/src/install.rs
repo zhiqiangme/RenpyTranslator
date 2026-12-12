@@ -109,6 +109,12 @@ pub fn validate_translation_directory(raw: &str) -> CoreResult<PathBuf> {
 /// 合并并校验目录下的全部 JSONL 译文文件（支持递归子目录）；拒绝空条目、类型错误或原文重复。
 pub fn merge_translations(directory: &Path, recursive: bool) -> CoreResult<(String, usize)> {
     let root = validate_translation_directory(&directory.to_string_lossy())?;
+    let names = pack_protected_names(&root)?.unwrap_or_default();
+    merge_with_names(&root, recursive, &names)
+}
+
+fn merge_with_names(directory: &Path, recursive: bool, names: &[String]) -> CoreResult<(String, usize)> {
+    let root = validate_translation_directory(&directory.to_string_lossy())?;
     let mut files = Vec::new();
     collect_jsonl_files(&root, recursive, &mut files)?;
     files.sort_by(|a, b| a.to_string_lossy().cmp(&b.to_string_lossy()));
@@ -146,6 +152,8 @@ pub fn merge_translations(directory: &Path, recursive: bool) -> CoreResult<(Stri
             let translated = read_string(&obj, "translation")
                 .map_err(|_| CoreError::user(format!("译文 JSON 错误：{rel}:{line_no}")))?;
 
+            crate::pretranslate::parser::ensure_names(&source, &translated, names)
+                .map_err(|err| CoreError::user(format!("{rel}:{line_no} {}", err.explain())))?;
             if source.trim().is_empty() || translated.trim().is_empty() || !seen.insert(source) {
                 return Err(CoreError::user(format!(
                     "译文为空或原文重复：{rel}:{line_no}"
@@ -188,6 +196,74 @@ fn collect_jsonl_files(dir: &Path, recursive: bool, out: &mut Vec<PathBuf>) -> C
     Ok(())
 }
 
+// 批量升级会直接传入旧配置路径。必须在校验和清理前把旧字体切换到可用的系统字体。
+fn is_legacy_font(root: &Path, font: &str) -> CoreResult<bool> {
+    let dir = root.join("game");
+    let resolved = normalize_absolute(&dir.join(font.replace('\\', "/")))?;
+    Ok(resolved.to_string_lossy().replace('\\', "/").eq_ignore_ascii_case(
+        &dir.join(LEGACY_BUNDLED_FONT).to_string_lossy().replace('\\', "/")))
+}
+
+/// 与实际安装共用一套角色名单和分卷校验。仅修改传入的配置副本。
+pub fn validate_pack_for_game(
+    paths: &AppPaths,
+    game_root: Option<&Path>,
+    mut config: Map<String, Value>,
+    selected_pack: Option<&crate::packs::BundledPack>,
+    source_dir: Option<&Path>,
+) -> CoreResult<usize> {
+    let mut prev = Map::new();
+    if let Some(root) = game_root {
+        let file = game_data_dir(root)?.join("installation.json");
+        no_links(&file)?;
+        prev = read_json_object(&file).unwrap_or_default();
+    }
+    prepare_translations(paths, game_root, &mut config, &prev, selected_pack, source_dir)
+        .map(|(_, count)| count)
+}
+
+fn prepare_translations(
+    paths: &AppPaths,
+    game_root: Option<&Path>,
+    config: &mut Map<String, Value>,
+    prev: &Map<String, Value>,
+    selected_pack: Option<&crate::packs::BundledPack>,
+    source_dir: Option<&Path>,
+) -> CoreResult<(String, usize)> {
+    let previous_pack = prev.get("pack").and_then(Value::as_str);
+    let old_names = prev.get("pack_protected_names").or(config.get("pack_protected_names"))
+        .and_then(Value::as_array).map(|v| v.iter().filter_map(Value::as_str).map(str::to_owned).collect::<Vec<_>>())
+        .or_else(|| previous_pack.and_then(|id| bundled_protected_names(paths, id).ok()))
+        .unwrap_or_default();
+    // 通用或外置包仍可用于已知游戏。该游戏在清单中的角色始终受到保护。
+    let identity = selected_pack.cloned().or_else(|| game_root.and_then(|root| detect_bundled_pack(paths, root)));
+    let runtime_rules = identity.as_ref().map(|p| p.runtime.clone()).unwrap_or_default();
+    config.insert("game_compatibility".into(), serde_json::json!(&runtime_rules));
+    let mut names = match &identity {
+        Some(p) => bundled_protected_names(paths, &p.id)?,
+        None => Vec::new(),
+    };
+    if let Some(src) = &source_dir {
+        names.extend(pack_protected_names(src)?.unwrap_or_default());
+    }
+    let mut seen_names = HashSet::new();
+    names.retain(|name| seen_names.insert(name.to_lowercase()));
+    if let Some(current) = config.get_mut("protected_names").and_then(Value::as_array_mut) {
+        current.retain(|entry| !entry.as_str().is_some_and(|n| old_names.iter().any(|v| v.eq_ignore_ascii_case(n))
+            && !seen_names.contains(&n.to_lowercase())));
+    }
+    merge_protected_names(config, names.clone())?;
+    config.insert("pack_protected_names".into(), serde_json::json!(&names));
+    let effective = crate::pretranslate::protected_names_from_config(config);
+    if let Some(src) = source_dir {
+        merge_with_names(src, true, &effective)
+    } else if let Some(pack) = selected_pack {
+        merge_with_names(&paths.bundled_pack_dir(&pack.id), true, &effective)
+    } else {
+        Ok((String::new(), 0))
+    }
+}
+
 /// 安装、升级或修复游戏汉化模组与译文，返回导入译文条数。
 pub fn install(
     paths: &AppPaths,
@@ -223,16 +299,6 @@ pub fn install(
         None => None,
     };
 
-    // 全部译文先校验完成，再修改游戏文件。
-    let (merged_text, merged_count) = if let Some(ref src) = source_dir {
-        merge_translations(src, true)?
-    } else if let Some(ref pack) = selected_pack {
-        // 内置专属译文允许按子目录分卷存放（如 union-max/backend/*.jsonl），统一递归合并。
-        merge_translations(&paths.bundled_pack_dir(&pack.id), true)?
-    } else {
-        (String::new(), 0)
-    };
-
     let imports_translations = selected_pack.is_some() || source_dir.is_some();
     let script = fs::read_to_string(paths.bundled_game_script("zz_live_translator.rpy"))?;
     let mut selected_extra_scripts: Vec<(String, String)> = Vec::new();
@@ -247,39 +313,12 @@ pub fn install(
     let prev_path = game_data_dir(&game_root)?.join("installation.json");
     no_links(&prev_path)?;
     let prev = read_json_object(&prev_path).unwrap_or_default();
-    let previous_pack = prev.get("pack").and_then(Value::as_str);
-    let old_names = prev.get("pack_protected_names").or(config.get("pack_protected_names"))
-        .and_then(Value::as_array).map(|v| v.iter().filter_map(Value::as_str).map(str::to_owned).collect::<Vec<_>>())
-        .or_else(|| previous_pack.and_then(|id| bundled_protected_names(paths, id).ok()))
-        .unwrap_or_default();
     normalize_key(&mut config, "", false)?;
-    // 通用或外置包仍可用于已知游戏。该游戏在清单中的角色始终受到保护。
-    let identity = selected_pack.clone().or_else(|| detect_bundled_pack(paths, &game_root));
-    let runtime_rules = identity.as_ref().map(|p| p.runtime.clone()).unwrap_or_default();
-    config.insert("game_compatibility".into(), serde_json::json!(&runtime_rules));
-    let mut names = match &identity {
-        Some(p) => bundled_protected_names(paths, &p.id)?,
-        None => Vec::new(),
-    };
-    if let Some(src) = &source_dir {
-        names.extend(pack_protected_names(src)?.unwrap_or_default());
-    }
-    let mut seen_names = HashSet::new();
-    names.retain(|name| seen_names.insert(name.to_lowercase()));
-    if let Some(current) = config.get_mut("protected_names").and_then(Value::as_array_mut) {
-        current.retain(|entry| !entry.as_str().is_some_and(|n| old_names.iter().any(|v| v.eq_ignore_ascii_case(n))
-            && !seen_names.contains(&n.to_lowercase())));
-    }
-    merge_protected_names(&mut config, names.clone())?;
-    config.insert("pack_protected_names".into(), serde_json::json!(&names));
-    if !names.is_empty() {
-        for line in merged_text.lines() {
-            let row: Value = serde_json::from_str(line).map_err(|e| CoreError::Other(e.to_string()))?;
-            crate::pretranslate::parser::ensure_names(row["source"].as_str().unwrap_or(""), row["translation"].as_str().unwrap_or(""), &names)?;
-        }
-    }
+    let (merged_text, merged_count) = prepare_translations(
+        paths, Some(&game_root), &mut config, &prev, selected_pack.as_ref(), source_dir.as_deref(),
+    )?;
 
-    let font_path = if font.trim().is_empty() {
+    let font_path = if font.trim().is_empty() || is_legacy_font(&game_root, font)? {
         default_font()
     } else {
         font.replace('\\', "/")
@@ -420,8 +459,8 @@ pub fn install(
                     .unwrap_or_default(),
             ),
         );
-        manifest.insert("game_compatibility".into(), serde_json::json!(&runtime_rules));
-        manifest.insert("pack_protected_names".into(), serde_json::json!(names));
+        manifest.insert("game_compatibility".into(), config["game_compatibility"].clone());
+        manifest.insert("pack_protected_names".into(), config["pack_protected_names"].clone());
         manifest.insert("files".into(), Value::Object(hashes));
 
         write_json_object(&data_dir.join("installation.json"), &manifest)?;
@@ -677,11 +716,19 @@ pub fn inspect_installation(paths: &AppPaths, root: &Path) -> CoreResult<Install
         }
     }
 
+    let cfg_path = game_dir.join("live_translator/config.json");
+    no_links(&cfg_path)?;
+    let configured_font = read_json_object(&cfg_path).ok()
+        .and_then(|cfg| read_string(&cfg, "font").ok()).unwrap_or_default();
+    let legacy_font = !configured_font.is_empty() && is_legacy_font(&game_root, &configured_font)?;
+    if !legacy_font && !configured_font.is_empty() && !game_dir.join(&configured_font).is_file() {
+        changed += 1;
+    }
     // 历史版本没有独立包版本号。比较实际可安装内容，另一个游戏的更新不会影响本游戏。
-    let mut outdated = hashes.get("zz_live_translator.rpy").and_then(Value::as_str)
+    let mut outdated = legacy_font || hashes.get("zz_live_translator.rpy").and_then(Value::as_str)
         != sha256_hex_file(&paths.bundled_game_script("zz_live_translator.rpy")).ok().as_deref();
     if let Some(bp) = matched_bundled {
-        let (merged, _) = merge_translations(&paths.bundled_pack_dir(&bp.id), true)?;
+        let (merged, _) = merge_with_names(&paths.bundled_pack_dir(&bp.id), true, &[])?;
         outdated |= hashes.get("live_translator/pretranslated.jsonl").and_then(Value::as_str)
             != Some(sha256_hex_bytes(merged.as_bytes()).as_str());
         outdated |= hashes.keys().any(|n| is_valid_extra_script_name(n) && !bp.extra_scripts.contains(n));
