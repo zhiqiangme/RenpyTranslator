@@ -18,7 +18,7 @@ use crate::fs_guard::{atomic_write, is_inside, no_links, normalize_absolute, tri
 use crate::pretranslate::export::{ExportPackOptions, ExportPackResult, generate_standalone_pack};
 use crate::pretranslate::extractor::{
     ExtractStats, QueueItem, extract_game_queue_with_paths, import_queue_from_file, load_jsonl_map,
-    load_jsonl_ordered,
+    load_ordered_with_names,
 };
 use crate::pretranslate::parser::{ParsePreview, QualityWarning, parse_and_validate, validate_entry};
 use crate::pretranslate::prompt::{ExportChunksResult, build_chunk_prompt, export_chunks_to_dir};
@@ -422,7 +422,9 @@ fn build_session_view_inner(
     let game_pretranslated_count = load_jsonl_map(&data_dir.join("pretranslated.jsonl"))
         .map(|m| m.len())
         .unwrap_or(0);
-    let game_cache_count = load_jsonl_ordered(&data_dir.join("cache.jsonl"), true)
+    let game_cache_count = load_ordered_with_names(
+        &data_dir.join("cache.jsonl"), true, &protected_names_from_config(game_config),
+    )
         .map(|m| m.len())
         .unwrap_or(0);
 

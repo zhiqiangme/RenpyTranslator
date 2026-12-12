@@ -47,6 +47,7 @@ pub struct AutoBatchResult {
     pub cancelled: bool,
     pub translated_in_run: usize,
     pub failed_in_run: usize,
+    pub unprocessed: usize,
     pub last_error: String,
     pub session: PretranslateSessionView,
 }
@@ -365,6 +366,28 @@ pub async fn pretranslate_export_pack(
     .map_err(to_err)
 }
 
+struct BatchRegistration<'a>(&'a AppState, u64);
+
+impl Drop for BatchRegistration<'_> {
+    fn drop(&mut self) {
+        end_batch_cancel(self.0, self.1);
+    }
+}
+
+fn validate_batch_row(src: &str, tr: &str, names: &[String]) -> Result<(), String> {
+    if tr.trim().is_empty() { return Err("模型返回了空译文。".into()); }
+    renpy_translator_core::pretranslate::parser::ensure_names(src, tr, names).map_err(to_err)?;
+    if renpy_translator_core::pretranslate::extractor::is_echo_with_names(src, tr, names) {
+        return Err("模型原样返回英文句子，已保留为待译。".into());
+    }
+    Ok(())
+}
+
+fn should_stop_batch(consecutive: &mut usize, saved: usize) -> bool {
+    *consecutive = if saved > 0 { 0 } else { *consecutive + 1 };
+    *consecutive >= MAX_CONSECUTIVE_BATCH_FAILURES
+}
+
 /// 使用当前游戏已配置的云端 API 或第一期本机托管模型，按批次顺序自动离线预翻译；每完成一批即原子写入草稿，支持随时中止续翻。
 #[tauri::command]
 pub async fn pretranslate_auto_batch(
@@ -380,6 +403,9 @@ pub async fn pretranslate_auto_batch(
         .try_lock()
         .map_err(|_| "已有自动批翻任务正在运行，请先等待完成或点击暂停。".to_string())?;
 
+    // 先注册再做异步探测，准备期间收到的暂停也不能丢。提前返回时自动注销。
+    let (token, mut cancel_rx) = begin_batch_cancel(&state);
+    let _registration = BatchRegistration(&state, token);
     let (loaded_root, base_cfg) = {
         let inner = state.inner.lock().map_err(|_| "内部状态锁定失败。")?;
         (inner.loaded_root.clone(), inner.config.clone())
@@ -398,7 +424,8 @@ pub async fn pretranslate_auto_batch(
         return Err("请先在「模型 API」选择翻译模型。".to_string());
     }
     if form.use_magpie {
-        magpie::probe(&base_url).await.map_err(to_err)?;
+        run_cancellable_batch(&mut cancel_rx, magpie::probe(&base_url)).await
+            .ok_or_else(|| crate::commands::CANCELLED_ERR_MSG.to_string())?.map_err(to_err)?;
     } else if is_local_gateway_url(&base_url, local_settings.port) {
         if !local_settings.enabled {
             return Err("当前指向本机托管网关，请先在「本地模型」页开启本机模型托管并选好模型。".to_string());
@@ -454,6 +481,7 @@ pub async fn pretranslate_auto_batch(
             cancelled: false,
             translated_in_run: 0,
             failed_in_run: 0,
+            unprocessed: 0,
             last_error: String::new(),
             session,
         });
@@ -469,7 +497,6 @@ pub async fn pretranslate_auto_batch(
     let batches: Vec<&[String]> = scope_items.chunks(api_batch_size).collect();
     let total_batches = batches.len();
 
-    let (token, mut cancel_rx) = begin_batch_cancel(&state);
     let mut completed_items = 0usize;
     let mut translated_in_run = 0usize;
     let mut failed_in_run = 0usize;
@@ -508,143 +535,79 @@ pub async fn pretranslate_auto_batch(
             break;
         };
 
-        match res {
-            Ok(translations) => {
-                let mut added_in_batch = 0usize;
-                for (src, tr) in chunk.iter().zip(translations.into_iter()) {
-                    if !tr.trim().is_empty() && renpy_translator_core::pretranslate::parser::ensure_names(src, &tr, &protected).is_ok() {
-                        draft.insert(src.clone(), tr);
-                        added_in_batch += 1;
-                    } else {
-                        failed_in_run += 1;
-                    }
-                }
-                if added_in_batch > 0 {
-                    let ws_c = ws.clone();
-                    let draft_c = draft.clone();
-                    let queue_c = queue.clone();
-                    match tauri::async_runtime::spawn_blocking(move || {
-                        save_draft_map(&ws_c, &draft_c, &queue_c)
-                    })
-                    .await
-                    {
-                        Ok(Ok(())) => {
-                            translated_in_run += added_in_batch;
-                            consecutive_failures = 0;
-                        }
-                        Ok(Err(err)) => {
-                            last_error = err.explain();
-                            break;
-                        }
-                        Err(err) => {
-                            last_error = format!("保存草稿失败：{err}");
-                            break;
-                        }
-                    }
+        // 正常响应与逐条回退共用校验、落盘和连续失败计数。
+        let mut accepted = Vec::new();
+        let mut fatal = false;
+        let mut record = |src: &String, tr: String, failed: &mut usize, error: &mut String| {
+            match validate_batch_row(src, &tr, &protected) {
+                Ok(()) => accepted.push((src.clone(), tr)),
+                Err(reason) => {
+                    *failed += 1;
+                    *error = reason;
                 }
             }
-            Err(err) => {
-                let err_msg = err.explain();
-                if is_fatal_batch_error(&err) {
-                    failed_in_run += chunk.len();
-                    last_error = err_msg;
-                    break;
+        };
+        match res {
+            Ok(translations) => {
+                for (src, tr) in chunk.iter().zip(translations) {
+                    record(src, tr, &mut failed_in_run, &mut last_error);
                 }
-
-                if chunk.len() > 1 {
-                    let mut added_in_fallback = 0usize;
-                    let mut fatal_hit = false;
-                    for item in *chunk {
-                        let single_slice = [item.clone()];
-                        let Some(single_res) = run_cancellable_batch(
-                            &mut cancel_rx,
-                            translate_texts_batch(&batch_cfg, &single_slice),
-                        )
-                        .await
-                        else {
-                            cancelled = true;
-                            break;
-                        };
-                        match single_res {
-                            Ok(mut out) if !out.is_empty() && !out[0].trim().is_empty() => {
-                                let tr = out.remove(0);
-                                if let Err(err) = renpy_translator_core::pretranslate::parser::ensure_names(item, &tr, &protected) {
-                                    failed_in_run += 1;
-                                    last_error = err.explain();
-                                    continue;
-                                }
-                                draft.insert(item.clone(), tr);
-                                added_in_fallback += 1;
-                            }
-                            Err(e) => {
-                                let em = e.explain();
-                                failed_in_run += 1;
-                                last_error = em.clone();
-                                if is_fatal_batch_error(&e) {
-                                    fatal_hit = true;
-                                    break;
-                                }
-                                // 单条失败后做短暂退避，防止接口抖动时无间隔猛击服务商。
-                                if run_cancellable_batch(
-                                    &mut cancel_rx,
-                                    tokio::time::sleep(Duration::from_millis(300)),
-                                )
-                                .await
-                                .is_none()
-                                {
-                                    cancelled = true;
-                                    break;
-                                }
-                            }
-                            Ok(_) => {
-                                failed_in_run += 1;
-                            }
-                        }
-                    }
-                    if added_in_fallback > 0 {
-                        let ws_c = ws.clone();
-                        let draft_c = draft.clone();
-                        let queue_c = queue.clone();
-                        match tauri::async_runtime::spawn_blocking(move || {
-                            save_draft_map(&ws_c, &draft_c, &queue_c)
-                        })
-                        .await
-                        {
-                            Ok(Ok(())) => {
-                                translated_in_run += added_in_fallback;
-                                consecutive_failures = 0;
-                            }
-                            Ok(Err(err)) => {
-                                last_error = err.explain();
+            }
+            Err(err) if chunk.len() == 1 || is_fatal_batch_error(&err) => {
+                failed_in_run += chunk.len();
+                last_error = err.explain();
+                fatal = is_fatal_batch_error(&err);
+            }
+            Err(_) => {
+                for item in *chunk {
+                    let Some(single) = run_cancellable_batch(
+                        &mut cancel_rx, translate_texts_batch(&batch_cfg, std::slice::from_ref(item))
+                    ).await else {
+                        cancelled = true;
+                        break;
+                    };
+                    match single {
+                        Ok(out) => record(item, out.into_iter().next().unwrap_or_default(), &mut failed_in_run, &mut last_error),
+                        Err(e) => {
+                            failed_in_run += 1;
+                            last_error = e.explain();
+                            if is_fatal_batch_error(&e) {
+                                fatal = true;
                                 break;
                             }
-                            Err(err) => {
-                                last_error = format!("保存草稿失败：{err}");
+                            if run_cancellable_batch(&mut cancel_rx,
+                                tokio::time::sleep(Duration::from_millis(300))).await.is_none() {
+                                cancelled = true;
                                 break;
                             }
                         }
-                    } else {
-                        consecutive_failures += 1;
-                    }
-                    if cancelled || fatal_hit || consecutive_failures >= MAX_CONSECUTIVE_BATCH_FAILURES {
-                        break;
-                    }
-                } else {
-                    // batch_size == 1 时单条非致命异常只跳过本条，连续失败满 3 次才熔断中止。
-                    failed_in_run += 1;
-                    last_error = err_msg;
-                    consecutive_failures += 1;
-                    if consecutive_failures >= MAX_CONSECUTIVE_BATCH_FAILURES {
-                        break;
                     }
                 }
             }
         }
-
-        completed_items += chunk.len();
+        let added = accepted.len();
+        if added > 0 {
+            draft.extend(accepted);
+            let ws_c = ws.clone();
+            let draft_c = draft.clone();
+            let queue_c = queue.clone();
+            let saved = tauri::async_runtime::spawn_blocking(move || {
+                save_draft_map(&ws_c, &draft_c, &queue_c)
+            }).await.map_err(|err| format!("保存草稿失败：{err}"))
+                .and_then(|result| result.map_err(to_err));
+            if let Err(err) = saved {
+                failed_in_run += added;
+                last_error = err;
+                fatal = true;
+            } else {
+                translated_in_run += added;
+            }
+        }
+        completed_items = translated_in_run + failed_in_run;
+        if cancelled || fatal || should_stop_batch(&mut consecutive_failures, added) {
+            break;
+        }
     }
-
-    end_batch_cancel(&state, token);
 
     let session = load_session_view(&paths, &root_path, &batch_cfg).map_err(to_err)?;
     let _ = app.emit(
@@ -668,6 +631,7 @@ pub async fn pretranslate_auto_batch(
         cancelled,
         translated_in_run,
         failed_in_run,
+        unprocessed: total_items.saturating_sub(completed_items),
         last_error,
         session,
     })
@@ -742,4 +706,36 @@ pub fn pretranslate_open_dir(state: State<'_, AppState>, path: String) -> Result
             .map_err(|e| CoreError::Io(e).explain())?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod batch_tests {
+    use super::*;
+
+    #[test]
+    fn rejected_rows_stop_after_three_empty_batches() {
+        let names = vec!["Eve".to_string()];
+        let mut failures = 0;
+        for attempt in 1..=3 {
+            assert!(validate_batch_row("Hello Eve!", "你好！", &names).is_err());
+            assert_eq!(should_stop_batch(&mut failures, 0), attempt == 3);
+        }
+        assert!(validate_batch_row("Hello Eve!", "你好 Eve！", &names).is_ok());
+        assert!(!should_stop_batch(&mut failures, 1));
+        assert_eq!(failures, 0);
+        for text in ["I am", "Please come here.", "{b}Go home!{/b}"] {
+            assert!(validate_batch_row(text, text, &names).is_err());
+        }
+        for text in ["NORTH", "Eve", "Ludwig van Beethoven."] {
+            assert!(validate_batch_row(text, text, &names).is_ok());
+        }
+    }
+
+    #[tokio::test]
+    async fn pause_before_first_request_does_not_send() {
+        let (tx, mut rx) = tokio::sync::watch::channel(false);
+        tx.send(true).unwrap();
+        let result = run_cancellable_batch(&mut rx, async { panic!("不应发送请求") }).await;
+        assert!(result.is_none());
+    }
 }

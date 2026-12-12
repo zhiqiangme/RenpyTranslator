@@ -519,13 +519,47 @@ fn walk_game_dir(
 
 /// 判断缓存条目是否为运行期英文原样回显（与 zz_live_translator.rpy 的过滤语义保持一致）。
 pub fn is_runtime_echo(source: &str, translation: &str) -> bool {
-    let s = source.trim();
-    let t = translation.trim();
-    s == t && s.chars().filter(|c| c.is_ascii_alphabetic()).count() >= 4
+    is_echo_with_names(source, translation, &[])
+}
+
+pub fn is_echo_with_names(source: &str, translation: &str, names: &[String]) -> bool {
+    let text = source.trim();
+    if text != translation.trim() || text.chars().any(|ch| ('\u{3400}'..='\u{9fff}').contains(&ch))
+        || text.starts_with("http://") || text.starts_with("https://") {
+        return false;
+    }
+    static MARKUP: OnceLock<Regex> = OnceLock::new();
+    static WORD: OnceLock<Regex> = OnceLock::new();
+    let markup = MARKUP.get_or_init(|| Regex::new(
+        r"\{[^{}]*\}|\[[^\]]*\]|%(?:\([^)]+\))?[-+#0-9.*]*[a-zA-Z%]"
+    ).unwrap());
+    let plain = markup.replace_all(text, " ");
+    let visible = plain.trim();
+    let words: Vec<_> = WORD.get_or_init(|| Regex::new(r"[A-Za-z]+(?:'[A-Za-z]+)?").unwrap())
+        .find_iter(visible).map(|m| m.as_str()).collect();
+    if words.len() < 2 || !words.iter().any(|w| !w.bytes().any(|b| b.is_ascii_uppercase())) {
+        return false;
+    }
+    let title = |w: &str| w.as_bytes()[0].is_ascii_uppercase();
+    if title(words[0]) && title(words[words.len() - 1])
+        && words.iter().all(|w| title(w) || matches!(*w, "de" | "del" | "der" | "van" | "von" | "of" | "the" | "and")) {
+        return false;
+    }
+    let normalize = |s: &str| s.chars().filter(|c| c.is_alphanumeric()).collect::<String>().to_lowercase();
+    let key = normalize(visible);
+    if names.iter().any(|n| normalize(n) == key) { return false; }
+    visible.trim_end_matches(['"', '\'', '”', '’', ')']).ends_with(['.', '?', '!', '…', '。', '？', '！'])
+        || words.iter().any(|w| matches!(w.to_ascii_lowercase().as_str(), "i" | "we" | "you" | "they" | "the" | "this" | "that" | "please"))
 }
 
 /// 按首次出现顺序读取 JSONL 映射（重复键后者覆盖），可选剔除运行期英文回显条目。
 pub fn load_jsonl_ordered(path: &Path, filter_echo: bool) -> CoreResult<Vec<(String, String)>> {
+    load_ordered_with_names(path, filter_echo, &[])
+}
+
+pub(super) fn load_ordered_with_names(
+    path: &Path, filter_echo: bool, names: &[String],
+) -> CoreResult<Vec<(String, String)>> {
     let mut order = Vec::<String>::new();
     let mut map = HashMap::<String, String>::new();
     if !path.is_file() {
@@ -555,7 +589,7 @@ pub fn load_jsonl_ordered(path: &Path, filter_echo: bool) -> CoreResult<Vec<(Str
         if src.trim().is_empty() || tr.trim().is_empty() {
             continue;
         }
-        if filter_echo && is_runtime_echo(src, tr) {
+        if (filter_echo && is_echo_with_names(src, tr, names)) || !super::parser::missing_names(src, tr, names).is_empty() {
             continue;
         }
         if !map.contains_key(src) {
@@ -769,12 +803,12 @@ pub(crate) fn extract_game_queue_with_paths(
 
     let mut existing_sources = HashSet::<String>::new();
     if !include_already_translated {
-        if let Ok(entries) = load_jsonl_ordered(&data_dir.join("pretranslated.jsonl"), false) {
-            existing_sources.extend(entries.into_iter().filter(|(s, tr)| super::parser::missing_names(s, tr, names).is_empty()).map(|(s, _)| s));
+        if let Ok(entries) = load_ordered_with_names(&data_dir.join("pretranslated.jsonl"), false, names) {
+            existing_sources.extend(entries.into_iter().map(|(s, _)| s));
         }
         // 读取 cache.jsonl 时剔除英文原样回显，避免未翻成功的运行期回显跳过提取。
-        if let Ok(entries) = load_jsonl_ordered(&data_dir.join("cache.jsonl"), true) {
-            existing_sources.extend(entries.into_iter().filter(|(s, tr)| super::parser::missing_names(s, tr, names).is_empty()).map(|(s, _)| s));
+        if let Ok(entries) = load_ordered_with_names(&data_dir.join("cache.jsonl"), true, names) {
+            existing_sources.extend(entries.into_iter().map(|(s, _)| s));
         }
     }
 

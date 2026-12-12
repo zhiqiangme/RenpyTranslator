@@ -673,6 +673,7 @@ export interface AutoBatchResult {
   cancelled: boolean;
   translated_in_run: number;
   failed_in_run: number;
+  unprocessed: number;
   last_error: string;
   session: PretranslateSessionView;
 }

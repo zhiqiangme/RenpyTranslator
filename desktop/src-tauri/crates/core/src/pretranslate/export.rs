@@ -106,12 +106,14 @@ pub fn generate_standalone_pack(
     let valid_root = validate_game_root(&game_root.to_string_lossy())?;
     let data_dir = game_data_dir(&valid_root)?;
 
+    let cfg = crate::config::load_game_config(paths, &valid_root)?;
+    let names = super::protected_names_from_config(&cfg);
     // 合并优先级：运行时缓存（自动剔除英文原样回显）< 原游戏已有预译文 < 本次预译文草稿。
     let mut merged: HashMap<String, String> = HashMap::new();
     let mut existing_order: Vec<String> = Vec::new();
 
     if options.merge_existing_cache {
-        let cache_entries = load_jsonl_ordered(&data_dir.join("cache.jsonl"), true)?;
+        let cache_entries = super::extractor::load_ordered_with_names(&data_dir.join("cache.jsonl"), true, &names)?;
         for (src, tr) in cache_entries {
             if !merged.contains_key(&src) {
                 existing_order.push(src.clone());
@@ -169,8 +171,6 @@ pub fn generate_standalone_pack(
     leftover.sort();
     final_order.extend(leftover);
 
-    let cfg = crate::config::load_game_config(paths, &valid_root)?;
-    let names = super::protected_names_from_config(&cfg);
     let mut jsonl_lines = Vec::<String>::with_capacity(final_order.len());
     for src in &final_order {
         if let Some(tr) = merged.get(src) {

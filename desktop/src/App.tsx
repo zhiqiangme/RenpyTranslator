@@ -2616,13 +2616,12 @@ export function App() {
         );
         setPretranslateSession(res.session);
         await refreshPretranslateChunkDetail(loadedRoot, pretranslateChunkIndex, res.session);
-        const msg = res.cancelled
-          ? `已暂停自动批翻，本次安全保存 ${res.translated_in_run} 条草稿。`
-          : res.last_error
-            ? `自动批翻结束：成功 ${res.translated_in_run} 条，失败 ${res.failed_in_run} 条（${res.last_error}）。`
-            : `自动批翻完成：新增 ${res.translated_in_run} 条草稿！`;
-        appendLog(msg, res.last_error ? 'error' : 'success');
-        pushToast(msg, res.last_error ? 'warning' : 'success');
+        const failed = Boolean(res.last_error || res.failed_in_run);
+        const msg = (res.cancelled ? '批翻已暂停' : '批翻结束') +
+          '，已保存 ' + res.translated_in_run + ' 条，失败 ' + res.failed_in_run +
+          ' 条，未处理 ' + res.unprocessed + ' 条。' + res.last_error;
+        appendLog(msg, failed ? 'error' : res.cancelled ? 'info' : 'success');
+        pushToast(msg, failed ? 'warning' : res.cancelled ? 'info' : 'success');
       } finally {
         setPretranslateBatchProgress(null);
       }
@@ -2630,7 +2629,9 @@ export function App() {
   };
 
   const handlePretranslateCancelAutoBatch = () => {
-    void api.pretranslateCancelAutoBatch();
+    void api.pretranslateCancelAutoBatch().then(accepted => {
+      if (!accepted) pushToast('当前没有可暂停的批翻任务。', 'info');
+    }).catch(err => pushToast(errorMessage(err), 'error'));
   };
 
   const handlePretranslateCopySkill = () => {
