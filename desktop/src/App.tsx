@@ -70,11 +70,30 @@ import { ApiPage } from '@/pages/ApiPage';
 import { DataPage } from '@/pages/DataPage';
 import { GameLibrary } from '@/pages/GameLibrary';
 import { GamesPage } from '@/pages/GamesPage';
-import { LocalModelPage } from '@/pages/LocalModelPage';
 import { LogsPage } from '@/pages/LogsPage';
 import { MagpiePage } from '@/pages/MagpiePage';
-import { PretranslatePage } from '@/pages/PretranslatePage';
-import { UpdatePage } from '@/pages/UpdatePage';
+
+const LocalModelPage = React.lazy(() =>
+  import('@/pages/LocalModelPage').then((page) => ({ default: page.LocalModelPage }))
+);
+const PretranslatePage = React.lazy(() =>
+  import('@/pages/PretranslatePage').then((page) => ({ default: page.PretranslatePage }))
+);
+const UpdatePage = React.lazy(() =>
+  import('@/pages/UpdatePage').then((page) => ({ default: page.UpdatePage }))
+);
+
+function PageContent({ children }: React.PropsWithChildren) {
+  return (
+    <div className="max-w-[820px] w-full mx-auto px-8 py-7 animate-page-in">
+      <React.Suspense
+        fallback={<p role="status" className="text-sm text-[var(--text-muted)]">正在加载页面…</p>}
+      >
+        {children}
+      </React.Suspense>
+    </div>
+  );
+}
 
 const EMPTY_KEY: ApiKeyDraft = { address: '', value: '' };
 const EMPTY_PARAMS: ParamsView = {
@@ -3012,7 +3031,7 @@ export function App() {
               onClearLogs={handleClearLogs}
             />
           ) : (
-            <div key={activePage} className="max-w-[820px] w-full mx-auto px-8 py-7 animate-page-in">
+            <PageContent key={activePage}>
             {activePage === 'games' && (<div className="space-y-5">
               <GamesPage
                 gameTitle={pretranslateSession?.game_root === loadedRoot ? pretranslateSession.game_name : undefined}
@@ -3297,7 +3316,7 @@ export function App() {
                 onNoticeChange={handleNoticeChange}
               />
             )}
-            </div>
+            </PageContent>
           )}
         </main>
       </div>
