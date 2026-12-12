@@ -44,6 +44,21 @@ Windows x64 桌面程序：用图形界面安装、升级和卸载汉化，配�
 3. 小游戏动态文本可用 `extraction` 声明。特殊字体、输入屏幕以及存档名列表可用 `runtime` 配置。需要专属脚本时使用 `zz_live_translator_<标识>.rpy`，安装记录会跟踪所属文件。提取器可从编译语句读取旁白、角色对话、菜单和可识别的界面文字。无可译文本的脚本也计入已读取数，无法解析的文件会逐个报告。
 4. 本机开发和制作正式包时不用本地小模型或 Magpie 生成译文。玩家的实时翻译选项保持可用。打包前运行 `pwsh -File tools/Test-TranslationNames.ps1`，检查所有正式分卷的格式、重复项、占位符和角色名单。
 
+### 维护公开译文与本地增量
+
+每条原文只维护一次。公开译文放在 `translations/<id>/`，仅限本地的译文放在 `translations-private/<id>/`。两边都按剧本保存 JSONL 分卷，可以使用相同的相对路径。调整归类时把整条记录移动到另一边，重复原文会导致校验失败。角色名单和可选的 `name-rules.json` 只维护在公开包。
+
+双击 `tools/Build-FullTranslations.cmd` 生成所有游戏的本地全量包。也可以用 PowerShell 7 单独生成一个游戏。
+
+```powershell
+pwsh -File tools/Build-FullTranslations.ps1 -Pack seven-nexus
+```
+
+- 脚本按游戏合并并校验条数、原文唯一性、非空字段、标记、占位符和人名。首次生成时没有增量就只包含公开译文。上次有增量而本次为零时会停止，保留上次的输出。
+- 在管理器中选择“自定义汉化包”，指向 `translations-full/<id>/`。该目录会在重新生成时被替换，修改译文请回到源分卷。全量表示两组现有译文的合集，可能还有未译剧情。自定义包沿用游戏原确认屏幕。
+- 每次成功校验后，脚本将非空私有增量单独存档到 `backups/translations-private/`，相同 ZIP 复用已有备份。旧的 `translations/*.bak/` 仅作历史快照，不参与合并。私有增量、全量输出及备份均不进 Git，换电脑时请单独备份私有增量。
+- 公开发行仍只读取 `translations/packs.json` 登记的公开目录。请勿把私有分卷或全量输出放进公开目录。
+
 ## API 与配置
 
 - **Magpie 网关**。在“模型 API”可通过 WinGet 安装 `yetone.Magpie.CLI`，并可直接点击“启动 Magpie 网关”拉起后台托管，或在侧边栏“Magpie”打开内嵌配置页添加 OpenCode 等供应商、填写 API Key 并配置路由组。由管理器拉起托管的 Magpie CLI 运行期间，关闭主窗口会自动收进系统托盘以保持游戏实时翻译，右键托盘可完全退出并一并停止 Magpie CLI（独立运行的 Magpie 桌面版不受影响）。需要供应商登录时，外部登录页面通过系统浏览器打开。“模型 API”直接从 Magpie 获取可用模型和路由组。默认网关地址为 `http://127.0.0.1:3425/v1`，可修改端口。[Magpie 接入文档](https://usemagpie.ai/docs/integrate)

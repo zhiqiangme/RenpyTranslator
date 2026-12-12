@@ -1,6 +1,7 @@
 ﻿param(
     [string]$Pack = "",
-    [string]$SourceDirectory = ""
+    [string]$SourceDirectory = "",
+    [switch]$PassThru
 )
 
 $ErrorActionPreference = "Stop"
@@ -145,12 +146,14 @@ function Test-PackDirectory {
             }
 
             try {
-                $record = $line | ConvertFrom-Json -ErrorAction Stop
-                if ($record.source -isnot [string] -or $record.translation -isnot [string]) {
-                    throw "source 和 translation 必须是字符串"
+                # 与安装器一样按区分大小写的字段名读取，拒绝注释、数组及非字符串字段。
+                $document = [System.Text.Json.JsonDocument]::Parse($line)
+                try {
+                    $source = $document.RootElement.GetProperty("source").GetString()
+                    $translation = $document.RootElement.GetProperty("translation").GetString()
+                } finally {
+                    $document.Dispose()
                 }
-                $source = $record.source
-                $translation = [string]$record.translation
             } catch {
                 $jsonErrorCount++
                 $issues.Add("JSON：${relPath}:${lineNumber}")
@@ -266,6 +269,7 @@ function Test-PackDirectory {
         $issues | Select-Object -First 100 | Write-Host
         throw "[$Label] 翻译人名校验失败：共 $($issues.Count) 项"
     }
+    if ($PassThru) { return $recordCount }
 }
 
 $targets = @()

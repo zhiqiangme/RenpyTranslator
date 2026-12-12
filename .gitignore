@@ -7,6 +7,8 @@ __pycache__/
 *.pyc
 *.rpyc
 *.bak
+/translations-private/
+/translations-full/
 **/bin/
 **/obj/
 desktop/node_modules/
