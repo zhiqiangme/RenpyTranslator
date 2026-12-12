@@ -132,30 +132,23 @@ pub fn snapshot_running_processes() -> Vec<RunningProcess> {
     Vec::new()
 }
 
-/// 查找当前运行的无界面版 Magpie CLI 进程（排除 Magpie 桌面版）。
-pub fn find_running_magpie_cli_processes(
+/// 崩溃恢复只能操作上次实际记录的实例。进程名仅用于排除误认，不能证明归属。
+pub fn tracked_magpie_cli(
     local_app_data: Option<&Path>,
     tracked_pid: Option<(u32, Option<u64>)>,
-) -> Vec<(u32, Option<u64>)> {
+) -> Option<(u32, u64)> {
+    let (pid, Some(created)) = tracked_pid? else { return None };
     let procs = snapshot_running_processes();
-    let desktop_running = procs
-        .iter()
-        .any(|p| is_magpie_desktop_exe(&p.exe_path, local_app_data));
-
-    let mut matched = Vec::new();
-    let mut seen = HashSet::new();
-    for proc_info in &procs {
-        let is_tracked = tracked_pid.is_some_and(|(tpid, ttime)| {
-            proc_info.pid == tpid
-                && is_pid_alive_with_time(tpid, ttime)
-                && !is_magpie_desktop_exe(&proc_info.exe_path, local_app_data)
-        });
-        let is_cli = is_magpie_cli_exe(&proc_info.exe_path, local_app_data, desktop_running);
-        if (is_tracked || is_cli) && seen.insert(proc_info.pid) {
-            matched.push((proc_info.pid, process_creation_time(proc_info.pid)));
-        }
+    let desktop_running = procs.iter().any(|p| is_magpie_desktop_exe(&p.exe_path, local_app_data));
+    let candidate = procs.iter().find(|p| p.pid == pid)?;
+    if is_magpie_cli_exe(&candidate.exe_path, local_app_data, desktop_running)
+        && process_creation_time(pid) == Some(created)
+        && is_pid_alive_with_time(pid, Some(created))
+    {
+        Some((pid, created))
+    } else {
+        None
     }
-    matched
 }
 
 /// 终止指定 PID 及其子进程树；若提供 expected_creation_time，会校验创建时间防止误杀 PID 复用后的进程。
@@ -275,6 +268,13 @@ pub fn ensure_stopped(_game_root: &Path) -> CoreResult<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn orphan_requires_recorded_pid_and_creation_time() {
+        assert_eq!(tracked_magpie_cli(None, None), None);
+        assert_eq!(tracked_magpie_cli(None, Some((123, None))), None);
+        assert_eq!(tracked_magpie_cli(None, Some((std::process::id(), Some(1)))), None);
+    }
 
     #[test]
     fn distinguishes_magpie_cli_from_desktop_and_unrelated_binaries() {

@@ -11,7 +11,7 @@ use renpy_translator_core::fs_guard::{read_json_object, write_json_object};
 use renpy_translator_core::local_model::job_object::{
     is_pid_alive_with_time, process_creation_time,
 };
-use renpy_translator_core::process::{find_running_magpie_cli_processes, terminate_process_tree};
+use renpy_translator_core::process::{tracked_magpie_cli, terminate_process_tree};
 use renpy_translator_core::{magpie, secret};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -141,10 +141,10 @@ impl MagpieEmbed {
                 .unwrap_or_else(|| !(map.contains_key("port") && map.contains_key("key"))),
             None => true,
         };
-        let prev_tracked_pid = existing.as_ref().and_then(read_tracked_pid);
+        let prev_tracked_pid = existing.as_ref().filter(|_| !prev_clean_exit).and_then(read_tracked_pid);
         let lad = local_app_data();
         let headless_running =
-            !find_running_magpie_cli_processes(lad.as_deref(), prev_tracked_pid).is_empty();
+            tracked_magpie_cli(lad.as_deref(), prev_tracked_pid).is_some();
 
         if let Ok(mut lc) = self.lifecycle.lock() {
             lc.owned = None;
@@ -188,7 +188,7 @@ impl MagpieEmbed {
         }
         if ambiguous {
             let lad = local_app_data();
-            if !find_running_magpie_cli_processes(lad.as_deref(), prev_tracked).is_empty() {
+            if tracked_magpie_cli(lad.as_deref(), prev_tracked).is_some() {
                 return MagpieExitAction::PromptOrphan;
             }
         }
@@ -218,10 +218,8 @@ impl MagpieEmbed {
 
         if stop_orphan_cli == Some(true) {
             let lad = local_app_data();
-            for (pid, creation_time) in
-                find_running_magpie_cli_processes(lad.as_deref(), prev_tracked)
-            {
-                terminate_process_tree(pid, creation_time);
+            if let Some((pid, created)) = tracked_magpie_cli(lad.as_deref(), prev_tracked) {
+                terminate_process_tree(pid, Some(created));
             }
             write_clean_exit_marker(home, true, true);
             return;
@@ -296,12 +294,12 @@ impl MagpieEmbed {
         {
             if let Ok(mut lc) = self.lifecycle.lock()
                 && lc.owned.is_none()
-                && let Some((pid, ct)) = lc.previous_tracked_pid
-                && is_pid_alive_with_time(pid, ct)
+                && let Some((pid, Some(created))) = lc.previous_tracked_pid
+                && is_pid_alive_with_time(pid, Some(created))
             {
                 lc.owned = Some(OwnedMagpieProcess {
                     pid,
-                    creation_time: ct,
+                    creation_time: Some(created),
                 });
                 lc.ambiguous_orphan = false;
             }
@@ -339,7 +337,10 @@ impl MagpieEmbed {
         if let Some(ct) = creation_time {
             state.insert("creation_time".into(), Value::from(ct));
         }
-        write_json_object(&session, &state).map_err(|err| err.to_string())?;
+        if let Err(err) = write_json_object(&session, &state) {
+            terminate_process_tree(pid, creation_time);
+            return Err(err.to_string());
+        }
 
         for _ in 0..25 {
             if magpie::web_key_accepted(port, &key).await {
@@ -383,21 +384,26 @@ impl MagpieEmbed {
     /// 停止仅由管理器托管拉起的 Magpie CLI，绝不终止 Magpie 桌面版或外部自启实例。
     pub async fn stop_owned(&self, app: &AppHandle, home: &Path) -> Result<bool, String> {
         let mut session = self.url.lock().await;
-        let owned = match self.lifecycle.lock() {
-            Ok(mut lc) => lc.owned.take(),
-            Err(_) => None,
-        };
+        // 停止失败时保留会话和托管状态，允许再次尝试。退出监听器可能先一步清理。
+        let owned = self.lifecycle.lock().map_err(|_| "托管状态不可用。")?.owned.clone();
         let Some(proc_info) = owned else {
             return Ok(false);
         };
+        let pid = proc_info.pid;
+        let creation_time = proc_info.creation_time;
+        tokio::task::spawn_blocking(move || {
+            terminate_process_tree(pid, creation_time);
+            if is_pid_alive_with_time(pid, creation_time) {
+                Err("停止 Magpie CLI 失败，进程仍在运行，请稍后重试。".to_string())
+            } else {
+                Ok(())
+            }
+        }).await.map_err(|err| err.to_string())??;
+        self.lifecycle.lock().map_err(|_| "托管状态不可用。")?.owned = None;
         if let Some(view) = app.get_webview(LABEL) {
             let _ = view.close();
         }
         *session = None;
-        let pid = proc_info.pid;
-        let creation_time = proc_info.creation_time;
-        let _ = tokio::task::spawn_blocking(move || terminate_process_tree(pid, creation_time))
-            .await;
         write_clean_exit_marker(home, false, true);
         drop(session);
         tray::sync_tray(app);

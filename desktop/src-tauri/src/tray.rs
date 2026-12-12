@@ -8,7 +8,7 @@ use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent}
 use tauri::{AppHandle, Emitter, Manager};
 
 use crate::commands::AppState;
-use crate::magpie_embed::{MagpieEmbed, MagpieExitAction};
+use crate::magpie_embed::MagpieEmbed;
 
 pub const TRAY_ID: &str = "renpy-local-model-tray";
 
@@ -226,16 +226,9 @@ pub fn handle_menu_event(app_handle: &AppHandle, event_id: &str) {
                 show_main_window(app_handle);
                 return;
             }
-            let embed = app_handle.state::<MagpieEmbed>();
-            if embed.exit_action() == MagpieExitAction::PromptOrphan {
-                show_main_window(app_handle);
-                let _ = app_handle.emit("request-app-exit", ());
-                return;
-            }
-            embed.shutdown_on_exit(&state.paths.home, None);
-            mgr.shutdown_sync();
-            remove_tray(app_handle);
-            app_handle.exit(0);
+            // 由前端统一检查未保存编辑和独立运行的 Magpie 配置任务。
+            show_main_window(app_handle);
+            let _ = app_handle.emit("request-app-exit", ());
         }
         _ => {}
     }

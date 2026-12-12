@@ -914,9 +914,22 @@ export function App() {
       mode: 'confirm',
       tone: 'info',
       title: '关闭 Magpie CLI（无界面版）',
-      body: '请问 Magpie CLI（无界面版）是否正在使用？\n如果没在使用的话，点击「是」来关闭 Magpie CLI。',
+      body: '检测到上次异常退出后仍在运行的托管实例。是否停止该实例？',
       confirmText: '是',
       cancelText: '否（保持运行）',
+    });
+    return confirmed;
+  };
+
+  const confirmExitEdits = async () => {
+    if (!anyConfigDirty && !pretranslatePreview && !pretranslateImportText.trim()) return true;
+    const { confirmed } = await showNotice({
+      mode: 'confirm',
+      tone: 'info',
+      title: '有未保存的更改',
+      body: '退出后将丢失尚未保存的配置、预译文输入或预览。确定退出？',
+      confirmText: '放弃并退出',
+      cancelText: '继续编辑',
     });
     return confirmed;
   };
@@ -938,17 +951,7 @@ export function App() {
       const willMinimizeToTray = localEnabled || magpieAction === 'auto_stop';
       let stopMagpieCli: boolean | undefined;
       if (!willMinimizeToTray) {
-        if (anyConfigDirty) {
-          const { confirmed } = await showNotice({
-            mode: 'confirm',
-            tone: 'info',
-            title: '有未保存的配置更改',
-            body: '当前游戏的模型 API 或高级设置尚未保存，确认放弃这些更改并退出管理器？',
-            confirmText: '放弃并退出',
-            cancelText: '继续编辑',
-          });
-          if (!confirmed) return;
-        }
+        if (!(await confirmExitEdits())) return;
         stopMagpieCli = await askMagpieExitDecision(magpieAction);
       }
       const res = await api.finishWindowClose(stopMagpieCli);
@@ -989,6 +992,7 @@ export function App() {
 
     closePendingRef.current = true;
     try {
+      if (!(await confirmExitEdits())) return;
       const stopMagpieCli = await askMagpieExitDecision();
       await api.localExitApp(stopMagpieCli);
     } catch (err) {
