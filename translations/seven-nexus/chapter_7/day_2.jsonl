@@ -23,7 +23,7 @@
 {"source":"I feel okay now.","translation":"现在感觉还行。"}
 {"source":"But last night… it came out of nowhere. One second I was fine, the next my knees were giving out. I could barely stand.","translation":"可昨晚……一点征兆都没有。前一秒还好好的，下一秒腿就软了。差点连站都站不稳。"}
 {"source":"That shouldn't be happening so quickly. Your Essence was fully replenished yesterday.","translation":"不该这么快的。昨天你的精气才刚补满。"}
-{"source":"You should have several good days… days where you can function properly, move freely… live as close to normal as the circumstances allow.","translation":"你本该有好几天状态都不错……能正常活动，来去自如……在眼下的条件下，尽可能地过几天正常日子。"}
+{"source":"You should have several good days… days where you can function properly, move freely… live as close to normal as the circumstances allow.","translation":"你本该有好几天都精神不错……能自如地走动，做自己想做的事……就算条件有限，也能尽量过得像个普通人。"}
 {"source":"The exhaustion shouldn't arrive until… This means it’s accelerating…","translation":"那股倦意本该再过些日子才……这说明它来得越来越快了……"}
 {"source":"It's fucking unfair.","translation":"这他妈也太不公平了。"}
 {"source":"How are you supposed to help this guy if you pass out every ten seconds? We barely got here before your battery started flashing red.","translation":"每隔十秒就晕一次，还叫你怎么帮那家伙？咱们前脚才到，你这电量就开始闪红灯了。"}
@@ -121,7 +121,7 @@
 {"source":"{i}Haelo doesn't finish. But the unsaid words hang between us. Rhett's jaw works. His shoulders drop another fraction.{/i}","translation":"{i}Haelo 没把话说完。可那没说出口的话就悬在我们之间。Rhett 动了动腮帮子。肩膀又往下垂了些。{/i}"}
 {"source":"...Fine. Get in.","translation":"……行吧。上车。"}
 {"source":"{i}I open my mouth to ask him about the workers from before not knowing his name. But then think better of it.{/i}","translation":"{i}我张开嘴，想问他刚才那几个工人怎么连他的名字都不知道。转念一想，还是算了。{/i}"}
-{"source":"The engine coughs twice before it catches, and we pull out of the junkyard.","translation":"引擎咳嗽了两声才打着火，我们驶出了废品场。"}
+{"source":"The engine coughs twice before it catches, and we pull out of the junkyard.","translation":"引擎吭哧了两声才打着火，我们驶出了废品场。"}
 {"source":"The scenery changes. The warehouses and industrial lots give way to low-rise buildings with peeling paint and barred windows. Broken streetlights. Shuttered shops with graffiti on the security gates.","translation":"窗外的景色变了。仓库和工业用地逐渐被低矮的楼房取代，墙皮剥落，窗户装着铁栏。坏掉的路灯。店铺大门紧闭，防盗门上满是涂鸦。"}
 {"source":"The truck stops, and what I see makes my chest fill with something between joy and pain.","translation":"卡车停下，眼前的景象让一种介于喜悦和心痛之间的情绪涨满了我的胸口。"}
 {"source":"I know this neighborhood. This is where Rishaan grew up. Where two kids built a base out of scrap and pretended what they had was enough.","translation":"我认得这个街区。Rishaan 就是在这儿长大的。两个小孩曾在这儿用废品搭起一座秘密基地，假装手头那点东西就已经足够了。"}
@@ -188,11 +188,11 @@
 {"source":"About damn time, Mule.","translation":"你他妈可算回来了，骡子。"}
 {"source":"All done with the run? You'd better be. It's past noon and you've still got half the yard to sort.","translation":"货都收齐了吧？最好是收齐了。都过十二点了，还有半个场子的货等着你分拣呢。"}
 {"source":"{i}“Mule.” The nickname lands in the air, smooth and absorbed in a way Rhett's real name apparently hasn't been. The men at the nearest sorting station don't react.{/i}","translation":"{i}“骡子”。这外号叫得顺口，旁人也听惯了。Rhett 的真名显然没这待遇。最近那个分拣台的工人连眼皮都没抬。{/i}"}
-{"source":"Run's done. But I wasn't able to pick up the last load.","translation":"都跑完了。可最后一车货没收到。"}
-{"source":"What do you mean you weren't able to pick it up? The address was right there on the sheet! What did you do, get lost?","translation":"什么叫没收到？地址不就写在单子上吗！你干吗去了，迷路了？"}
+{"source":"Run's done. But I wasn't able to pick up the last load.","translation":"都跑完了。不过，最后一趟没能把货拉回来。"}
+{"source":"What do you mean you weren't able to pick it up? The address was right there on the sheet! What did you do, get lost?","translation":"什么叫没拉回来？地址不就写在单子上吗！你干吗去了，迷路了？"}
 {"source":"…The address was wrong. There was nothing there.","translation":"……地址错了。那地方什么都没有。"}
 {"source":"{i}The boss's face reddens. He steps closer.{/i}","translation":"{i}老板脸涨得通红，往前逼近一步。{/i}"}
-{"source":"You went to the wrong address is what happened. You can't even read a goddamn piece of paper without screwing it up.","translation":"是你自己跑错了地方吧。给你张纸照着念都他妈能念错。"}
+{"source":"You went to the wrong address is what happened. You can't even read a goddamn piece of paper without screwing it up.","translation":"分明是你自己跑错了地方！地址白纸黑字写在那儿，你他妈都能看错！"}
 {"source":"And now the client's gonna call me, and I'm gonna have to explain that my guy can't read!","translation":"这下客户该打电话来找我了，我还得跟人解释，我手底下的人不识字！"}
 {"source":"I swear, Mule, you're more useless than the junk around here. At least the junk has resale value.","translation":"说真的，骡子，你比这堆破烂还没用。破烂好歹还能卖俩钱。"}
 {"source":"{i}Rhett doesn't say anything. His face is blank. His body is still.{/i}","translation":"{i}Rhett 什么也没说。脸上没有表情。身体一动不动。{/i}"}
@@ -245,7 +245,7 @@
 {"source":"Nobody's gonna hit the switch.","translation":"没人会按开关。"}
 {"source":"You don't know that. You can't see the controls from the inside.","translation":"那可说不准。你在里面又看不到控制台。"}
 {"source":"We'll stay here. We'll make sure nobody touches anything.","translation":"我们在这儿守着。保证谁都碰不了。"}
-{"source":"{i}He looks at me for a long moment. When he speaks, his voice is quiet. Strained. Like the words cost him something.{/i}","translation":"{i}他看了我好一会儿。开口时，声音很轻，很紧。像是费了好大力气才挤出这几个字。{/i}"}
+{"source":"{i}He looks at me for a long moment. When he speaks, his voice is quiet. Strained. Like the words cost him something.{/i}","translation":"{i}他看了我好一会儿。再开口时，声音又轻又涩，像是费了好大劲儿才挤出这几个字。{/i}"}
 {"source":"...Okay. Thanks.","translation":"……好。谢谢。"}
 {"source":"{i}He climbs in while we keep watch.{/i}","translation":"{i}他爬了进去，我们在外面守着。{/i}"}
 {"source":"It’s lunch break. The workers gather around a fire barrel, metal chairs arranged in a rough circle. There are exactly enough for everyone there.","translation":"午休时间到了。工人们聚在生了火的铁桶旁。几把金属椅子松松散散地围成一圈，正好够围在那儿的人坐。"}
@@ -351,7 +351,7 @@
 {"source":"I mean, we’ve been here one day, and I already know you’re a real pro at fixing stuff.","translation":"你看，我们才来一天，我就知道你修东西是个行家了。"}
 {"source":"{i}Rhett looks at me. Something in his expression softens just a fraction.{/i}","translation":"{i}Rhett 看向我。脸上的神情稍稍柔和了些。{/i}"}
 {"source":"Yeah… That's what I figure.","translation":"嗯……我也是这么想的。"}
-{"source":"{i}I glance at Haelo. I thought he’d say something, express his honest feelings on the matter, like he usually does.{/i}","translation":"{i}我瞥了眼 Haelo。我以为他会像往常一样，说点什么，坦率地谈谈他对这件事的看法。{/i}"}
+{"source":"{i}I glance at Haelo. I thought he’d say something, express his honest feelings on the matter, like he usually does.{/i}","translation":"{i}我瞥了 Haelo 一眼。我还以为他会像往常一样，直截了当地说出自己的想法。{/i}"}
 {"source":"{i}But he keeps silent. He’s watching Rhett, his mouth pressed into a thin line, his eyes colder than I’m used to.{/i}","translation":"{i}可他一声不吭，只是望着 Rhett，嘴唇抿成一条细线。那眼神里的冷意，我很少见到。{/i}"}
 {"source":"I've gotta go.","translation":"我得走了。"}
 {"source":"I don’t think it does. At least… not in this case. You've been here for months. You said it yourself.","translation":"我觉得未必。至少……这儿不是这样。你已经来了好几个月了。你自己说的。"}

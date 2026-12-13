@@ -22,7 +22,7 @@
 {"source":"{i}Horne ignores me. He turns toward the couch.{/i}","translation":"{i}Horne 没理我，转头看向沙发。{/i}"}
 {"source":"Hey. Nice couch. Looks real comfortable. Probably big enough for three.","translation":"哟。沙发不错啊。看着就舒服。估计睡三个人都够了。"}
 {"source":"Must be fucking great for guests who need somewhere to sleep. If you ever had any.","translation":"要是哪天有客人没地方睡，那可就他妈太方便了。前提是你有客人的话。"}
-{"source":"The heating is excellent as well. I imagine nights here are quite pleasant. For… whoever happens to be present.","translation":"暖气也很足。想必在这里过夜相当惬意。不管是……谁在这里过夜。"}
+{"source":"The heating is excellent as well. I imagine nights here are quite pleasant. For… whoever happens to be present.","translation":"暖气也很足。想必晚上睡在这里一定很舒服。要是……有人能留下过夜的话。"}
 {"source":"{i}Hue's face drains of color. His gaze drops to the floor.{/i}","translation":"{i}Hue 脸上的血色褪得一干二净。他垂眼看向地板。{/i}"}
 {"source":"I know. I should have… I know.","translation":"我知道。我本该……我知道。"}
 {"source":"The weight we added was never ours to place. Let us take it back.","translation":"这重担本就不该由我们加在他肩上。替他卸下来吧。"}
@@ -149,7 +149,7 @@
 {"source":"There’s darkness. And then… light. And something like water receding from sand, revealing the shapes underneath.","translation":"一片黑暗。接着……有了光。仿佛潮水从沙滩上退去，露出了底下的轮廓。"}
 {"source":"A house. Blurred at the edges. Soft, like a drawing someone smudged with their thumb before the ink dried.","translation":"一栋房子。边缘模糊，柔柔的，像一幅墨迹未干就被人用拇指蹭花了的画。"}
 {"source":"A hallway. A door. A hand on the door handle.","translation":"一条走廊。一扇门。一只搭在门把上的手。"}
-{"source":"I'm looking up. I'm very small. His face is high above me, framed by the door, and the ceiling behind him is so far away it might as well be the sky.","translation":"我仰着头。我还很小很小。他的脸高高在上，嵌在门框里，身后的天花板远得像天一样。"}
+{"source":"I'm looking up. I'm very small. His face is high above me, framed by the door, and the ceiling behind him is so far away it might as well be the sky.","translation":"我仰着头。那时我还很小很小，得仰得很高，才能看见门框里他的脸。他身后的天花板远得像天一样。"}
 {"source":"{i}Hue’s face. Younger. The lines under his eyes aren't as deep. The stubble is lighter.{/i}","translation":"{i}Hue 的脸。更年轻。眼下的纹路还没那么深。胡茬也淡些。{/i}"}
 {"source":"{i}But the expression… the expression is the same one I saw thirty seconds ago.{/i}","translation":"{i}可那表情……和我三十秒前看到的一模一样。{/i}"}
 {"source":"{i}Pain. Guilt. And relief. The relief of a person who has decided to stop carrying something heavy and is about to set it down. The relief of walking away.{/i}","translation":"{i}痛苦。愧疚。还有如释重负。一个人决意不再背着某样沉甸甸的东西，眼看就要把它放下时的轻松。转身离去的轻松。{/i}"}
@@ -169,7 +169,7 @@
 {"source":"It's okay. Mommy's here. You wondering where Daddy went?","translation":"没事了。妈妈在呢。想知道爸爸去哪儿了吗？"}
 {"source":"Daddy won't live with us anymore. But we're going to be okay. I promise.","translation":"以后爸爸就不跟我们一起住了。不过咱们会好好的。妈妈保证。"}
 {"source":"{i}She doesn't sound convincing.{/i}","translation":"{i}听着不太像真的。{/i}"}
-{"source":"{i}And I remember fear. Not the fear of monsters or the dark. The fear of a space in the hallway where a shape used to stand, and the shape is gone, and nobody is going to put it back.{/i}","translation":"{i}我还记得那份害怕。不是怕怪物，也不是怕黑。是走廊上那个原本站着人影的地方，如今空了，人影不见了，再也不会有人把它放回去了。{/i}"}
+{"source":"{i}And I remember fear. Not the fear of monsters or the dark. The fear of a space in the hallway where a shape used to stand, and the shape is gone, and nobody is going to put it back.{/i}","translation":"{i}我还记得那时有多害怕。那跟怕怪物、怕黑都不一样。走廊上原本站着一个人，如今那里空了，再也没人能把他带回来。{/i}"}
 {"source":"The memory dissolves. But the fear doesn't…","translation":"记忆消散了。恐惧却还在……"}
 {"source":"Another one comes. A small living room. A kitchen. Clearer this time. The edges of the memory are sharper, the details more specific.","translation":"又一段记忆浮上来。一间小客厅。一间厨房。这次更清楚了。轮廓更分明，细节也更真切。"}
 {"source":"{i}My mom's hands. Always moving. Wiping the counter, checking her phone, tucking a strand of hair behind her ear.{/i}","translation":"{i}妈妈的手。总也闲不下来。擦擦台面，看看手机，把一缕头发别到耳后。{/i}"}
@@ -298,7 +298,7 @@
 {"source":"{i}The kitchen is full of it. It’s seeping from the oven. Inside, something is burning. The smoke alarm is screaming.{/i}","translation":"{i}厨房里全是烟。从烤箱里冒出来的。里面有什么东西烧着了。烟雾报警器尖叫个不停。{/i}"}
 {"source":"{i}I remember fear. Fear so sharp and sudden it hits me like the exhaustion does. Everywhere at once.{/i}","translation":"{i}我记得那股恐惧。来得又猛又突然，像浑身脱力时一样，一下子攫住了我全身。{/i}"}
 {"source":"MOM!","translation":"妈！"}
-{"source":"{i}She's on the couch. Her posture is loose, her eyes fixed on a point on the wall that doesn't have anything on it.{/i}","translation":"{i}她在沙发上。身子松松地靠着，眼睛直勾勾盯着墙上一个什么都没有的地方。{/i}"}
+{"source":"{i}She's on the couch. Her posture is loose, her eyes fixed on a point on the wall that doesn't have anything on it.{/i}","translation":"{i}她松松地靠在沙发上，两眼直勾勾地盯着面前那堵空白的墙。{/i}"}
 {"source":"Mom- the oven- did you leave something in the-","translation":"妈——烤箱——你是不是把什么东西落在——"}
 {"source":"Hmm?","translation":"嗯？"}
 {"source":"Oh, Grey. Hi, baby. When did you get home?","translation":"哦，Grey。嗨，宝贝。什么时候回来的？"}
@@ -341,7 +341,7 @@
 {"source":"{i}I remember feeling like I was falling. And knowing, with the clarity that only the worst moments bring, that there was no way back up…{/i}","translation":"{i}我记得自己像在往下坠。只有在最糟糕的时刻，人才会那么清醒地知道，再也爬不上去了……{/i}"}
 {"source":"The memory bleeds into another.","translation":"这段记忆渐渐渗进了下一段。"}
 {"source":"The night before. We're packing her things. Her favorite blanket. The photos from her desk.","translation":"动身前一晚。我们在收拾她的东西。她最爱的毯子。桌上的照片。"}
-{"source":"{i}My hands are trembling. My heart makes dull thuds in my chest. My body and brain are numb, because feeling something right now would cause me to curl on the floor and cry.{/i}","translation":"{i}我手抖个不停。心脏在胸腔里一下一下闷响。身体和脑子都麻木了，因为这会儿只要让我感觉到一点儿什么，我就会蜷在地上痛哭。{/i}"}
+{"source":"{i}My hands are trembling. My heart makes dull thuds in my chest. My body and brain are numb, because feeling something right now would cause me to curl on the floor and cry.{/i}","translation":"{i}我的手抖个不停，心在胸口咚、咚地闷响。我整个人都麻木了，连脑子也是。这会儿只要恢复一点知觉，我就会蜷在地上大哭起来。{/i}"}
 {"source":"{i}And I can't. I have to be strong for her, because she's always been strong for me.{/i}","translation":"{i}可我不能。我得为她撑住。一直以来，她都是这样为了我撑过来的。{/i}"}
 {"source":"Grey, baby, where did I put the white scarf? The blue one is here, but I had a white one too… Didn't I?","translation":"Grey，宝贝，我把白围巾搁哪儿了？蓝的在这儿，可我还有条白的呀……是吧？"}
 {"source":"You're wearing it, Mom.","translation":"你戴着呢，妈。"}

@@ -74,7 +74,7 @@
 {"source":"There was an emergency at work. A project deadline moved up. My colleague couldn't handle it alone, and I…","translation":"工作上出了点急事。有个项目突然要提前交。我同事一个人忙不过来，我就……"}
 {"source":"I tried to get away sooner. I really did…","translation":"我想早点脱身的。真的……"}
 {"source":"{i}His eyes keep moving away from mine, darting to the merry-go-round, to the ground, to anywhere that isn't my face.{/i}","translation":"{i}他的目光一直在躲着我，一会儿瞟向旋转木马，一会儿瞟向地面，哪儿都看，就是不看我的脸。{/i}"}
-{"source":"{i}I exhale. Relief is still there. But underneath, there’s something quieter. Something that hurts.{/i}","translation":"{i}我呼出一口气。心里那块石头总算落了地。可底下还压着另一种更轻的感觉。隐隐作痛。{/i}"}
+{"source":"{i}I exhale. Relief is still there. But underneath, there’s something quieter. Something that hurts.{/i}","translation":"{i}我长舒了一口气。心里那块石头落了地，这才觉出底下还压着一丝隐隐的痛。{/i}"}
 {"source":"Three hours.","translation":"三个小时。"}
 {"source":"I know. I know how long it's been. There's no excuse-","translation":"我知道。我知道过了多久。我没什么好辩解的——"}
 {"source":"Damn right. There isn't. You made him wait three hours.","translation":"可他妈不就是没得辩吗。你让他等了整整三个小时。"}
@@ -116,9 +116,9 @@
 {"source":"This looks super fun.","translation":"看起来也太好玩了吧。"}
 {"source":"Yeah. I really wanted to come here with-","translation":"是啊。我一直特别想跟——"}
 {"source":"-with some friends. The ones I have left, I mean. But nobody was free.","translation":"——跟几个朋友一起来。我是说，还剩下的那几个。可谁都没空。"}
-{"source":"And a guy my age alone at a fair is… you know. Sad.","translation":"我这岁数的人，自己一个人逛游园会……你懂的。怪凄凉的。"}
-{"source":"{i}The redirect is clumsy. “Friends” doesn't sound like the word he was reaching for. But I don’t push.{/i}","translation":"{i}这弯拐得实在生硬。“朋友”听着可不像他原本想说的词。不过我没追问。{/i}"}
-{"source":"{i}He’s looking around, his eyes scanning the stalls, and something in his posture shifts. He smiles, his eyes crinkling in the corners.{/i}","translation":"{i}他四下张望，目光扫过一个个摊位，身姿也跟着有了微妙的变化。他笑起来，眼角挤出细细的纹路。{/i}"}
+{"source":"And a guy my age alone at a fair is… you know. Sad.","translation":"再说了，到了我这把年纪，还一个人逛游园会……你懂的。怪凄凉的。"}
+{"source":"{i}The redirect is clumsy. “Friends” doesn't sound like the word he was reaching for. But I don’t push.{/i}","translation":"{i}他这话转得实在生硬。我总觉得他刚才想说的并不是“朋友”。不过我没追问。{/i}"}
+{"source":"{i}He’s looking around, his eyes scanning the stalls, and something in his posture shifts. He smiles, his eyes crinkling in the corners.{/i}","translation":"{i}他环顾四周，目光扫过一个个摊位，身子也渐渐放松下来。他笑了，眼角漾起细细的纹路。{/i}"}
 {"source":"A place like this really makes you want to grab a pencil and draw everything.","translation":"一到这种地方，就特别想抓起铅笔，把看到的一切都画下来。"}
 {"source":"Look at that kid over there… the way she's hunched over her notebook. That's a whole composition right there.","translation":"瞧那边那个小姑娘……她弓着身子趴在本子上的样子。现成的一幅画，构图都齐了。"}
 {"source":"I thought the exact same thing. When we got here. I wanted to draw so much that my fingers were itching.","translation":"我刚到这儿的时候，想的跟你一模一样。想画画想得手指都痒了。"}
@@ -192,7 +192,7 @@
 {"source":"{i}I look at Hue's face. Then at the merry-go-round. Then back at Hue's face. He looks so hopeful it almost hurts.{/i}","translation":"{i}我看看 Hue 的脸，又看看旋转木马，再看看 Hue。他满脸的期盼，看得我心里都有些发疼。{/i}"}
 {"source":"Uh, sure. Let's do it.","translation":"呃，好啊。走吧。"}
 {"source":"Really? You’ll… Okay. Let's go.","translation":"真的？你愿意……好。走吧。"}
-{"source":"I’d rather have a rusty railroad spike shoved up my-","translation":"我宁可拿根生锈的道钉（rusty railroad spike）捅进我的——"}
+{"source":"I’d rather have a rusty railroad spike shoved up my-","translation":"我宁可让人拿根锈迹斑斑（rusty）的道钉捅进我的——"}
 {"source":"So you're not going then. Okay. You can wait here.","translation":"那就是你不去了。行。你在这儿等吧。"}
 {"source":"This is exciting! I hope the children and their parents won’t mind us taking three spots for this round.","translation":"真令人期待！希望这一轮我们占了三个位置，孩子们和家长不会介意。"}
 {"source":"We walk to the merry-go-round. Haelo is already choosing his horse when the operator looks up at him and stops.","translation":"我们走向旋转木马。Haelo 都已经开始挑马了，工作人员一抬头看见他，愣了愣。"}
@@ -281,19 +281,19 @@
 {"source":"I spent three weeks begging the client to approve it. They thought I was insane. A tree. In the middle of a restaurant. But I…","translation":"为了让客户点头，我足足求了他们三个星期。他们觉得我疯了。一棵树。种在餐厅正中央。可是我……"}
 {"source":"…You wanted something alive in the center.","translation":"……你想在正中央放一样活的东西。"}
 {"source":"Something that grows and changes with the seasons. So the restaurant is never the same room twice.","translation":"能生长，能随四季变化。这样每次走进餐厅，看到的都不一样。"}
-{"source":"{i}Hue has gone completely still, his eyes locked on me.{/i}","translation":"{i}Hue 彻底不动了，目光牢牢定在我身上。{/i}"}
+{"source":"{i}Hue has gone completely still, his eyes locked on me.{/i}","translation":"{i}Hue 一动不动地望着我，眼睛都没眨一下。{/i}"}
 {"source":"Yes. I wanted the space to evolve. To breathe. I wanted… a beating heart.","translation":"对。我希望这个空间会变化，会呼吸。我想给它……一颗跳动的心脏。"}
-{"source":"They wanted a chandelier. Something impressive. Something that made a statement.","translation":"他们想挂一盏枝形吊灯。要够气派，能彰显这地方的主张。"}
-{"source":"And I kept saying… the statement IS the tree. The statement is that this building is alive. That the people eating dinner under it are part of something larger than a meal.","translation":"可我一直说……那棵树本身就是我们的主张。我们想说，这栋楼是活的。在树下用餐的人，也成了某种远比一顿饭更宏大的事物的一部分。"}
+{"source":"They wanted a chandelier. Something impressive. Something that made a statement.","translation":"他们想挂一盏枝形吊灯。要够气派，让人一眼就看出这栋楼的与众不同。"}
+{"source":"And I kept saying… the statement IS the tree. The statement is that this building is alive. That the people eating dinner under it are part of something larger than a meal.","translation":"可我一直说……有那棵树就够了。它会让人看见，这栋楼是活的。坐在树下的人也不只是在吃一顿饭，他们也成了这份生机的一部分。"}
 {"source":"You saw exactly what I meant, Grey.","translation":"Grey，你完全看懂了我想表达的东西。"}
-{"source":"{i}The silence that follows is full of something I can feel but can't name. A connection that runs deeper than shared aesthetic sensibility and taste.{/i}","translation":"{i}接下来的沉默里满是某种我能感觉到，却叫不出名字的东西。把我们连在一起的，远不止相似的审美和品味。{/i}"}
+{"source":"{i}The silence that follows is full of something I can feel but can't name. A connection that runs deeper than shared aesthetic sensibility and taste.{/i}","translation":"{i}我们都没再说话。那一刻，我能感觉到我们之间有种说不清的默契。把我们连在一起的，远不止相近的品味。{/i}"}
 {"source":"{i}The server clears our plates. Hue looks around the space, his smile turning smaller. More fragile.{/i}","translation":"{i}服务生收走了餐盘。Hue 环顾四周，嘴角的笑意淡了些，也脆弱了些。{/i}"}
 {"source":"I designed this restaurant to feel like… coming home. Warm and welcoming, a place where people want to stay even after the food's gone.","translation":"我设计这家餐厅时，想让人一进来就像……回到家。暖暖的，有人盼着你来。哪怕饭都吃完了，也舍不得走。"}
 {"source":"And I designed it for celebrations. Birthdays, anniversaries, promotions, engagements… I wanted it to feel like the room was proud of you.","translation":"我还想让大家来这里庆祝。生日、纪念日、升职、订婚……我希望你会觉得，连这间屋子都在为你骄傲。"}
 {"source":"That was the brief I gave myself.","translation":"这是我给自己定的设计要求。"}
 {"source":"It does feel like that. It really does.","translation":"确实有这种感觉。真的。"}
 {"source":"Have you celebrated anything here yourself?","translation":"你自己来这儿庆祝过什么吗？"}
-{"source":"I come here to eat alone sometimes. The food is good. And I like sitting in a room I built for celebrations… even when I don't have one myself.","translation":"我有时会一个人来吃饭。菜很好吃。而且我喜欢坐在自己为庆祝而建的屋子里……哪怕我自己没什么可庆祝的。"}
+{"source":"I come here to eat alone sometimes. The food is good. And I like sitting in a room I built for celebrations… even when I don't have one myself.","translation":"我有时会一个人来这儿吃饭。这里的菜很好吃。我也喜欢坐在这间专为人们庆祝喜事而设计的餐厅里……哪怕我自己没什么可庆祝的。"}
 {"source":"Even the sweetest wine turns thin when the table is set for one.","translation":"一个人入席，再甜的酒也淡了。"}
 {"source":"Stand beside what you've built without shrinking.","translation":"站在自己的作品旁，大大方方地挺起胸膛。"}
 {"source":"That sounds lonely…","translation":"听起来好孤单……"}
@@ -301,7 +301,7 @@
 {"source":"Haven’t you ever brought anyone here? Even just for a nice meal?","translation":"你就没带过谁来吗？哪怕只是一起吃顿好的？"}
 {"source":"I used to… But somewhere along the way, the guest list got shorter.","translation":"以前也带人来过……可不知道从什么时候起，能请来的人越来越少了。"}
 {"source":"It’s my fault. I was always better at building rooms for other people than filling my own.","translation":"怪我。我总是更擅长替别人造屋子，轮到自己，却没本事让屋里坐满人。"}
-{"source":"Maybe today could be one. A celebration. The four of us, here, in a room you built.","translation":"没准今天就算一次呢。一次庆祝。咱们四个，坐在你亲手建的屋子里。"}
+{"source":"Maybe today could be one. A celebration. The four of us, here, in a room you built.","translation":"没准今天就值得庆祝呢。咱们四个能一起坐在你亲手建的餐厅里，这就值得庆祝啊。"}
 {"source":"Not a big one, just... a good day. Good food. Good company.","translation":"不用庆祝什么大事，就庆祝……今天过得不错。有好吃的，还有人作伴。"}
 {"source":"{i}Hue's smile doesn't disappear, but it changes shape. Goes softer. More unguarded.{/i}","translation":"{i}Hue 还在笑，可笑容变了。柔和下来，也更没了防备。{/i}"}
 {"source":"Yeah. You’re right. Maybe it is…","translation":"嗯。你说得对。也许还真算……"}
@@ -311,7 +311,7 @@
 {"source":"{i}Hue blinks at that, then straightens. His smile is brighter now.{/i}","translation":"{i}Hue 闻言眨了眨眼，随即挺直了腰背。笑容也明朗了起来。{/i}"}
 {"source":"That's… thank you.","translation":"这……谢谢你。"}
 {"source":"I am proud of this place. I don't say that enough.","translation":"我确实为这里感到骄傲。我该多说几次的。"}
-{"source":"I built something that makes people's lives better, even if it's just for an evening. It’s… probably the best thing I've ever finished.","translation":"我建了个能让大家日子过得好一点的地方，哪怕只好上一个晚上。这……大概是我这辈子完成过的最棒的作品。"}
+{"source":"I built something that makes people's lives better, even if it's just for an evening. It’s… probably the best thing I've ever finished.","translation":"我建了这么个地方，能让来这儿的人过得开心一点，哪怕只有一个晚上。这……大概是我这辈子最得意的作品了。"}
 {"source":"If you’re done eating, let me take you home. I mean… wherever you’re staying.","translation":"吃好了的话，我送你们回家吧。我是说……回你们住的地方。"}
 {"source":"Maybe you could take us to the beach again?","translation":"要不还是送我们去海边吧？"}
 {"source":"We… really like taking a walk before going to bed. It’s, uh… our tradition.","translation":"我们……特别喜欢睡前散散步。算是，呃……我们仨的传统。"}

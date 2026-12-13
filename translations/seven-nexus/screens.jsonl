@@ -206,7 +206,7 @@
 {"source":"E-1","translation":"尾声-1"}
 {"source":"Made with ","translation":"制作引擎为 "}
 {"source":" [renpy.version_only].","translation":" [renpy.version_only]。"}
-{"source":"Toggles assistive ","translation":"开启或关闭辅助功能"}
+{"source":"Toggles assistive ","translation":"开启或关闭"}
 {"source":"self-voicing","translation":"自动朗读"}
 {"source":"Right Trigger","translation":"右扳机键"}
 {"source":"A/Bottom Button","translation":"A 键（Bottom Button）"}
