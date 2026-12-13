@@ -26,6 +26,7 @@ def load_functions():
         "_live_translator_to_text", "_live_translator_normalize_source_key",
         "_live_translator_index_normalized_source", "_live_translator_load_cache",
         "_live_translator_extract_json", "_live_translator_request_batch",
+        "_live_translator_magpie_connection", "_live_translator_http_reply",
         "_live_translator_confirm_message", "_live_translator_enqueue",
         "_live_translator_worker", "_live_translator_api_host",
         "_live_translator_is_loopback", "_live_translator_local_exit_endpoint",
@@ -918,7 +919,7 @@ class RuntimeTests(unittest.TestCase):
         self.requests.post.assert_not_called()
         self.assertEqual(self.scope["_live_translator_runtime_cache"], {"Hello": "你好"})
 
-    def test_magpie_sends_its_client_label_and_the_selected_routing_group(self):
+    def setup_magpie(self):
         self.scope["_live_translator_config"].update(
             base_url="http://127.0.0.1:3425/v1",
             use_magpie=True,
@@ -926,15 +927,65 @@ class RuntimeTests(unittest.TestCase):
         )
         self.scope["_live_translator_api_key"] = lambda: ""
         self.use_real_endpoint()
-        self.response({"translations": ["你好"]})
 
-        self.assertEqual(self.scope["_live_translator_request_batch"](["Hello"]), ["你好"])
-        request = self.local_session.post.call_args
-        self.assertEqual(request.args[0], "http://127.0.0.1:3425/v1/chat/completions")
-        self.assertEqual(request.kwargs["headers"]["Authorization"], "Bearer magpie-renpytranslator")
-        self.assertEqual(json.loads(request.kwargs["data"])["model"], "group/translation")
+    @patch("http.client.HTTPConnection")
+    def test_magpie_sends_its_client_label_and_the_selected_routing_group(self, connect):
+        self.setup_magpie()
+        conn = connect.return_value
+        hello = Mock(status=200)
+        hello.read.return_value = b'{"name":"magpie","version":"1"}'
+        reply = Mock(status=200)
+        reply.read.return_value = json.dumps({
+            "choices": [{"message": {"content": json.dumps({"translations": ["你好"]})}}]
+        }).encode()
+        conn.getresponse.side_effect = [hello, reply, Mock(status=302)]
+        translate = self.scope["_live_translator_request_batch"]
+        self.assertEqual(translate(["Hello"]), ["你好"])
+        connect.assert_called_once_with("127.0.0.1", 3425, timeout=2)
+        self.assertEqual(conn.request.call_args_list[0].args, ("GET", "/api/hello"))
+        self.assertEqual(conn.auto_open, 0)
+        method, path, data, headers = conn.request.call_args.args
+        self.assertEqual((method, path), ("POST", "/v1/chat/completions"))
+        self.assertEqual(headers["Authorization"], "Bearer magpie-renpytranslator")
+        self.assertEqual(json.loads(data)["model"], "group/translation")
+        with self.assertRaisesRegex(RuntimeError, "Magpie"):
+            translate(["Again"])
+        self.assertEqual(conn.request.call_args.args, ("GET", "/api/hello"))
+        self.assertEqual(conn.request.call_count, 3)
+        self.assertEqual(self.scope["_live_translator_state"]["request_count"], 1)
         self.scope["_live_translator_notify_local_exit"]()
-        self.local_session.post.assert_called_once()
+        self.local_session.post.assert_not_called()
+
+    @patch("http.client.HTTPConnection")
+    def test_magpie_refuses_wrong_service_without_sending_content(self, connect):
+        self.setup_magpie()
+        translate = self.scope["_live_translator_request_batch"]
+        for address in ("http://example.org/v1", "http://localhost@elsewhere/v1",
+                        "http://127.0.0.1:0/v1", "http://127.0.0.1:3425/other"):
+            self.scope["_live_translator_config"]["base_url"] = address
+            with self.assertRaisesRegex(RuntimeError, "Magpie"):
+                translate(["Hello"])
+        connect.assert_not_called()
+        self.scope["_live_translator_config"]["base_url"] = "http://[::1]:3425/v1/chat/completions"
+        conn = connect.return_value
+        response = conn.getresponse.return_value
+        response.status = 200
+        for raw in (b'{"name":"other","version":"1"}', b'{"name":"magpie","version":" "}',
+                    b'{"name":"magpie","version":1}', b'invalid', b' ' * 4096 + b'{}'):
+            conn.reset_mock()
+            response.read.return_value = raw
+            with self.assertRaisesRegex(RuntimeError, "Magpie"):
+                translate(["Hello"])
+            conn.request.assert_called_once_with("GET", "/api/hello")
+            response.read.assert_called_once_with(4097)
+            conn.close.assert_called_once()
+        conn.reset_mock()
+        response.read.return_value = b'{"name":"magpie","version":"1"}'
+        self.assertIsNone(self.scope["_live_translator_request_batch"](["Hello"], generation=1))
+        conn.request.assert_called_once_with("GET", "/api/hello")
+        self.assertEqual(self.scope["_live_translator_state"]["request_count"], 0)
+        self.requests.post.assert_not_called()
+        self.local_session.post.assert_not_called()
 
     def test_loopback_exit_uses_direct_session(self):
         self.scope["_live_translator_config"]["base_url"] = "http://[::1]:18321/v1/chat/completions"

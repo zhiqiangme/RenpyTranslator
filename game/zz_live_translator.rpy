@@ -820,6 +820,51 @@ init 999 python:
         host = _live_translator_api_host()
         return host in (u"127.0.0.1", u"localhost", u"::1", u"[::1]")
 
+    def _live_translator_magpie_connection(url):
+        # Ren'Py 7 可能只有 Python 2 标准库。直接连接，不使用代理，不跟随重定向。
+        try:
+            import http.client as client
+        except ImportError:
+            import httplib as client
+        match = _live_translator_re_module.match(
+            r"(?i)^http://(127\.0\.0\.1|localhost|\[::1\])(?::([0-9]{1,5}))?/v1/chat/completions\Z",
+            url.strip()
+        )
+        if not match or not 0 < int(match.group(2) or 80) <= 65535:
+            raise RuntimeError(u"请检查本机 Magpie 网关地址和端口。")
+        host = str(match.group(1).strip("[]").lower())
+        conn = client.HTTPConnection(host, int(match.group(2) or 80), timeout=2)
+        try:
+            conn.request("GET", "/api/hello")
+            response = conn.getresponse()
+            if not 200 <= response.status < 300:
+                raise ValueError()
+            raw = response.read(4097)
+            if len(raw) > 4096:
+                raise ValueError()
+            hello = _live_translator_json_module.loads(raw.decode("utf-8"))
+            if (hello.get("name") != "magpie"
+                    or not isinstance(hello.get("version"), _live_translator_text_type)
+                    or not hello["version"].strip() or conn.sock is None):
+                raise ValueError()
+            # 只允许在已识别的同一连接上发正文，断线由下一批重新探测。
+            conn.auto_open = 0
+            return conn
+        except Exception:
+            conn.close()
+            raise _LiveTranslatorTemporaryError(u"无法确认 Magpie 网关，请检查服务和端口。")
+
+    def _live_translator_http_reply(status, body):
+        class Reply(object):
+            status_code = status
+            text = body
+            def json(self):
+                return _live_translator_json_module.loads(self.text)
+            def raise_for_status(self):
+                if self.status_code >= 400:
+                    raise RuntimeError("HTTP %s" % self.status_code)
+        return Reply()
+
     def _live_translator_post(requests, url, is_loopback, **kwargs):
         if requests is None:
             # 部分 Ren'Py 7 游戏只分发 Python 2 的标准库。
@@ -848,15 +893,7 @@ init 999 python:
                 status = stream.getcode()
             finally:
                 stream.close()
-            class Reply(object):
-                status_code = status
-                text = body
-                def json(self):
-                    return _live_translator_json_module.loads(self.text)
-                def raise_for_status(self):
-                    if self.status_code >= 400:
-                        raise RuntimeError("HTTP %s" % self.status_code)
-            return Reply()
+            return _live_translator_http_reply(status, body)
         if not is_loopback:
             return requests.post(url, **kwargs)
         # proxies 中的 http/https 空值仍可能回退到 ALL_PROXY。
@@ -1142,6 +1179,8 @@ init 999 python:
         api_key = _live_translator_api_key()
         is_loopback = _live_translator_is_loopback()
         uses_magpie = _live_translator_config.get("use_magpie") is True
+        if uses_magpie and not is_loopback:
+            raise RuntimeError(u"请填写本机 Magpie 网关地址。")
         if is_loopback and not api_key and uses_magpie:
             # Magpie 按应用标记统计用量，上游供应商密钥由 Magpie 保管。
             api_key = "magpie-renpytranslator"
@@ -1226,28 +1265,32 @@ init 999 python:
             # 与桌面网关一致：冷启动 300 秒，首批推理 300 秒，另留 30 秒给进程探测与通信。
             timeout_seconds = max(timeout_seconds, 630)
 
-        # 组批期间可能按 F9 关闭；发送前再次检查，已发出的请求不强行中断。
-        with _live_translator_lock:
-            if (not _live_translator_config.get("enabled", True)
-                    or (generation is not None and generation != _live_translator_state["generation"])):
-                return None
-            _live_translator_state["request_count"] += 1
+        url = _live_translator_endpoint()
+        conn = _live_translator_magpie_connection(url) if uses_magpie else None
         try:
-            post_kwargs = {
-                "data": _live_translator_json_module.dumps(payload, ensure_ascii=False).encode("utf-8"),
-                "headers": headers,
-                "timeout": timeout_seconds
-            }
-            response = _live_translator_post(
-                requests,
-                _live_translator_endpoint(),
-                is_loopback,
-                **post_kwargs
-            )
+            # 组批和探测期间可能按 F9 关闭，发送前再次检查。
+            with _live_translator_lock:
+                if (not _live_translator_config.get("enabled", True)
+                        or (generation is not None and generation != _live_translator_state["generation"])):
+                    return None
+                _live_translator_state["request_count"] += 1
+            data = _live_translator_json_module.dumps(payload, ensure_ascii=False).encode("utf-8")
+            if conn is not None:
+                conn.sock.settimeout(timeout_seconds)
+                conn.request("POST", "/v1/chat/completions", data, headers)
+                reply = conn.getresponse()
+                response = _live_translator_http_reply(reply.status, reply.read().decode("utf-8", "replace"))
+            else:
+                response = _live_translator_post(
+                    requests, url, is_loopback, data=data, headers=headers, timeout=timeout_seconds
+                )
         except Exception as error:
-            if requests is not None and isinstance(error, (requests.exceptions.Timeout, requests.exceptions.ConnectionError)):
+            if conn is not None or (requests is not None and isinstance(error, (requests.exceptions.Timeout, requests.exceptions.ConnectionError))):
                 raise _LiveTranslatorTemporaryError(_live_translator_error_text(error))
             raise
+        finally:
+            if conn is not None:
+                conn.close()
         status_code = getattr(response, "status_code", None)
         if (
             isinstance(status_code, int)

@@ -12,11 +12,25 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 REPO = Path(__file__).resolve().parents[1]
 
 class FixtureHandler(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+
+    def reply(self, body):
+        self.send_response(200)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_GET(self):
+        self.verified = self.path == "/api/hello" and "Authorization" not in self.headers
+        self.reply(b'{"name":"magpie","version":"fixture"}')
+
     def do_POST(self):
         self.rfile.read(int(self.headers.get("Content-Length", "0")))
-        self.send_response(200)
-        self.end_headers()
-        self.wfile.write(b'{"fixture":true}')
+        if self.path == "/v1/chat/completions" and getattr(self, "verified", False):
+            content = json.dumps({"translations": ["你好"]})
+            self.reply(json.dumps({"choices": [{"message": {"content": content}}]}).encode())
+        else:
+            self.reply(b'{"fixture":true}')
 
     def log_message(self, *args):
         pass
@@ -99,6 +113,10 @@ def run(engine, pack, font_probe=None):
         assert not _live_translator_should_replace_font(font)
     reply = _live_translator_post(None, "http://127.0.0.1:PORT/test", True, data=b"test", headers={}, timeout=3)
     assert reply.json()["fixture"] and reply.status_code == 200
+    _live_translator_config.update(base_url="http://127.0.0.1:PORT/v1", model="group/fixture")
+    if _live_translator_request_batch([u"Hello"]) != [u"你好"]:
+        raise RuntimeError("Magpie handshake and request failed")
+    _live_translator_config["model"] = ""
     open(os.path.join(config.basedir, "verified"), "w").close()
 
 label start:
