@@ -40,6 +40,10 @@ pub const LEGACY_BUNDLED_FONTS: [&str; 1] = [LEGACY_BUNDLED_FONT];
 pub struct InstallationState {
     pub status: String,
     #[serde(default)]
+    pub installed: bool,
+    #[serde(default)]
+    pub config_corrupt: bool,
+    #[serde(default)]
     pub config_missing: bool,
     #[serde(default)]
     pub update_available: bool,
@@ -486,6 +490,28 @@ pub fn save_config(
     })
 }
 
+/// 无可用快照时只重建损坏的配置，保留游戏规则，不继承新游戏的模型和密钥。
+pub fn reset_damaged_config(paths: &AppPaths, root: &Path) -> CoreResult<()> {
+    let game = validate_game_root(&root.to_string_lossy())?;
+    let mut cfg = crate::config::default_config(paths)?;
+    cfg.insert("model".into(), Value::String(String::new()));
+    let manifest = game_data_dir(&game)?.join("installation.json");
+    no_links(&manifest)?;
+    if let Ok(record) = read_json_object(&manifest) {
+        if let Some(rules) = record.get("game_compatibility").filter(|v| v.is_object()) {
+            cfg.insert("game_compatibility".into(), rules.clone());
+        }
+        if let Some(names) = record.get("pack_protected_names").filter(|v| v.is_array()) {
+            cfg.insert("pack_protected_names".into(), names.clone());
+        }
+    }
+    crate::config::apply_game_names(paths, &game, &mut cfg)?;
+    if !inspect_installation(paths, &game)?.config_corrupt {
+        return Err(CoreError::user("配置状态已变化，请重新读取游戏。"));
+    }
+    save_config(&paths.backups, &game, &cfg)
+}
+
 /// 卸载汉化；remove_data = false 时保留配置、缓存、预译文及用户自备文件。
 pub fn uninstall(backups_root: &Path, root: &Path, remove_data: bool) -> CoreResult<()> {
     let game_root = validate_game_root(&root.to_string_lossy())?;
@@ -613,22 +639,34 @@ pub fn inspect_installation(paths: &AppPaths, root: &Path) -> CoreResult<Install
     let installed = crate::config::has_mod_files(&game_root);
     let config_missing = installed && !cfg_path.is_file();
     let repair_config = "已安装 · 配置缺失，需要修复。请恢复备份或重新配置";
+    let config = if cfg_path.is_file() {
+        // 拒绝访问等 IO 错误照常上报，只有能读到但无法解析的配置进入恢复模式。
+        let bytes = fs::read(&cfg_path)?;
+        std::str::from_utf8(&bytes).ok().and_then(|s| parse_json_object(s, "config.json").ok())
+    } else {
+        Some(Map::new())
+    };
+    let config_corrupt = config.is_none();
 
-    if !manifest.is_file() {
-        let status = if config_missing {
+    if config_corrupt || !manifest.is_file() {
+        let status = if config_corrupt {
+            "config.json 损坏，已暂停安装和配置写入。请恢复备份，或修正配置后重新读取。"
+        } else if config_missing {
             repair_config
         } else if installed {
             "已安装旧版汉化 · 可直接升级"
         } else {
             "未安装汉化"
         };
-        let matched = if installed {
+        let matched = if installed || config_corrupt {
             None
         } else {
             crate::packs::identify_bundled_pack(paths, &game_root)
         };
         return Ok(InstallationState {
             status: status.to_string(),
+            installed,
+            config_corrupt,
             config_missing,
             update_available: false,
             pack: String::new(),
@@ -669,6 +707,8 @@ pub fn inspect_installation(paths: &AppPaths, root: &Path) -> CoreResult<Install
         .to_string();
 
     let damaged = || InstallationState {
+        installed,
+        config_corrupt,
         config_missing,
         update_available: false,
         status: "安装记录损坏或不完整 · 可直接安装 / 修复，请确认资源模式".to_string(),
@@ -732,7 +772,7 @@ pub fn inspect_installation(paths: &AppPaths, root: &Path) -> CoreResult<Install
         }
     }
 
-    let configured_font = read_json_object(&cfg_path).ok()
+    let configured_font = config
         .and_then(|cfg| read_string(&cfg, "font").ok()).unwrap_or_default();
     let legacy_font = !configured_font.is_empty() && is_legacy_font(&game_root, &configured_font)?;
     if !legacy_font && !configured_font.is_empty() && !game_dir.join(&configured_font).is_file() {
@@ -777,6 +817,8 @@ pub fn inspect_installation(paths: &AppPaths, root: &Path) -> CoreResult<Install
     };
     Ok(InstallationState {
         status,
+        installed,
+        config_corrupt,
         config_missing,
         update_available: outdated && changed == 0,
         pack: normalized_pack,
@@ -1031,6 +1073,11 @@ pub fn restore_backup(backups_root: &Path, root: &Path, backup_id: &str) -> Core
     }
 
     let (rel_files, mut absent_files, _) = backup_contents(&backup_dir)?;
+    if let Some(cfg) = rel_files.iter().find(|p| p.eq_ignore_ascii_case("live_translator/config.json")) {
+        read_json_object(&backup_dir.join(cfg)).map_err(|_| CoreError::user(
+            "此快照中的 config.json 无法读取或已损坏，请选择其他快照。"
+        ))?;
+    }
     if rel_files.is_empty() && absent_files.is_empty() {
         return Err(CoreError::user("所选备份不包含可恢复的文件。"));
     }

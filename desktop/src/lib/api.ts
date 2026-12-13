@@ -73,6 +73,7 @@ export const api = {
   cancelNetworkTask: () => invoke<boolean>('cancel_network_task'),
 
   loadGame: (root: string) => invoke<LoadedGamePayload>('load_game', { root }),
+  resetDamagedConfig: (root: string) => invoke<LoadedGamePayload>('reset_damaged_config', { root }),
   launchGame: (root: string) => invoke<void>('launch_game', { root }),
   removeGameHistory: (root: string) =>
     invoke<string[]>('remove_game_history', { root }),

@@ -157,6 +157,8 @@ export interface ConfigView {
 }
 
 export interface InstallationState {
+  installed: boolean;
+  config_corrupt: boolean;
   status: string;
   config_missing: boolean;
   pack: string;

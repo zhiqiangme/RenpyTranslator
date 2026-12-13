@@ -83,6 +83,58 @@ fn repair_filters_malformed_font_lists_and_preserves_unrelated_options() {
 }
 
 #[test]
+fn damaged_config_allows_recovery_without_loading_defaults_or_another_game() {
+    let (_tmp, app, game) = fixture();
+    manifest(&app, true);
+    let cfg = config::default_config(&app).unwrap();
+    install::install(&app, &app.backups, &game, cfg.clone(), Some("first"), "", None).unwrap();
+    let path = game.join("game/live_translator/config.json");
+    let original = fs::read(&path).unwrap();
+    install::save_config(&app.backups, &game, &cfg).unwrap();
+    let backups = || install::list_backups(&app.backups, &game).unwrap();
+    let valid = backups().into_iter().find(|b| b.files.iter().any(|f| f.ends_with("config.json"))).unwrap();
+    for broken in [b"{".as_slice(), b"[]", b"\xff"] {
+        fs::write(&path, broken).unwrap();
+        let state = install::inspect_installation(&app, &game).unwrap();
+        assert!(state.installed && state.config_corrupt && !state.update_available);
+        assert!(config::load_game_config(&app, &game).is_err());
+        assert_eq!(fs::read(&path).unwrap(), broken);
+    }
+    let other = app.home.join("other");
+    fs::create_dir_all(other.join("game")).unwrap();
+    fs::create_dir_all(other.join("renpy")).unwrap();
+    assert!(install::restore_backup(&app.backups, &other, &valid.id).is_err());
+    install::restore_backup(&app.backups, &game, &valid.id).unwrap();
+    assert_eq!(fs::read(&path).unwrap(), original);
+    assert!(!install::inspect_installation(&app, &game).unwrap().config_corrupt);
+    let bad = backups().into_iter().find(|b|
+        fs::read(app.backups.join(&b.id).join("live_translator/config.json")).ok().as_deref() == Some(b"\xff")
+    ).unwrap();
+    assert!(install::restore_backup(&app.backups, &game, &bad.id).is_err());
+    assert_eq!(fs::read(&path).unwrap(), original);
+
+    assert!(install::reset_damaged_config(&app, &game).is_err());
+    fs::write(app.home.join("game-defaults.json"), r#"{"model":"group/test"}"#).unwrap();
+    fs::write(&path, "bad").unwrap();
+    let cache = path.with_file_name("cache.jsonl");
+    fs::write(&cache, "keep").unwrap();
+    install::reset_damaged_config(&app, &game).unwrap();
+    let reset = config::load_game_config(&app, &game).unwrap();
+    assert_eq!(reset["model"], "");
+    assert_eq!(reset["protected_names"], json!(["Makoa"]));
+    assert_eq!(fs::read_to_string(cache).unwrap(), "keep");
+    assert!(backups().iter().any(|b|
+        fs::read(app.backups.join(&b.id).join("live_translator/config.json")).ok().as_deref() == Some(b"bad")
+    ));
+
+    fs::write(&path, b"{").unwrap();
+    install::uninstall(&app.backups, &game, false).unwrap();
+    let state = install::inspect_installation(&app, &game).unwrap();
+    assert!(state.config_corrupt && !state.installed);
+    assert_eq!(fs::read(&path).unwrap(), b"{");
+}
+
+#[test]
 fn missing_installed_config_never_inherits_new_game_routing() {
     let (_tmp, app, game) = fixture();
     manifest(&app, true);

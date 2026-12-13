@@ -262,6 +262,9 @@ export function App() {
   // 游戏管理页状态（loadedRoot 严格对应后端已加载的游戏目录）
   const [gameRoot, setGameRoot] = React.useState('');
   const [loadedRoot, setLoadedRoot] = React.useState('');
+  const [recoveryRoot, setRecoveryRoot] = React.useState('');
+  const [installed, setInstalled] = React.useState(false);
+  const selectedRoot = recoveryRoot || loadedRoot;
   const [gamesHistory, setGamesHistory] = React.useState<string[]>([]);
   const [gameStatus, setGameStatus] = React.useState('选择游戏根目录，读取已有配置。');
   const [configMissing, setConfigMissing] = React.useState(false);
@@ -655,14 +658,27 @@ export function App() {
     ) => {
       const packs = packsOverride ?? bundledPacksRef.current;
       const switchedGame = loadedRootRef.current !== loaded.root;
+      const recovery = loaded.installation.config_corrupt;
+      const writableRoot = recovery ? '' : loaded.root;
       setGameRoot(loaded.root);
-      setLoadedRoot(loaded.root);
-      loadedRootRef.current = loaded.root;
+      setInstalled(loaded.installation.installed);
+      setRecoveryRoot(recovery ? loaded.root : '');
+      setLoadedRoot(writableRoot);
+      loadedRootRef.current = writableRoot;
       setGamesHistory(loaded.games_history);
       setCacheStats(loaded.cache_stats);
       setGameStatus(loaded.installation.status);
       setConfigMissing(loaded.installation.config_missing);
       setDetectedPackId(loaded.installation.detected_pack_id);
+      if (recovery) {
+        applyConfigToForm(loaded.config, portForLocal, loaded.root);
+        setSavedConfig(null);
+        setSelectedPack(GENERIC_PACK_ID);
+        setCustomPackDir('');
+        setActivePage('games');
+        appendLog(loaded.installation.status, 'error');
+        return;
+      }
       if (refreshPack) {
         setCustomPackDir(loaded.installation.custom_directory);
         const nextPack = loaded.installation.bundled_pack_id
@@ -1176,12 +1192,12 @@ export function App() {
     async (overrideRoot?: string): Promise<LoadedGamePayload | null> => {
       if (!(await confirmDiscardIfDirty('读取游戏配置'))) return null;
       const target = overrideRoot ?? gameRoot;
-      if (!samePathIgnoreCase(target, loadedRoot) && !(await confirmDiscardPreviewIfAny())) return null;
+      if (!samePathIgnoreCase(target, selectedRoot) && !(await confirmDiscardPreviewIfAny())) return null;
       const loaded = await api.loadGame(target);
       applyLoadedGame(loaded);
-      return loaded;
+      return loaded.installation.config_corrupt ? null : loaded;
     },
-    [applyLoadedGame, confirmDiscardIfDirty, confirmDiscardPreviewIfAny, gameRoot, loadedRoot]
+    [applyLoadedGame, confirmDiscardIfDirty, confirmDiscardPreviewIfAny, gameRoot, selectedRoot]
   );
 
   const handleReloadOrSelectGame = (overrideRoot?: string) => {
@@ -1306,9 +1322,13 @@ export function App() {
     [pretranslateSession, pretranslateChunkIndex, refreshPretranslateChunkDetail]
   );
 
+  // 同一目录进入或退出恢复模式时，保留未提交的预览。
+  React.useEffect(() => {
+    clearImport();
+  }, [selectedRoot, clearImport]);
+
   React.useEffect(() => {
     let active = true;
-    clearImport();
     ++chunkDetailSeqRef.current;
     ++chunkSizeSeqRef.current;
     setPretranslateSession(null);
@@ -1330,7 +1350,7 @@ export function App() {
     return () => {
       active = false;
     };
-  }, [loadedRoot, clearImport, refreshPretranslateChunkDetail]);
+  }, [loadedRoot, refreshPretranslateChunkDetail]);
 
   const useExternalLlama = React.useCallback(
     async (picked: string) => {
@@ -1638,7 +1658,22 @@ export function App() {
     });
   };
 
+  const handleResetDamagedConfig = () => {
+    if (!recoveryRoot || !samePathIgnoreCase(gameRoot, recoveryRoot)) return;
+    void runTask('save-config', async () => {
+      const { confirmed } = await showNotice({
+        mode: 'confirm', tone: 'danger', title: '备份并重建损坏的配置？',
+        body: '将原文件保留在备份快照中，并用默认参数重建 config.json。模型和密钥留空，缓存、预译文和存档保持不变。\n\n' + recoveryRoot,
+        confirmText: '备份并重建',
+      });
+      if (!confirmed) return;
+      applyLoadedGame(await api.resetDamagedConfig(recoveryRoot));
+      pushToast('已重建配置，使用实时翻译前请重新设置模型。', 'success');
+    });
+  };
+
   const handleUninstall = () => {
+    if (!selectedRoot || !samePathIgnoreCase(gameRoot, selectedRoot)) return;
     void runTask('uninstall', async () => {
       const { confirmed, neverAgain: purgeAll } = await showNotice({
         mode: 'confirm',
@@ -1654,7 +1689,7 @@ export function App() {
       if (!confirmed) return;
 
       if (purgeAll && !(await confirmDiscardIfDirty('卸载并清除游戏数据'))) return;
-      const loaded = await api.uninstallMod(gameRoot, purgeAll);
+      const loaded = await api.uninstallMod(selectedRoot, purgeAll);
       applyLoadedGame(loaded, { refreshConfig: purgeAll });
       appendLog('汉化已卸载，原始游戏文件和存档未修改。', 'success');
       pushToast('汉化已卸载', 'success');
@@ -2906,24 +2941,19 @@ export function App() {
   };
 
   const handleOpenRestoreBackup = () => {
-    if (!loadedRoot) return;
+    if (!selectedRoot) return;
     void runTask('list-backups', async () => {
-      const list = await api.listBackups(loadedRoot);
-      setBackupList(list);
+      const list = await api.listBackups(selectedRoot);
+      // 缓存等局部快照不能修复损坏的配置。
+      setBackupList(recoveryRoot ? list.filter((entry) =>
+        [...entry.files, ...entry.absent_files].some((p) => p.toLowerCase() === 'live_translator/config.json')
+      ) : list);
       setRestoreDialogOpen(true);
     });
   };
 
-  const handleRefreshBackups = () => {
-    if (!loadedRoot) return;
-    void runTask('list-backups', async () => {
-      const list = await api.listBackups(loadedRoot);
-      setBackupList(list);
-    });
-  };
-
   const handleRestoreBackup = (entry: BackupEntry) => {
-    if (!loadedRoot) return;
+    if (!selectedRoot) return;
     void runTask('restore-backup', async () => {
       // 缓存快照只影响磁盘上的缓存，保留正在编辑的密钥、提示词和安装选项。
       const affected = [...entry.files, ...entry.absent_files].map((path) => path.toLowerCase());
@@ -2932,9 +2962,9 @@ export function App() {
       if (refreshConfig && !(await confirmDiscardIfDirty('恢复快照中的配置'))) return;
       setRestoringBackupId(entry.id);
       try {
-        const res = await api.restoreBackup(loadedRoot, entry.id);
-        applyLoadedGame(res.loaded, { refreshConfig, refreshPack });
-        await refreshPretranslateSessionForCurrentGame(loadedRoot);
+        const res = await api.restoreBackup(selectedRoot, entry.id);
+        applyLoadedGame(res.loaded, { refreshConfig, refreshPack: refreshPack || Boolean(recoveryRoot) });
+        if (loadedRoot) await refreshPretranslateSessionForCurrentGame(loadedRoot);
         setRestoreDialogOpen(false);
         const msg = `已从快照（${entry.created_at}）恢复 ${res.restored_files} 个文件的状态。`;
         appendLog(msg, 'success');
@@ -3066,6 +3096,10 @@ export function App() {
                 busyTask={busyTask}
                 gameRoot={gameRoot}
                 loadedRoot={loadedRoot}
+                recoveryRoot={recoveryRoot}
+                installed={installed}
+                onRestore={handleOpenRestoreBackup}
+                onResetConfig={handleResetDamagedConfig}
                 gamesHistory={gamesHistory}
                 gameStatus={gameStatus}
                 bundledPacks={bundledPacks}
@@ -3381,11 +3415,11 @@ export function App() {
       <BackupRestoreDialog
         open={restoreDialogOpen}
         onOpenChange={setRestoreDialogOpen}
-        gameRoot={loadedRoot}
+        gameRoot={selectedRoot}
         backups={backupList}
         loading={busyTask === 'list-backups'}
         restoringId={restoringBackupId}
-        onRefresh={handleRefreshBackups}
+        onRefresh={handleOpenRestoreBackup}
         onOpenBackupsDir={() =>
           void runTask('open-dir', () => api.openDirectory('backups'))
         }

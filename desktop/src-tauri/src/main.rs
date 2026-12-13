@@ -198,6 +198,7 @@ fn main() {
             library_commands::apply_game_defaults,
             library_commands::reconnect_game_workspace,
             commands::load_game,
+            commands::reset_damaged_config,
             commands::remove_game_history,
             commands::validate_font_file,
             commands::inspect_dropped_path,

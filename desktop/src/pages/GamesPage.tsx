@@ -38,6 +38,10 @@ export interface GamesPageProps {
   busyTask: BusyTask | null;
   gameRoot: string;
   loadedRoot: string;
+  recoveryRoot: string;
+  installed: boolean;
+  onRestore: () => void;
+  onResetConfig: () => void;
   gamesHistory: string[];
   gameStatus: string;
   gameTitle?: string;
@@ -67,6 +71,10 @@ export function GamesPage({
   busyTask,
   gameRoot,
   loadedRoot,
+  recoveryRoot,
+  installed,
+  onRestore,
+  onResetConfig,
   gamesHistory,
   gameStatus,
   gameTitle,
@@ -129,11 +137,12 @@ export function GamesPage({
   ];
 
   const isRootLoaded = Boolean(loadedRoot) && samePathIgnoreCase(gameRoot, loadedRoot);
-  const hasUnloadedInput = Boolean(gameRoot.trim()) && !isRootLoaded;
+  const recovering = Boolean(recoveryRoot) && samePathIgnoreCase(gameRoot, recoveryRoot);
+  const hasUnloadedInput = Boolean(gameRoot.trim()) && !isRootLoaded && !recovering;
 
   const statusKind: 'pending' | 'repair' | 'upgradable' | 'ok' | 'neutral' = hasUnloadedInput
     ? 'pending'
-    : gameStatus.includes('需要修复') || gameStatus.includes('损坏') || gameStatus.includes('不完整')
+    : recovering || gameStatus.includes('需要修复') || gameStatus.includes('损坏') || gameStatus.includes('不完整')
       ? 'repair'
       : gameStatus.includes('可升级') || gameStatus.includes('可直接升级')
         ? 'upgradable'
@@ -141,9 +150,7 @@ export function GamesPage({
           ? 'ok'
           : 'neutral';
 
-  const canUninstall =
-    isRootLoaded &&
-    (gameStatus.includes('已安装') || gameStatus.includes('安装记录'));
+  const canUninstall = installed && (isRootLoaded || recovering);
 
   return (
     <div className="space-y-5">
@@ -250,11 +257,23 @@ export function GamesPage({
                 <span className="mx-1.5 text-[var(--text-muted)]">·</span>
               </>
             ) : null}
-            {gameStatus}
+            {recovering ? 'config.json 损坏。可恢复备份，或修正配置后重新读取。' : gameStatus}
           </span>
         </div>
       </Card>
 
+      {recovering ? (
+        <Card>
+          <SectionTitle>恢复游戏配置</SectionTitle>
+          <Hint>请先关闭游戏。恢复时会备份损坏的配置，默认卸载会保留配置、缓存和预译文。</Hint>
+          <div className="mt-3 flex flex-wrap gap-2">
+            <Button variant="primary" disabled={busy} onClick={onRestore}>从备份快照恢复…</Button>
+            <Button disabled={busy} onClick={onResetConfig}>备份并重建配置…</Button>
+            {canUninstall && <Button variant="danger" disabled={busy} onClick={onUninstall}>卸载汉化…</Button>}
+          </div>
+        </Card>
+      ) : (
+      <>
       <Card>
         <div className="flex flex-wrap items-center justify-between gap-2 mb-3.5">
           <SectionTitle className="mb-0">汉化资源</SectionTitle>
@@ -382,6 +401,8 @@ export function GamesPage({
           默认按 F9 开关翻译、F10 查看状态，可在高级设置更改。修改配置后请重新启动游戏。
         </Hint>
       </Card>
+      </>
+      )}
     </div>
   );
 }

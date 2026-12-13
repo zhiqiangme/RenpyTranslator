@@ -591,8 +591,12 @@ pub async fn load_game(
     let (canonical_root, (cfg, has_saved_config), installation, cache_stats) =
         tauri::async_runtime::spawn_blocking(move || {
             let valid_root = validate_game_root(&root)?;
-            let cfg = load_game_config_with_source(&paths, &valid_root)?;
             let inst = inspect_installation(&paths, &valid_root)?;
+            let cfg = if inst.config_corrupt {
+                (Map::new(), false)
+            } else {
+                load_game_config_with_source(&paths, &valid_root)?
+            };
             let stats = inspect_cache_stats(&paths.backups, &valid_root)?;
             Ok::<_, CoreError>((valid_root.to_string_lossy().to_string(), cfg, inst, stats))
         })
@@ -611,7 +615,8 @@ pub async fn load_game(
             history.push(canonical_root.clone());
             let _ = write_games_history(&games_path, &history);
         }
-        inner.loaded_root = canonical_root.clone();
+        // 恢复界面只拿到经验证的目录。清除旧游戏的写入权限和密钥，不套用新游戏模板。
+        inner.loaded_root = if installation.config_corrupt { String::new() } else { canonical_root.clone() };
         inner.config = cfg;
         history
     };
@@ -798,6 +803,20 @@ pub async fn install_mod(
         imported_count: count,
         loaded,
     })
+}
+
+#[tauri::command]
+pub async fn reset_damaged_config(
+    state: State<'_, AppState>,
+    root: String,
+) -> Result<LoadedGamePayload, String> {
+    let paths = state.paths.clone();
+    let game = validate_game_root(&root).map_err(to_err)?;
+    tauri::async_runtime::spawn_blocking(move || install::reset_damaged_config(&paths, &game))
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(to_err)?;
+    load_game(state, root).await
 }
 
 #[tauri::command]
