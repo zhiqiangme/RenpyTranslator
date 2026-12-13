@@ -78,11 +78,16 @@ def run(engine, pack, font_probe=None):
         (data / "pretranslated.jsonl").write_text(
             '{"source":"OK","translation":"确定"}\n'
             '{"source":"A normal line.","translation":"测试 [review_missing_name]"}\n', encoding="utf-8")
+        (data / "cache.jsonl").write_bytes(
+            '\ufeff{"source":"Left!","translation":"向左"}\n'.encode() + b'\xff\n'
+            + '{"source":"Right!","translation":"向右"}\n'.encode() + b'\xe4')
         # Only a canned loopback HTTP response. No translator or inference process is started.
         probe = """init 999 python hide:
     import os
     assert _live_translator_missing_names(u"Hi Max!", u"Hello") == ["Max"]
     assert _live_translator_replace_text(u"OK") == u"确定"
+    if _live_translator_runtime_cache != {u"Left!": u"向左", u"Right!": u"向右"}:
+        raise RuntimeError("Corrupt cache rows hid good translations")
     if config.say_menu_text_filter(u"A normal line.") != u"A normal line.":
         raise RuntimeError("Unsafe interpolation reached the dialogue filter")
     if not _live_translator_format_ok(u"Score [stats[0]:03d]", u"得分 [stats[0]:03d]"):

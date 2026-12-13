@@ -325,15 +325,16 @@ init 999 python:
             return 0
 
         loaded_count = 0
+        bad_count = 0
+        first_bad_line = None
         try:
-            with _live_translator_io_module.open(
-                cache_path, "r", encoding="utf-8"
-            ) as cache_file:
-                for line in cache_file:
-                    line = line.strip()
-                    if not line:
-                        continue
+            # 文本流会预先解码整个缓冲区，一个坏字节就可能连带丢掉前后的正常行。
+            with _live_translator_io_module.open(cache_path, "rb") as cache_file:
+                for line_no, raw_line in enumerate(cache_file, 1):
                     try:
+                        line = raw_line.decode("utf-8").lstrip(u"\ufeff").strip()
+                        if not line:
+                            continue
                         record = _live_translator_json_module.loads(line)
                         source = record["source"]
                         translation = record["translation"]
@@ -355,12 +356,18 @@ init 999 python:
                         )
                         loaded_count += 1
                     except Exception:
-                        # 单行损坏不影响其余缓存。
-                        continue
+                        bad_count += 1
+                        if first_bad_line is None:
+                            first_bad_line = line_no
         except Exception as error:
             _live_translator_log(
                 "LiveTranslator: %s load failed: %s"
                 % (cache_name, error)
+            )
+        if bad_count:
+            _live_translator_log(
+                "LiveTranslator: %s skipped %d malformed rows (first at line %d)"
+                % (cache_name, bad_count, first_bad_line)
             )
         return loaded_count
 

@@ -176,6 +176,24 @@ class CacheTests(unittest.TestCase):
         patterns.append(re.compile("^OK$"))
         self.assertFalse(rule("OK"))
 
+    def test_bad_bytes_and_truncated_tail_do_not_hide_good_rows(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "cache.jsonl"
+            content = ('\ufeff{"source":"Hello!", "translation":"你好"}\r\n'.encode()
+                       + b'{"source":"\xff"}\nnot JSON\n'
+                       + '{"source":"Bye!", "translation":"再见"}\n'.encode()
+                       + b'{"source":"end","translation":"\xe4\xb8')
+            path.write_bytes(content)
+            for runtime in (True, False):
+                exact, normalized = {}, {}
+                log = self.functions["_live_translator_log"] = Mock()
+                count = self.functions["_live_translator_load_cache"](str(path), "test", exact, normalized, runtime)
+                self.assertEqual(count, 2)
+                self.assertEqual(exact, {"Hello!": "你好", "Bye!": "再见"})
+                self.assertEqual(len(normalized), 2)
+                log.assert_called_once_with("LiveTranslator: test skipped 3 malformed rows (first at line 2)")
+                self.assertEqual(path.read_bytes(), content)
+
     def test_invalid_disk_rows_do_not_hide_valid_text(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "cache.jsonl"
