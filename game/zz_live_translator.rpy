@@ -94,6 +94,35 @@ init 999 python:
         except Exception:
             pass
 
+    def _live_translator_clean_config(merged):
+        # 旧配置可能由玩家手动编辑。只清理模组要遍历的字段，不能把字符串当成字符列表。
+        def clean_list(mapping, key):
+            if key not in mapping:
+                return
+            values = mapping[key]
+            if not isinstance(values, _live_translator_builtins_module.list):
+                _live_translator_log("LiveTranslator: ignored invalid list: %s" % key)
+                mapping[key] = []
+                return
+            mapping[key] = [v for v in values if isinstance(v, (_live_translator_text_type, str)) and v.strip()]
+            if len(mapping[key]) != len(values):
+                _live_translator_log("LiveTranslator: ignored invalid entries: %s" % key)
+
+        for key in ("font_keep_patterns", "font_replacements", "protected_names",
+                    "pack_protected_names", "skip_patterns"):
+            clean_list(merged, key)
+        rules = merged.get("game_compatibility", {})
+        if not hasattr(rules, "items"):
+            _live_translator_log("LiveTranslator: ignored invalid game_compatibility")
+            rules = {}
+        for key in ("input_screens", "keep_fonts", "persistent_name_lists"):
+            clean_list(rules, key)
+        merged["game_compatibility"] = rules
+        font = merged.get("font")
+        if not isinstance(font, (_live_translator_text_type, str)) or not font.strip() or u"\0" in font:
+            merged["font"] = _live_translator_default_config["font"]
+        return merged
+
     def _live_translator_load_config():
         loaded = {}
         try:
@@ -114,7 +143,7 @@ init 999 python:
             _live_translator_log(
                 "LiveTranslator: config root must be a JSON object"
             )
-        return merged
+        return _live_translator_clean_config(merged)
 
     _live_translator_config = _live_translator_load_config()
     _live_translator_log(

@@ -314,6 +314,7 @@ pub fn install(
     no_links(&prev_path)?;
     let prev = read_json_object(&prev_path).unwrap_or_default();
     normalize_key(&mut config, "", false)?;
+    crate::config::normalize_font_options(&mut config);
     let (merged_text, merged_count) = prepare_translations(
         paths, Some(&game_root), &mut config, &prev, selected_pack.as_ref(), source_dir.as_deref(),
     )?;

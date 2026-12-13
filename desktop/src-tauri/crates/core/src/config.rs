@@ -790,6 +790,19 @@ pub fn shared_defaults(cfg: &Map<String, Value>) -> Map<String, Value> {
     result
 }
 
+/// 旧版自定义字体项没有表单编辑器，不能让无效值随升级原样写回游戏。
+pub(crate) fn normalize_font_options(config: &mut Map<String, Value>) {
+    for key in ["font_replacements", "font_keep_patterns"] {
+        if let Some(value) = config.get_mut(key) {
+            if let Some(items) = value.as_array_mut() {
+                items.retain(|v| v.as_str().is_some_and(|s| !s.trim().is_empty()));
+            } else {
+                config.remove(key);
+            }
+        }
+    }
+}
+
 /// 读取游戏配置；缺失时返回默认配置；旧版缺少的新字段按游戏默认值补齐（密钥字段不补）。
 pub fn load_game_config(paths: &AppPaths, root: &Path) -> CoreResult<Map<String, Value>> {
     load_game_config_with_source(paths, root).map(|(config, _)| config)
@@ -812,6 +825,11 @@ pub fn load_game_config_with_source(
         return Ok((cfg, false));
     }
     let mut config = read_json_object(&path)?;
+    normalize_font_options(&mut config);
+    // 空值不能阻止 apply_game_names 从安装记录或游戏特征恢复角色名单。
+    if config.get("pack_protected_names").is_some_and(|v| !v.is_array()) {
+        config.remove("pack_protected_names");
+    }
     if config.get("use_magpie").and_then(Value::as_bool) != Some(true) {
         // 旧版部分配置可能依赖先前的默认接口和模型补齐。
         config.entry("base_url").or_insert_with(|| Value::String("https://api.deepseek.com".into()));

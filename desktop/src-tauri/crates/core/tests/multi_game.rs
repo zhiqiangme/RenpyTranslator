@@ -63,6 +63,26 @@ fn manifest(app: &AppPaths, extra: bool) {
     ]}).to_string()).unwrap();
 }
 #[test]
+fn repair_filters_malformed_font_lists_and_preserves_unrelated_options() {
+    let (_tmp, app, game) = fixture();
+    manifest(&app, true);
+    let mut cfg = config::default_config(&app).unwrap();
+    cfg.insert("font_replacements".into(), json!(null));
+    cfg.insert("font_keep_patterns".into(), json!([1, "icon", null, ""]));
+    cfg.insert("other".into(), json!({"keep": true}));
+    install::install(&app, &app.backups, &game, cfg, Some("first"), "", None).unwrap();
+    let path = game.join("game/live_translator/config.json");
+    let mut saved: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    assert!(saved.get("font_replacements").is_none());
+    assert_eq!(saved["font_keep_patterns"], json!(["icon"]));
+    assert_eq!(saved["other"], json!({"keep": true}));
+    saved["pack_protected_names"] = json!(null);
+    saved["protected_names"] = json!([]);
+    fs::write(path, saved.to_string()).unwrap();
+    assert_eq!(config::load_game_config(&app, &game).unwrap()["protected_names"], json!(["Makoa"]));
+}
+
+#[test]
 fn saved_empty_model_is_distinct_from_a_new_game() {
     let (_tmp, app, game) = fixture();
     manifest(&app, true);

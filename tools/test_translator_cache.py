@@ -21,6 +21,7 @@ def load_functions():
     block = source.split("init 999 python:\n", 1)[1].split("\nscreen live_translator_hotkeys", 1)[0]
     tree = ast.parse(textwrap.dedent(block))
     names = {
+        "_live_translator_clean_config",
         "_live_translator_to_text", "_live_translator_normalize_source_key",
         "_live_translator_index_normalized_source", "_live_translator_load_cache",
         "_live_translator_extract_json", "_live_translator_request_batch",
@@ -73,6 +74,7 @@ def load_functions():
     # 仅执行实际源码中的纯函数，隔离顶层 Ren'Py 初始化和后台线程。
     selected = ast.Module(body=[node for node in tree.body if wanted(node)], type_ignores=[])
     scope = {
+        "_live_translator_builtins_module": __import__("builtins"),
         "_live_translator_text_type": str,
         "_live_translator_re_module": re,
         "_live_translator_io_module": io,
@@ -92,6 +94,27 @@ def load_functions():
 
 
 class CacheTests(unittest.TestCase):
+    def test_malformed_font_and_name_lists_degrade_independently(self):
+        scope = load_functions()
+        clean = scope["_live_translator_clean_config"]
+        for invalid in (None, 7, "bad", {}):
+            cfg = clean(dict(font=invalid if invalid != "bad" else "", font_replacements=invalid,
+                             font_keep_patterns=invalid, pack_protected_names=invalid,
+                             protected_names=["Max", None, {}, " "], skip_patterns=invalid,
+                             game_compatibility=invalid))
+            self.assertEqual(cfg["font"], scope["_live_translator_default_config"]["font"])
+            self.assertEqual(cfg["protected_names"] + cfg["pack_protected_names"], ["Max"])
+            self.assertEqual(cfg["game_compatibility"], {})
+            for key in ("font_replacements", "font_keep_patterns", "skip_patterns"):
+                self.assertEqual(cfg[key], [])
+        cfg = clean(dict(font="keep.ttf", font_replacements=["body.ttf", None],
+                         game_compatibility=dict(keep_fonts=[{}, "icon.ttf"], input_screens=None,
+                                                 persistent_name_lists=["slots", []])))
+        self.assertEqual(cfg["font"], "keep.ttf")
+        self.assertEqual(cfg["font_replacements"], ["body.ttf"])
+        self.assertEqual(cfg["game_compatibility"], dict(keep_fonts=["icon.ttf"], input_screens=[],
+                                                         persistent_name_lists=["slots"]))
+
     def setUp(self):
         self.functions = load_functions()
 

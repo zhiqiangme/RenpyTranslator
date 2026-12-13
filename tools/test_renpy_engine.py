@@ -72,7 +72,9 @@ def run(engine, pack, font_probe=None):
         if font_probe:
             install_font_probe(game, font_probe)
         (data / "config.json").write_text(json.dumps({"enabled": True, "model": "", "use_magpie": True,
-            "protected_names": [], "pack_protected_names": ["Max"], "game_compatibility": profile.get("runtime", {})}), encoding="utf-8")
+            "font_replacements": None, "font_keep_patterns": [None, {}],
+            "protected_names": [], "pack_protected_names": ["Max", None],
+            "game_compatibility": profile.get("runtime", {})}), encoding="utf-8")
         (data / "pretranslated.jsonl").write_text('{"source":"OK","translation":"确定"}\n', encoding="utf-8")
         # Only a canned loopback HTTP response. No translator or inference process is started.
         probe = """init 999 python hide:
