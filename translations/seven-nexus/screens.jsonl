@@ -202,3 +202,13 @@
 {"source":"Rhett chose to hold onto his anger.","translation":"Rhett 选择抓住心里的怒火不放。"}
 {"source":"Rhett chose to let go of his anger.","translation":"Rhett 选择放下心中的愤怒。"}
 {"source":"What will Rhett choose?","translation":"Rhett 会如何选择？"}
+{"source":"E-[current_sub_chapter]","translation":"尾声-[current_sub_chapter]"}
+{"source":"E-1","translation":"尾声-1"}
+{"source":"Made with ","translation":"制作引擎为 "}
+{"source":" [renpy.version_only].","translation":" [renpy.version_only]。"}
+{"source":"Toggles assistive ","translation":"开启或关闭辅助功能"}
+{"source":"self-voicing","translation":"自动朗读"}
+{"source":"Right Trigger","translation":"右扳机键"}
+{"source":"A/Bottom Button","translation":"A 键（Bottom Button）"}
+{"source":"Left Trigger","translation":"左扳机键"}
+{"source":"Left Shoulder","translation":"左肩键"}
