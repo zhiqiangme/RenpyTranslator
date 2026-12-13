@@ -123,6 +123,28 @@ fn merge_with_names(directory: &Path, recursive: bool, names: &[String]) -> Core
     let root = validate_translation_directory(&directory.to_string_lossy())?;
     let mut files = Vec::new();
     collect_jsonl_files(&root, recursive, &mut files)?;
+    merge_files(&root, files, names)
+}
+
+/// 正式包只合并当前发行清单中的分卷，覆盖安装遗留的旧分卷和用户文件不参与合并。
+/// 源码开发目录、旧资源及用户选择的自定义包仍支持原有的递归读取方式。
+pub fn merge_bundled(paths: &AppPaths, id: &str, names: &[String]) -> CoreResult<(String, usize)> {
+    let root = paths.bundled_pack_dir(id);
+    let index = paths.resources.join("release-files.json");
+    no_links(&index)?;
+    if !index.try_exists()? {
+        return merge_with_names(&root, true, names);
+    }
+    let prefix = format!("Resources/translations/{id}/");
+    let files = crate::release::read_index(&index)?.into_keys()
+        .filter_map(|name| name.strip_prefix(&prefix)
+            .filter(|rel| rel.to_ascii_lowercase().ends_with(".jsonl"))
+            .map(|rel| root.join(rel)))
+        .collect();
+    merge_files(&root, files, names)
+}
+
+fn merge_files(root: &Path, mut files: Vec<PathBuf>, names: &[String]) -> CoreResult<(String, usize)> {
     files.sort_by(|a, b| a.to_string_lossy().cmp(&b.to_string_lossy()));
 
     let mut seen = HashSet::<String>::new();
@@ -131,7 +153,7 @@ fn merge_with_names(directory: &Path, recursive: bool, names: &[String]) -> Core
     for path in files {
         no_links(&path)?;
         let rel = path
-            .strip_prefix(&root)
+            .strip_prefix(root)
             .unwrap_or(&path)
             .to_string_lossy()
             .to_string();
@@ -264,7 +286,7 @@ fn prepare_translations(
     if let Some(src) = source_dir {
         merge_with_names(src, true, &effective)
     } else if let Some(pack) = selected_pack {
-        merge_with_names(&paths.bundled_pack_dir(&pack.id), true, &effective)
+        merge_bundled(paths, &pack.id, &effective)
     } else {
         Ok((String::new(), 0))
     }
@@ -782,7 +804,7 @@ pub fn inspect_installation(paths: &AppPaths, root: &Path) -> CoreResult<Install
     let mut outdated = legacy_font || hashes.get("zz_live_translator.rpy").and_then(Value::as_str)
         != sha256_hex_file(&paths.bundled_game_script("zz_live_translator.rpy")).ok().as_deref();
     if let Some(bp) = matched_bundled {
-        let (merged, _) = merge_with_names(&paths.bundled_pack_dir(&bp.id), true, &[])?;
+        let (merged, _) = merge_bundled(paths, &bp.id, &[])?;
         outdated |= hashes.get("live_translator/pretranslated.jsonl").and_then(Value::as_str)
             != Some(sha256_hex_bytes(merged.as_bytes()).as_str());
         outdated |= hashes.keys().any(|n| is_valid_extra_script_name(n) && !bp.extra_scripts.contains(n));

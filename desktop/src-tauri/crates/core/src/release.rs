@@ -5,7 +5,7 @@ use std::path::Path;
 
 use crate::config::{self, AppPaths};
 use crate::fs_guard::no_links;
-use crate::install::{merge_translations, sha256_hex_file};
+use crate::install::{merge_bundled, sha256_hex_file};
 use crate::{CoreError, CoreResult};
 
 pub const INDEX: &str = "Resources/release-files.json";
@@ -59,10 +59,25 @@ fn check_tree(root: &Path, dir: &Path, files: &FileList) -> CoreResult<()> {
     Ok(())
 }
 
-pub fn verify(root: &Path, expected_version: &str) -> CoreResult<Vec<String>> {
+pub fn verify(root: &Path, expected_version: &str) -> CoreResult<FileList> {
+    verify_files(root, expected_version, true).map(|(files, _)| files)
+}
+
+/// 安装目录内可以有卸载器和个人文件，只有新下载的暂存目录需要严格拒绝清单外文件。
+pub fn verify_installed(root: &Path, expected_version: &str) -> CoreResult<Vec<String>> {
+    verify_files(root, expected_version, false).map(|(_, log)| log)
+}
+
+fn verify_files(
+    root: &Path,
+    expected_version: &str,
+    staged: bool,
+) -> CoreResult<(FileList, Vec<String>)> {
     let files = read_index(&root.join(INDEX))
         .map_err(|e| CoreError::user(format!("发行文件清单缺失或无效：{}", e.explain())))?;
-    check_tree(root, root, &files)?;
+    if staged {
+        check_tree(root, root, &files)?;
+    }
     for (name, hash) in &files {
         let path = root.join(name);
         no_links(&path)?;
@@ -121,11 +136,15 @@ pub fn verify(root: &Path, expected_version: &str) -> CoreResult<Vec<String>> {
         "PASS Bundled default Magpie config".into(),
     ];
     for pack in crate::packs::load_bundled_packs(paths)? {
+        require(&format!(
+            "Resources/translations/{}/protected-names.json",
+            pack.id
+        ))?;
         for script in &pack.extra_scripts {
             require(&format!("Resources/game/{script}"))?;
         }
         let names = config::bundled_protected_names(paths, &pack.id)?;
-        let (_, count) = merge_translations(&paths.bundled_pack_dir(&pack.id), true)
+        let (_, count) = merge_bundled(paths, &pack.id, &names)
             .map_err(|e| CoreError::user(format!("{}：{}", pack.name, e.explain())))?;
         log.push(format!(
             "PASS Bundled pack {} valid ({count} lines, {} protected names)",
@@ -147,5 +166,5 @@ pub fn verify(root: &Path, expected_version: &str) -> CoreResult<Vec<String>> {
         return Err(CoreError::user("发行包中的 SKILL.md 为空。"));
     }
     log.push("PASS Bundled pretranslate SKILL.md present".into());
-    Ok(log)
+    Ok((files, log))
 }

@@ -289,7 +289,7 @@ fn run_smoke_self_test(paths: &AppPaths) -> bool {
     let mut log = Vec::new();
     let res: Result<(), String> = (|| {
         let ver = renpy_translator_core::config::manager_version();
-        log.extend(renpy_translator_core::release::verify(&paths.exe_dir, ver)
+        log.extend(renpy_translator_core::release::verify_installed(&paths.exe_dir, ver)
             .map_err(|err| err.explain())?);
         let enc = renpy_translator_core::secret::protect("self-test-secret")
             .map_err(|e| e.explain())?;

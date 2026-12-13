@@ -20,7 +20,7 @@ use renpy_translator_core::fs_guard::atomic_write;
 use renpy_translator_core::install::{
     self, BackupEntry, CacheStats, InstallationState, clear_cache as core_clear_cache,
     export_cache as core_export_cache, inspect_cache_stats, inspect_installation,
-    list_backups as core_list_backups, merge_translations, restore_backup as core_restore_backup,
+    list_backups as core_list_backups, restore_backup as core_restore_backup,
     validate_translation_directory,
 };
 use renpy_translator_core::local_model::catalog::LocalModelCatalog;
@@ -935,7 +935,7 @@ pub async fn validate_translations(
             let packs = load_bundled_packs(&paths)?;
             let mut total = 0usize;
             for bp in &packs {
-                bundled_protected_names(&paths, &bp.id)?;
+                let names = bundled_protected_names(&paths, &bp.id)?;
                 for extra in &bp.extra_scripts {
                     if !paths.bundled_game_script(extra).is_file() {
                         return Err(CoreError::user(format!(
@@ -944,7 +944,7 @@ pub async fn validate_translations(
                         )));
                     }
                 }
-                let (_, count) = merge_translations(&paths.bundled_pack_dir(&bp.id), true)?;
+                let (_, count) = install::merge_bundled(&paths, &bp.id, &names)?;
                 total += count;
             }
             return Ok(ValidateTranslationsResult {

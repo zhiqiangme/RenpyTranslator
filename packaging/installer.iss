@@ -64,18 +64,14 @@ UninstallStatusLabel=请稍候，直到从计算机中删除 %1。
 ; 桌面快捷方式默认勾选，其余快捷方式（开始菜单）始终创建。
 Name: "desktopicon"; Description: "创建桌面快捷方式(&D)"; GroupDescription: "附加快捷方式:"
 
-[InstallDelete]
-; 覆盖安装前清空内置资源目录：安装包只新增和覆盖文件，不会删除新版已不包含的旧资源。
-; 残留的旧 JSONL 会被内置译文安装一起合并，造成重复原文校验失败或混入过期译文。
-; 该目录只存放随包资源，用户配置与缓存位于 %LOCALAPPDATA%\RenpyTranslator 和游戏目录，不受影响；
-; 应用内更新器对同一目录有相同的清理（见 desktop/src-tauri/crates/updater/src/main.rs）。
-Type: filesandordirs; Name: "{app}\Resources"
-
 [Files]
 ; 打包 Publish.ps1 暂存目录的全部发行文件：主程序、独立更新器与内置资源。
 ; 主程序放在固实压缩包开头，安装前可快速解出并探测 WebView2。
 Source: "{#SourceDir}\RenpyTranslator.exe"; DestDir: "{app}"; Flags: ignoreversion
-Source: "{#SourceDir}\*"; Excludes: "\RenpyTranslator.exe"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+; 不删除旧 Resources。内置译文只读取当前清单声明的分卷。
+Source: "{#SourceDir}\RenpyTranslator.Updater.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#SourceDir}\Resources\release-files.json"; DestDir: "{app}\Resources"; Flags: ignoreversion
+Source: "{#SourceDir}\Resources\*"; Excludes: "\release-files.json"; DestDir: "{app}\Resources"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
 Name: "{autoprograms}\{#AppName}"; Filename: "{app}\RenpyTranslator.exe"
@@ -194,4 +190,17 @@ begin
               'https://developer.microsoft.com/microsoft-edge/webview2/#download'
   else if ExitCode <> 0 then
     Result := Format('WebView2 运行时检测失败（退出码 %d）。', [ExitCode]);
+  if Result <> '' then
+    Exit;
+
+  // 在写入前保留与新版同名的自存或已修改资源。任何备份失败均停止覆盖。
+  ExtractTemporaryFile('RenpyTranslator.Updater.exe');
+  ExtractTemporaryFile('release-files.json');
+  Args := '--backup-resources "' + ExpandConstant('{app}') + '" "' +
+          ExpandConstant('{tmp}\release-files.json') + '"';
+  if not Exec(ExpandConstant('{tmp}\RenpyTranslator.Updater.exe'), Args, ExpandConstant('{tmp}'),
+              SW_HIDE, ewWaitUntilTerminated, ExitCode) then
+    Result := '无法启动资源备份程序：' + SysErrorMessage(ExitCode)
+  else if ExitCode <> 0 then
+    Result := '无法安全备份原有资源，请检查安装目录的写入权限、文件占用和目录联接。';
 end;
