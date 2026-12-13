@@ -306,6 +306,7 @@ export function App() {
     null
   );
   const magpieGatewayBusyRef = React.useRef(false);
+  const magpieTaskActive = magpieInstalling || magpieSettingUpFree || magpieGatewayBusy !== null;
   const [magpieInstallProgress, setMagpieInstallProgress] =
     React.useState<MagpieInstallProgress | null>(null);
   const [magpieSetupProgress, setMagpieSetupProgress] =
@@ -973,14 +974,17 @@ export function App() {
     return confirmed;
   };
 
-  const confirmExitEdits = async () => {
+  // 更新器也会直接退出主进程，必须先保护粘贴框、补翻预览及配置编辑。
+  const confirmExitEdits = async (updating = false) => {
     if (!anyConfigDirty && !pretranslatePreview && !retryPreview.current && !pretranslateImportText.trim()) return true;
     const { confirmed } = await showNotice({
       mode: 'confirm',
       tone: 'info',
       title: '有未保存的更改',
-      body: '退出后将丢失尚未保存的配置、预译文输入或预览。确定退出？',
-      confirmText: '放弃并退出',
+      body: updating
+        ? '更新将重启管理器，尚未保存的配置、预译文输入和预览都会丢失。确定继续？'
+        : '退出后将丢失尚未保存的配置、预译文输入或预览。确定退出？',
+      confirmText: updating ? '放弃修改并更新' : '放弃并退出',
       cancelText: '继续编辑',
     });
     return confirmed;
@@ -988,7 +992,7 @@ export function App() {
 
   const handleCloseRequest = React.useEffectEvent(async () => {
     if (closePendingRef.current) return;
-    if (busy || magpieInstalling || magpieSettingUpFree || magpieGatewayBusy !== null) {
+    if (busy || magpieTaskActive) {
       pushToast(CLOSE_BLOCKED_MESSAGE, 'warning');
       return;
     }
@@ -1036,7 +1040,7 @@ export function App() {
 
   const handleTrayExitRequest = React.useEffectEvent(async () => {
     if (closePendingRef.current) return;
-    if (busy || magpieInstalling || magpieSettingUpFree || magpieGatewayBusy !== null) {
+    if (busy || magpieTaskActive) {
       pushToast(CLOSE_BLOCKED_MESSAGE, 'warning');
       return;
     }
@@ -2842,19 +2846,12 @@ export function App() {
   };
 
   const handleApplyUpdate = () => {
+    if (magpieTaskActive) {
+      pushToast('请等待 Magpie 操作完成后再更新。', 'warning');
+      return;
+    }
     void runTask('apply-update', async () => {
-      if (!release?.available) return;
-      if (anyConfigDirty) {
-        const { confirmed } = await showNotice({
-          mode: 'confirm',
-          tone: 'info',
-          title: '有未保存的配置更改',
-          body: '更新会重启管理器，当前游戏尚未保存的模型 API 和高级设置修改将丢失。是否继续？',
-          confirmText: '放弃修改并更新',
-          cancelText: '继续编辑',
-        });
-        if (!confirmed) return;
-      }
+      if (!release?.available || !(await confirmExitEdits(true))) return;
       appendLog('正在下载并校验更新…');
       await api.applyUpdate();
     });
@@ -3305,6 +3302,7 @@ export function App() {
             {activePage === 'update' && (
               <UpdatePage
                 busy={busy}
+                magpieTaskActive={magpieTaskActive}
                 busyTask={busyTask}
                 managerVersion={managerVersion}
                 resourceVersion={resourceVersion}

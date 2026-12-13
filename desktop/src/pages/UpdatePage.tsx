@@ -44,6 +44,7 @@ function rehypeReleaseNoteGroups() {
 
 export interface UpdatePageProps {
   busy: boolean;
+  magpieTaskActive: boolean;
   busyTask: BusyTask | null;
   managerVersion: string;
   resourceVersion: string;
@@ -57,6 +58,7 @@ export interface UpdatePageProps {
 
 export function UpdatePage({
   busy,
+  magpieTaskActive,
   busyTask,
   managerVersion,
   resourceVersion,
@@ -132,7 +134,8 @@ export function UpdatePage({
           )}
           <Button
             variant={release?.available ? 'primary' : 'default'}
-            disabled={busy || !release?.available}
+            disabled={busy || magpieTaskActive || !release?.available}
+            title={magpieTaskActive ? '请等待 Magpie 操作完成后再更新' : undefined}
             loading={busyTask === 'apply-update'}
             onClick={onApplyUpdate}
           >
