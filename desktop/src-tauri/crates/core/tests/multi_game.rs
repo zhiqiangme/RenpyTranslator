@@ -83,6 +83,38 @@ fn repair_filters_malformed_font_lists_and_preserves_unrelated_options() {
 }
 
 #[test]
+fn missing_installed_config_never_inherits_new_game_routing() {
+    let (_tmp, app, game) = fixture();
+    manifest(&app, true);
+    let template = json!({"use_magpie":true,"model":"group/test","base_url":"http://127.0.0.1:7777/v1"});
+    fs::write(app.home.join("game-defaults.json"), template.to_string()).unwrap();
+    let fresh = config::load_game_config(&app, &game).unwrap();
+    assert_eq!(fresh["model"], "group/test");
+    let cfg = config::default_config(&app).unwrap();
+    install::install(&app, &app.backups, &game, cfg.clone(), Some("first"), "", None).unwrap();
+    manifest(&app, false);
+    let inspect = || install::inspect_installation(&app, &game).unwrap();
+    assert!(inspect().update_available);
+    let dir = config::game_data_dir(&game).unwrap();
+    fs::remove_file(dir.join("config.json")).unwrap();
+    let state = inspect();
+    assert!(state.config_missing && !state.update_available);
+    assert_eq!(state.bundled_pack_id.as_deref(), Some("first"));
+    assert!(state.status.contains("需要修复") && !state.status.contains("文件完整"));
+    for path in [dir.join("installation.json"), game.join("game/zz_live_translator.rpy")] {
+        let (loaded, saved) = config::load_game_config_with_source(&app, &game).unwrap();
+        assert!(!saved && inspect().config_missing);
+        assert_eq!(loaded["model"], "");
+        assert_eq!(loaded["base_url"], cfg["base_url"]);
+        assert!(!dir.join("config.json").exists());
+        fs::remove_file(path).unwrap();
+    }
+    fs::write(game.join("game/zz_live_translator.rpyc"), "compiled").unwrap();
+    assert!(inspect().config_missing);
+    assert_eq!(config::load_game_config(&app, &game).unwrap()["model"], "");
+}
+
+#[test]
 fn saved_empty_model_is_distinct_from_a_new_game() {
     let (_tmp, app, game) = fixture();
     manifest(&app, true);

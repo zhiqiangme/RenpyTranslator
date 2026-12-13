@@ -158,6 +158,7 @@ export interface ConfigView {
 
 export interface InstallationState {
   status: string;
+  config_missing: boolean;
   pack: string;
   bundled: boolean;
   bundled_pack_id: string | null;

@@ -264,6 +264,7 @@ export function App() {
   const [loadedRoot, setLoadedRoot] = React.useState('');
   const [gamesHistory, setGamesHistory] = React.useState<string[]>([]);
   const [gameStatus, setGameStatus] = React.useState('选择游戏根目录，读取已有配置。');
+  const [configMissing, setConfigMissing] = React.useState(false);
   const [bundledPacks, setBundledPacks] = React.useState<BundledPackInfo[]>([]);
   const bundledPacksRef = React.useRef<BundledPackInfo[]>([]);
   bundledPacksRef.current = bundledPacks;
@@ -659,6 +660,7 @@ export function App() {
       setGamesHistory(loaded.games_history);
       setCacheStats(loaded.cache_stats);
       setGameStatus(loaded.installation.status);
+      setConfigMissing(loaded.installation.config_missing);
       setDetectedPackId(loaded.installation.detected_pack_id);
       if (refreshPack) {
         setCustomPackDir(loaded.installation.custom_directory);
@@ -672,7 +674,7 @@ export function App() {
         setSelectedPack(nextPack);
       }
       if (refreshConfig) {
-        const newGame = switchedGame && loaded.has_saved_config === false;
+        const newGame = switchedGame && loaded.has_saved_config === false && !loaded.installation.config_missing;
         applyConfigToForm(loaded.config, portForLocal, loaded.root, newGame);
       }
       appendLog(loaded.installation.status);
@@ -1655,17 +1657,22 @@ export function App() {
     });
   };
 
+  const refreshAfterConfigSave = async () => {
+    if (!loadedRoot) return;
+    if (configMissing) {
+      // 配置补齐后重新判断可升级状态，同时保留尚未安装的资源选择。
+      applyLoadedGame(await api.loadGame(loadedRoot), { refreshConfig: false, refreshPack: false });
+    } else {
+      void api.getCacheStats(loadedRoot).then(setCacheStats).catch(() => {});
+    }
+    await refreshPretranslateSessionForCurrentGame(loadedRoot);
+  };
+
   const handleSaveConfig = () => {
     void runTask('save-config', async () => {
       const updated = await api.saveConfig(buildFormInput());
       applyConfigToForm(updated);
-      if (loadedRoot) {
-        void api
-          .getCacheStats(loadedRoot)
-          .then(setCacheStats)
-          .catch(() => {});
-        await refreshPretranslateSessionForCurrentGame(loadedRoot);
-      }
+      await refreshAfterConfigSave();
       appendLog('配置已保存，请重新启动游戏生效。', 'success');
       pushToast('配置已保存，重启游戏后生效', 'success');
     });
@@ -1989,7 +1996,7 @@ export function App() {
         clear_key: true,
       });
       applyConfigToForm(updated, currentSnap.settings.port);
-      await refreshPretranslateSessionForCurrentGame(loadedRoot);
+      await refreshAfterConfigSave();
       appendLog('已将当前游戏切换为使用本机模型并保存配置，重启游戏生效。', 'success');
       pushToast('已应用本机模型到当前游戏并保存', 'success');
     });

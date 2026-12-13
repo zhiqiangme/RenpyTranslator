@@ -40,6 +40,8 @@ pub const LEGACY_BUNDLED_FONTS: [&str; 1] = [LEGACY_BUNDLED_FONT];
 pub struct InstallationState {
     pub status: String,
     #[serde(default)]
+    pub config_missing: bool,
+    #[serde(default)]
     pub update_available: bool,
     /// 当前安装记录的资源包标识（"custom" / "folder" / 内置包 id）；未安装或记录无法识别时为空。
     pub pack: String,
@@ -605,23 +607,29 @@ pub fn export_cache(root: &Path, destination: &Path) -> CoreResult<()> {
 pub fn inspect_installation(paths: &AppPaths, root: &Path) -> CoreResult<InstallationState> {
     let game_root = validate_game_root(&root.to_string_lossy())?;
     let game_dir = game_root.join("game");
-    let script = game_dir.join("zz_live_translator.rpy");
     let manifest = game_data_dir(&game_root)?.join("installation.json");
+    let cfg_path = game_dir.join("live_translator/config.json");
+    no_links(&cfg_path)?;
+    let installed = crate::config::has_mod_files(&game_root);
+    let config_missing = installed && !cfg_path.is_file();
+    let repair_config = "已安装 · 配置缺失，需要修复。请恢复备份或重新配置";
 
     if !manifest.is_file() {
-        let legacy_installed = script.is_file();
-        let status = if legacy_installed {
+        let status = if config_missing {
+            repair_config
+        } else if installed {
             "已安装旧版汉化 · 可直接升级"
         } else {
             "未安装汉化"
         };
-        let matched = if legacy_installed {
+        let matched = if installed {
             None
         } else {
             crate::packs::identify_bundled_pack(paths, &game_root)
         };
         return Ok(InstallationState {
             status: status.to_string(),
+            config_missing,
             update_available: false,
             pack: String::new(),
             bundled: false,
@@ -661,6 +669,7 @@ pub fn inspect_installation(paths: &AppPaths, root: &Path) -> CoreResult<Install
         .to_string();
 
     let damaged = || InstallationState {
+        config_missing,
         update_available: false,
         status: "安装记录损坏或不完整 · 可直接安装 / 修复，请确认资源模式".to_string(),
         pack: normalized_pack.clone(),
@@ -672,6 +681,12 @@ pub fn inspect_installation(paths: &AppPaths, root: &Path) -> CoreResult<Install
         custom_directory: custom_directory.clone(),
     };
 
+    if config_missing {
+        return Ok(InstallationState {
+            status: repair_config.to_string(),
+            ..damaged()
+        });
+    }
     let Some(ref obj) = obj else {
         return Ok(damaged());
     };
@@ -717,8 +732,6 @@ pub fn inspect_installation(paths: &AppPaths, root: &Path) -> CoreResult<Install
         }
     }
 
-    let cfg_path = game_dir.join("live_translator/config.json");
-    no_links(&cfg_path)?;
     let configured_font = read_json_object(&cfg_path).ok()
         .and_then(|cfg| read_string(&cfg, "font").ok()).unwrap_or_default();
     let legacy_font = !configured_font.is_empty() && is_legacy_font(&game_root, &configured_font)?;
@@ -764,6 +777,7 @@ pub fn inspect_installation(paths: &AppPaths, root: &Path) -> CoreResult<Install
     };
     Ok(InstallationState {
         status,
+        config_missing,
         update_available: outdated && changed == 0,
         pack: normalized_pack,
         bundled,

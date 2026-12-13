@@ -803,6 +803,14 @@ pub(crate) fn normalize_font_options(config: &mut Map<String, Value>) {
     }
 }
 
+/// 旧版可能只有脚本，曾启动过的游戏还可能只剩 Ren'Py 编译缓存。
+pub(crate) fn has_mod_files(root: &Path) -> bool {
+    let game = root.join("game");
+    game.join("live_translator/installation.json").is_file()
+        || game.join("zz_live_translator.rpy").is_file()
+        || game.join("zz_live_translator.rpyc").is_file()
+}
+
 /// 读取游戏配置；缺失时返回默认配置；旧版缺少的新字段按游戏默认值补齐（密钥字段不补）。
 pub fn load_game_config(paths: &AppPaths, root: &Path) -> CoreResult<Map<String, Value>> {
     load_game_config_with_source(paths, root).map(|(config, _)| config)
@@ -814,12 +822,18 @@ pub fn load_game_config_with_source(
     root: &Path,
 ) -> CoreResult<(Map<String, Value>, bool)> {
     let path = game_data_dir(root)?.join("config.json");
+    no_links(&path)?;
     if !path.try_exists()? {
         let mut cfg = default_config(paths)?;
-        let template = paths.home.join("game-defaults.json");
-        no_links(&template)?;
-        if template.is_file() {
-            cfg.extend(shared_defaults(&read_json_object(&template)?));
+        if has_mod_files(root) {
+            // 配置丢失时无法推断玩家是否同意实时翻译。修复前不继承模板的模型或端点。
+            cfg.insert("model".into(), Value::String(String::new()));
+        } else {
+            let template = paths.home.join("game-defaults.json");
+            no_links(&template)?;
+            if template.is_file() {
+                cfg.extend(shared_defaults(&read_json_object(&template)?));
+            }
         }
         apply_game_names(paths, root, &mut cfg)?;
         return Ok((cfg, false));

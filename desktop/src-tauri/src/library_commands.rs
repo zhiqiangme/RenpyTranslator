@@ -69,7 +69,11 @@ pub async fn upgrade_library_games(
                 if !s.update_available {
                     return Ok("无需升级".to_string());
                 }
-                let cfg = config::load_game_config(&paths, dir)?;
+                // 状态检查后配置仍可能被移动。批量升级只能写回实际读到的游戏配置。
+                let (cfg, saved) = config::load_game_config_with_source(&paths, dir)?;
+                if !saved {
+                    return Err(CoreError::user("游戏配置缺失，请先恢复备份或重新配置。"));
+                }
                 let font = config::read_string(&cfg, "font")?;
                 install::install(
                     &paths,
