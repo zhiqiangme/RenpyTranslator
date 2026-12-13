@@ -10,6 +10,7 @@ pub mod packs;
 pub mod pretranslate;
 pub mod process;
 pub mod regex_check;
+pub mod release;
 pub mod secret;
 pub mod updates;
 

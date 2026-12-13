@@ -8,6 +8,8 @@ name = "renpy-translator-updater"
 path = "src/main.rs"
 
 [dependencies]
+renpy-translator-core = { path = "../core" }
+serde_json = "1"
 uuid = { version = "1", features = ["v4"] }
 
 [target.'cfg(windows)'.dependencies]

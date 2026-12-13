@@ -411,15 +411,15 @@ where
     fs::create_dir_all(&stage)?;
     extract_zip_safe(&zip_path, &stage)?;
 
-    if !stage.join("RenpyTranslator.exe").is_file()
-        || !stage
-            .join("Resources")
-            .join("game")
-            .join("zz_live_translator.rpy")
-            .is_file()
-    {
-        return Err(CoreError::user("更新包结构不完整。"));
-    }
+    let version = release.tag.strip_prefix('v')
+        .ok_or_else(|| CoreError::user("发行版本标签无效。"))?;
+    on_progress(UpdateProgress {
+        stage: "verifying".into(),
+        downloaded,
+        total,
+        message: "正在检查程序、内置资源和译文分卷…".into(),
+    });
+    crate::release::verify(&stage, version)?;
 
     let helper_src = paths.exe_dir.join("RenpyTranslator.Updater.exe");
     if !helper_src.is_file() {
@@ -443,7 +443,8 @@ where
     let mut cmd = Command::new(&helper_dst);
     cmd.arg(std::process::id().to_string())
         .arg(&paths.exe_dir)
-        .arg(&stage);
+        .arg(&stage)
+        .arg(version);
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;

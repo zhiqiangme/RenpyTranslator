@@ -144,6 +144,14 @@ try {
     }
     [IO.File]::WriteAllText((Join-Path $resRoot "version.txt"), "$Version`n", [Text.UTF8Encoding]::new($false))
 
+    # ZIP 校验和只能确认下载完整。逐文件清单还用于检查缺失的分卷和区分用户自存文件。
+    $releaseFiles = [ordered]@{}
+    foreach ($file in Get-ChildItem -LiteralPath $stage -File -Recurse | Sort-Object FullName) {
+        $relative = [IO.Path]::GetRelativePath($stage, $file.FullName).Replace('\', '/')
+        $releaseFiles[$relative] = (Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+    }
+    $releaseFiles | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $resRoot 'release-files.json') -Encoding utf8NoBOM
+
     # 4. 对打包好的发行产物执行烟雾自检与更新器自检
     if (-not $SkipTests) {
         $test = Start-Process -FilePath (Join-Path $stage "RenpyTranslator.exe") -ArgumentList "--self-test" -PassThru -Wait -WindowStyle Hidden

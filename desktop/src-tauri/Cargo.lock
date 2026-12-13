@@ -3182,6 +3182,8 @@ dependencies = [
 name = "renpy-translator-updater"
 version = "26.11.26"
 dependencies = [
+ "renpy-translator-core",
+ "serde_json",
  "uuid",
  "windows-sys 0.59.0",
 ]

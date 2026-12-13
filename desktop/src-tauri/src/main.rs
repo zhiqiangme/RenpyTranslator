@@ -15,13 +15,8 @@ use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
 
 use chrono::Local;
-use renpy_translator_core::config::{
-    AppPaths, AppThemeMode, THEME_SETTING_KEY, bundled_protected_names, read_setting,
-};
-use renpy_translator_core::packs::load_bundled_packs;
-use renpy_translator_core::local_model::catalog::{
-    load_bundled_local_catalog_strict, load_local_catalog,
-};
+use renpy_translator_core::config::{AppPaths, AppThemeMode, THEME_SETTING_KEY, read_setting};
+use renpy_translator_core::local_model::catalog::load_local_catalog;
 use renpy_translator_core::local_model::gateway::LocalModelManager;
 use renpy_translator_core::local_model::hardware::detect_hardware;
 use renpy_translator_core::local_model::load_settings as load_local_settings;
@@ -294,53 +289,8 @@ fn run_smoke_self_test(paths: &AppPaths) -> bool {
     let mut log = Vec::new();
     let res: Result<(), String> = (|| {
         let ver = renpy_translator_core::config::manager_version();
-        // 烟雾自检必须读到实际资源版本，缺失时不能回退到二进制版本。
-        let version_path = paths.resource_version_path();
-        let version_text = fs::read_to_string(&version_path)
-            .map_err(|err| format!("{}: {err}", version_path.display()))?;
-        let res_ver = version_text.trim();
-        if ver != res_ver {
-            return Err(format!("Version mismatch: manager={ver}, resource={res_ver}"));
-        }
-        log.push(format!("PASS Manager and resource versions match ({ver})"));
-
-        let default_config = renpy_translator_core::config::default_config(paths)
-            .map_err(|err| err.explain())?;
-        if default_config.get("use_magpie").and_then(serde_json::Value::as_bool) != Some(true) {
-            return Err("Bundled default config must select Magpie".into());
-        }
-        let address = renpy_translator_core::config::read_string(&default_config, "base_url")
-            .map_err(|err| err.explain())?;
-        renpy_translator_core::magpie::validate_base_url(&address).map_err(|err| err.explain())?;
-        log.push("PASS Bundled default Magpie config".to_string());
-
-        let bundled_packs = load_bundled_packs(paths).map_err(|e| e.explain())?;
-        for pack in &bundled_packs {
-            let (_, count) = renpy_translator_core::install::merge_translations(
-                &paths.bundled_pack_dir(&pack.id),
-                true,
-            )
-            .map_err(|e| format!("{} ({}): {}", pack.name, pack.id, e.explain()))?;
-            if count == 0 {
-                return Err(format!("Bundled translations for {} are empty", pack.id));
-            }
-            let names = bundled_protected_names(paths, &pack.id)
-                .map_err(|e| format!("{} ({}): {}", pack.name, pack.id, e.explain()))?;
-            for extra in &pack.extra_scripts {
-                if !paths.bundled_game_script(extra).is_file() {
-                    return Err(format!(
-                        "Missing bundled extra script {extra} for {} in Resources",
-                        pack.id
-                    ));
-                }
-            }
-            log.push(format!(
-                "PASS Bundled pack {} valid ({count} lines, {} protected names)",
-                pack.id,
-                names.len()
-            ));
-        }
-
+        log.extend(renpy_translator_core::release::verify(&paths.exe_dir, ver)
+            .map_err(|err| err.explain())?);
         let enc = renpy_translator_core::secret::protect("self-test-secret")
             .map_err(|e| e.explain())?;
         let dec = renpy_translator_core::secret::unprotect(&enc).map_err(|e| e.explain())?;
@@ -349,28 +299,6 @@ fn run_smoke_self_test(paths: &AppPaths) -> bool {
         }
         log.push("PASS Windows DPAPI round trip".into());
 
-        if !paths.bundled_game_script("zz_live_translator.rpy").is_file() {
-            return Err("Missing zz_live_translator.rpy in Resources".into());
-        }
-        log.push("PASS Bundled Ren'Py translator script present".into());
-
-        let local_catalog =
-            load_bundled_local_catalog_strict(&paths.bundled_local_models_path())
-                .map_err(|e| e.explain())?;
-        if local_catalog.models.is_empty() {
-            return Err("Bundled local models catalog is empty".into());
-        }
-        log.push(format!(
-            "PASS Local models catalog loaded ({} presets)",
-            local_catalog.models.len()
-        ));
-
-        let skill_text = renpy_translator_core::pretranslate::read_bundled_skill(paths)
-            .map_err(|e| e.explain())?;
-        if skill_text.trim().is_empty() {
-            return Err("Bundled pretranslate SKILL.md is empty".into());
-        }
-        log.push("PASS Bundled pretranslate SKILL.md present".into());
         Ok(())
     })();
 

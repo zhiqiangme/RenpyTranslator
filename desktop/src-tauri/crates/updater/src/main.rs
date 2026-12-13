@@ -8,6 +8,7 @@ use std::process::{Command, ExitCode};
 use std::time::SystemTime;
 
 use uuid::Uuid;
+use renpy_translator_core::release;
 
 const TEST_RETENTION: usize = 4;
 
@@ -42,7 +43,7 @@ fn run_update_with_launcher(
     let mut _lease: Option<File> = None;
 
     let result: io::Result<(PathBuf, PathBuf)> = (|| {
-        if args.len() != 3 {
+        if args.len() != 4 {
             return Err(io::Error::other("更新参数不完整。"));
         }
         let pid: u32 = args[0]
@@ -67,7 +68,10 @@ fn run_update_with_launcher(
         // 接管管理器释放的租约，替换和回滚期间禁止新进程回收此更新目录。
         _lease = Some(acquire_exclusive_lock(&stage_parent.join("active.lock"))?);
 
+        // 管理器校验后还要等待退出，接管租约时再次检查，失败不得改动旧版。
+        release::verify(&stage, &args[3]).map_err(|e| io::Error::other(e.explain()))?;
         let backup = stage_parent.join("previous");
+        no_links(&backup)?;
         fs::create_dir_all(&backup)?;
 
         // 先移走新版本不再包含的内置资源，避免旧译文残留导致重复或错误匹配。
@@ -436,6 +440,44 @@ fn prune_tests(home: &Path) {
     }
 }
 
+const TEST_VERSION: &str = "1.2.3";
+
+fn fixture_stage(stage: &Path) -> io::Result<()> {
+    for (name, text) in [
+        ("RenpyTranslator.exe", "new"),
+        ("RenpyTranslator.Updater.exe", "new updater"),
+        ("Resources/version.txt", TEST_VERSION),
+        ("Resources/LICENSE", "test license"),
+        ("Resources/config.default.json", r#"{"use_magpie":true,"base_url":"http://127.0.0.1:3425/v1"}"#),
+        ("Resources/local-models.json", include_str!("../../../../../local-models.json")),
+        ("Resources/skills/renpy-pretranslate/SKILL.md", "test skill"),
+        ("Resources/game/zz_live_translator.rpy", "# translator"),
+        ("Resources/game/zz_live_translator_demo.rpy", "# extra"),
+        ("Resources/translations/packs.json", r#"{"schema_version":1,"packs":[{"name":"Demo","id":"demo","extra_scripts":["zz_live_translator_demo.rpy"]}]}"#),
+        ("Resources/translations/demo/protected-names.json", "[]"),
+        ("Resources/translations/demo/one.jsonl", r#"{"source":"Hello","translation":"你好"}"#),
+        ("Resources/translations/demo/two.jsonl", r#"{"source":"World","translation":"世界"}"#),
+    ] {
+        let file = stage.join(name);
+        fs::create_dir_all(file.parent().unwrap())?;
+        fs::write(file, text)?;
+    }
+    fixture_index(stage)
+}
+
+fn fixture_index(stage: &Path) -> io::Result<()> {
+    let mut paths = Vec::new();
+    collect_files(stage, &mut paths)?;
+    let mut files = release::FileList::new();
+    for path in paths {
+        let name = path.strip_prefix(stage).unwrap().to_string_lossy().replace('\\', "/");
+        if name != release::INDEX {
+            files.insert(name, renpy_translator_core::install::sha256_hex_file(&path).map_err(io::Error::other)?);
+        }
+    }
+    fs::write(stage.join(release::INDEX), serde_json::to_vec(&files)?)
+}
+
 fn run_self_test() -> bool {
     let home = default_home_dir();
     let root = home
@@ -457,9 +499,7 @@ fn run_self_test() -> bool {
             fs::write(target.join("Resources").join("obsolete.jsonl"), "old resource")
                 .map_err(|e| e.to_string())?;
             fs::write(target.join("user-settings.txt"), "private").map_err(|e| e.to_string())?;
-            fs::write(stage.join("RenpyTranslator.exe"), "new").map_err(|e| e.to_string())?;
-            fs::write(stage.join("Resources").join("new.jsonl"), "new resource")
-                .map_err(|e| e.to_string())?;
+            fixture_stage(&stage).map_err(|e| e.to_string())?;
             if broken {
                 fs::write(stage.join("unexpected.txt"), "reject").map_err(|e| e.to_string())?;
             }
@@ -468,6 +508,7 @@ fn run_self_test() -> bool {
                 u32::MAX.to_string(),
                 target.to_string_lossy().to_string(),
                 stage.to_string_lossy().to_string(),
+                TEST_VERSION.into(),
             ];
             let outcome = run_update(&args, true);
             if broken {
@@ -475,7 +516,7 @@ fn run_self_test() -> bool {
                     || fs::read_to_string(target.join("RenpyTranslator.exe")).unwrap_or_default()
                         != "old"
                     || !target.join("Resources").join("obsolete.jsonl").is_file()
-                    || target.join("Resources").join("new.jsonl").is_file()
+                    || target.join(release::INDEX).is_file()
                 {
                     return Err("Rollback failed".to_string());
                 }
@@ -485,7 +526,7 @@ fn run_self_test() -> bool {
                     || fs::read_to_string(target.join("RenpyTranslator.exe")).unwrap_or_default()
                         != "new"
                     || target.join("Resources").join("obsolete.jsonl").is_file()
-                    || !target.join("Resources").join("new.jsonl").is_file()
+                    || !target.join(release::INDEX).is_file()
                 {
                     return Err("Replacement failed".to_string());
                 }
@@ -523,6 +564,49 @@ mod tests {
     use super::*;
 
     #[test]
+    fn incomplete_or_mismatched_release_never_touches_target() {
+        let root = std::env::temp_dir().join(format!("renpy-stage-test-{}", Uuid::new_v4().simple()));
+        let stage = root.join("stage");
+        let target = root.join("target");
+        fs::create_dir_all(target.join("Resources")).unwrap();
+        fs::write(target.join("RenpyTranslator.exe"), "old").unwrap();
+        fs::write(target.join("Resources/config.default.json"), "keep").unwrap();
+        fixture_stage(&stage).unwrap();
+        let args = vec![u32::MAX.to_string(), target.display().to_string(), stage.display().to_string(), TEST_VERSION.into()];
+        let reject = || {
+            assert!(run_update(&args, true).is_err());
+            assert_eq!(fs::read_to_string(target.join("RenpyTranslator.exe")).unwrap(), "old");
+            assert_eq!(fs::read_to_string(target.join("Resources/config.default.json")).unwrap(), "keep");
+            assert!(!root.join("previous").exists());
+        };
+        release::verify(&stage, TEST_VERSION).unwrap();
+        assert!(release::verify(&stage, "1.2.4").is_err());
+        for name in [
+            release::INDEX, "RenpyTranslator.Updater.exe", "Resources/local-models.json",
+            "Resources/config.default.json", "Resources/translations/packs.json",
+            "Resources/game/zz_live_translator_demo.rpy", "Resources/translations/demo/protected-names.json",
+            "Resources/translations/demo/two.jsonl",
+        ] {
+            let file = stage.join(name);
+            let saved = fs::read(&file).unwrap();
+            fs::remove_file(&file).unwrap();
+            reject();
+            // 即使错误打包时同步漏列，仍要检查必需文件和清单引用。
+            if name != release::INDEX && !name.ends_with(".jsonl") {
+                fixture_index(&stage).unwrap();
+                reject();
+            }
+            fs::write(file, saved).unwrap();
+            fixture_index(&stage).unwrap();
+        }
+        fs::write(stage.join("Resources/translations/demo/one.jsonl"), "bad").unwrap();
+        reject();
+        fixture_index(&stage).unwrap();
+        reject();
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn restart_failure_reports_path_without_rolling_back() {
         let root = std::env::temp_dir().join(format!("renpy-restart-test-{}", Uuid::new_v4().simple()));
         let target = root.join("target");
@@ -531,8 +615,8 @@ mod tests {
         fs::create_dir_all(&stage).unwrap();
         let exe = "RenpyTranslator.exe";
         fs::write(target.join(exe), "old").unwrap();
-        fs::write(stage.join(exe), "new").unwrap();
-        let args = vec![u32::MAX.to_string(), target.display().to_string(), stage.display().to_string()];
+        fixture_stage(&stage).unwrap();
+        let args = vec![u32::MAX.to_string(), target.display().to_string(), stage.display().to_string(), TEST_VERSION.into()];
         let err = run_update_with_launcher(&args, true, |_| Err(io::Error::other("fixture"))).unwrap_err();
         assert!(err.contains("自动重启失败") && err.contains("previous"));
         assert_eq!(fs::read_to_string(target.join(exe)).unwrap(), "new");
@@ -552,8 +636,7 @@ mod tests {
             fs::write(target.join("RenpyTranslator.exe"), "old").unwrap();
             fs::write(target.join("Resources").join("obsolete.jsonl"), "old resource").unwrap();
             fs::write(target.join("user-settings.txt"), "private").unwrap();
-            fs::write(stage.join("RenpyTranslator.exe"), "new").unwrap();
-            fs::write(stage.join("Resources").join("new.jsonl"), "new resource").unwrap();
+            fixture_stage(&stage).unwrap();
             if broken {
                 fs::write(stage.join("unexpected.txt"), "reject").unwrap();
             }
@@ -561,18 +644,19 @@ mod tests {
                 u32::MAX.to_string(),
                 target.to_string_lossy().to_string(),
                 stage.to_string_lossy().to_string(),
+                TEST_VERSION.into(),
             ];
             let res = run_update(&args, true);
             if broken {
                 assert!(res.is_err());
                 assert_eq!(fs::read_to_string(target.join("RenpyTranslator.exe")).unwrap(), "old");
                 assert!(target.join("Resources").join("obsolete.jsonl").is_file());
-                assert!(!target.join("Resources").join("new.jsonl").is_file());
+                assert!(!target.join(release::INDEX).is_file());
             } else {
                 assert!(res.is_ok(), "unexpected error: {:?}", res);
                 assert_eq!(fs::read_to_string(target.join("RenpyTranslator.exe")).unwrap(), "new");
                 assert!(!target.join("Resources").join("obsolete.jsonl").is_file());
-                assert!(target.join("Resources").join("new.jsonl").is_file());
+                assert!(target.join(release::INDEX).is_file());
             }
             assert_eq!(fs::read_to_string(target.join("user-settings.txt")).unwrap(), "private");
         }
