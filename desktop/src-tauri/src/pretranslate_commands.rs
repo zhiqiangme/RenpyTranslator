@@ -14,7 +14,7 @@ use renpy_translator_core::pretranslate::export::{ExportPackOptions, ExportPackR
 use renpy_translator_core::pretranslate::parser::ParsePreview;
 use renpy_translator_core::pretranslate::prompt::ExportChunksResult;
 use renpy_translator_core::pretranslate::{
-    ChunkDetail, CommitDraftResult, DraftEntryInput, PretranslateSessionView,
+    ChunkDetail, CommitDraftResult, DraftChange, PretranslateSessionView,
     build_prompt_for_chunk, clamp_chunk_size, commit_checked_draft, export_bundled_skill,
     export_chunks, export_standalone_pack, extract_and_save_session, get_chunk_detail,
     import_queue_file_into_session, load_draft_map, load_queue, load_session_meta,
@@ -334,7 +334,7 @@ pub async fn pretranslate_preview_import_file(
 pub async fn pretranslate_commit_draft(
     state: State<'_, AppState>,
     root: String,
-    entries: Vec<DraftEntryInput>,
+    entries: Vec<DraftChange>,
     queue_id: String,
 ) -> Result<CommitDraftResult, String> {
     let _batch_guard = state
@@ -344,7 +344,7 @@ pub async fn pretranslate_commit_draft(
     let paths = state.paths.clone();
     let cfg = game_config_for_root(&paths, &root)?;
     tauri::async_runtime::spawn_blocking(move || {
-        commit_checked_draft(&paths, Path::new(&root), &cfg, &entries, Some(&queue_id))
+        commit_checked_draft(&paths, Path::new(&root), &cfg, &entries, &queue_id)
     })
     .await
     .map_err(|e| e.to_string())?

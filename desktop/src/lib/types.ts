@@ -595,6 +595,7 @@ export interface QualityWarning {
 }
 
 export interface ChunkItemView extends QueueItem {
+  draft_revision: string;
   translation: string;
   warnings: QualityWarning[];
 }
@@ -608,6 +609,7 @@ export interface ChunkDetail {
 }
 
 export interface ParsedEntry {
+  draft_revision: string;
   index: number;
   source: string;
   speaker_name: string;
@@ -630,6 +632,7 @@ export interface ParsePreview {
 }
 
 export interface DraftEntryInput {
+  draft_revision: string;
   source: string;
   translation: string;
 }

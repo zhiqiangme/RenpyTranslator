@@ -469,8 +469,11 @@ fn numbered_replies_and_commits_stay_bound_to_their_queue() {
     let file = app.home.join("source.txt");
     fs::write(&file, "First sentence.\nSecond sentence.\nThird sentence.").unwrap();
     let first = pretranslate::import_queue_file_into_session(&app, &game, &cfg, &file, 50).unwrap();
-    let rows = [pretranslate::DraftEntryInput { source: "First sentence.".into(), translation: "第一句。".into() }];
-    pretranslate::commit_checked_draft(&app, &game, &cfg, &rows, Some(&first.queue_id)).unwrap();
+    let rows = [pretranslate::DraftChange {
+        entry: pretranslate::DraftEntryInput { source: "First sentence.".into(), translation: "第一句。".into() },
+        draft_revision: String::new(),
+    }];
+    pretranslate::commit_checked_draft(&app, &game, &cfg, &rows, &first.queue_id).unwrap();
     let prompt = pretranslate::build_prompt_for_chunk(&app, &game, &cfg, 0, None, true).unwrap();
     assert!(prompt.contains(&first.queue_id));
     assert!(!prompt.contains("First sentence."));
@@ -485,7 +488,57 @@ fn numbered_replies_and_commits_stay_bound_to_their_queue() {
     let next = pretranslate::import_queue_file_into_session(&app, &game, &cfg, &file, 50).unwrap();
     assert_ne!(first.queue_id, next.queue_id);
     assert!(preview(&reply).is_err());
-    assert!(pretranslate::commit_checked_draft(&app, &game, &cfg, &rows, Some(&first.queue_id)).is_err());
+    assert!(pretranslate::commit_checked_draft(&app, &game, &cfg, &rows, &first.queue_id).is_err());
+}
+
+#[test]
+fn preview_only_overwrites_the_reviewed_version_of_each_draft() {
+    use pretranslate::{DraftChange, DraftEntryInput};
+    let (_tmp, app, game) = fixture();
+    manifest(&app, false);
+    let cfg = config::default_config(&app).unwrap();
+    let file = app.home.join("queue.txt");
+    fs::write(&file, "First sentence.\nSecond sentence.\nThird sentence.").unwrap();
+    let session = pretranslate::import_queue_file_into_session(&app, &game, &cfg, &file, 50).unwrap();
+    let ws = pretranslate::workspace_dir_for_game(&app, &game).unwrap();
+    let preview = || {
+        let reply = r#"{"1":"第一句。","2":"第二句。"}"#;
+        let p = pretranslate::preview_import_text(&app, &game, &cfg, 0, reply).unwrap();
+        let changes = p.entries.into_iter().map(|row| {
+            serde_json::from_value::<DraftChange>(serde_json::to_value(row).unwrap()).unwrap()
+        }).collect::<Vec<_>>();
+        (p.overwrite_count, changes)
+    };
+    let commit = |rows: &[DraftChange]| {
+        pretranslate::commit_checked_draft(&app, &game, &cfg, rows, &session.queue_id)
+    };
+    let (count, stale) = preview();
+    assert_eq!(count, 0);
+    let edit = |translation: &str| {
+        let item = &pretranslate::get_chunk_detail(&app, &game, &cfg, 0).unwrap().items[1];
+        commit(&[DraftChange {
+            entry: DraftEntryInput { source: item.item.source.clone(), translation: translation.into() },
+            draft_revision: item.draft_revision.clone(),
+        }]).unwrap();
+    };
+    edit("人工修订");
+    let path = ws.join("draft.jsonl");
+    let before = fs::read(&path).unwrap();
+    assert!(commit(&stale).unwrap_err().explain().contains("草稿已变更"));
+    assert_eq!(fs::read(&path).unwrap(), before);
+    let (count, stale) = preview();
+    assert_eq!(count, 1);
+    edit("再次修订");
+    assert!(commit(&stale).is_err());
+    let (_, fresh) = preview();
+    let mut draft = pretranslate::load_draft_map(&ws).unwrap();
+    draft.insert("Third sentence.".into(), "独立修订".into());
+    pretranslate::save_draft_map(&ws, &draft, &[]).unwrap();
+    commit(&fresh).unwrap();
+    let saved = pretranslate::load_draft_map(&ws).unwrap();
+    assert_eq!(saved["Second sentence."], "第二句。");
+    assert_eq!(saved["Third sentence."], "独立修订");
+    assert!(!fs::read_to_string(&path).unwrap().contains("draft_revision"));
 }
 
 #[test]

@@ -2602,7 +2602,7 @@ export function App() {
     if (!loadedRoot || !pretranslatePreview || pretranslatePreview.error_count) return;
     const payload = pretranslatePreview.entries
       .filter((e) => e.translation.trim().length > 0)
-      .map((e) => ({ source: e.source, translation: e.translation }));
+      .map(({ source, translation, draft_revision }) => ({ source, translation, draft_revision }));
     if (payload.length === 0) return;
 
     void runTask('pretranslate-commit', async () => {
@@ -2626,15 +2626,19 @@ export function App() {
     });
   };
 
-  const handlePretranslateSaveSingleDraft = (source: string, translation: string) => {
-    if (!loadedRoot) return;
-    void runTask('pretranslate-commit', async () => {
-      if (!pretranslateChunkDetail) return;
-      const res = await api.pretranslateCommitDraft(loadedRoot, [{ source, translation }], pretranslateChunkDetail.queue_id);
+  const handlePretranslateSaveSingleDraft = async (
+    source: string, translation: string, draftRevision: string, queueId: string
+  ) => {
+    if (!loadedRoot) return false;
+    let saved = false;
+    await runTask('pretranslate-commit', async () => {
+      const res = await api.pretranslateCommitDraft(loadedRoot, [{ source, translation, draft_revision: draftRevision }], queueId);
+      saved = true;
       setPretranslateSession(res.session);
       await refreshPretranslateChunkDetail(loadedRoot, pretranslateChunkIndex, res.session);
       pushToast('已保存该条译文修改', 'success');
     });
+    return saved;
   };
 
   const handlePretranslateAutoBatch = (onlyCurrentChunk: boolean) => {

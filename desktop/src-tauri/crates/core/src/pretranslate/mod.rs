@@ -82,6 +82,7 @@ pub struct ChunkItemView {
     #[serde(flatten)]
     pub item: QueueItem,
     pub translation: String,
+    pub draft_revision: String,
     pub warnings: Vec<QualityWarning>,
 }
 
@@ -98,6 +99,19 @@ pub struct ChunkDetail {
 pub struct DraftEntryInput {
     pub source: String,
     pub translation: String,
+}
+
+/// 仅供桌面提交使用。磁盘上的 JSONL 仍只有原文和译文。
+#[derive(Debug, Deserialize)]
+pub struct DraftChange {
+    #[serde(flatten)]
+    pub entry: DraftEntryInput,
+    pub draft_revision: String,
+}
+
+// 草稿不能保存空译文，空版本专指预览时还没有该条草稿。
+fn draft_revision(draft: &HashMap<String, String>, source: &str) -> String {
+    draft.get(source).map(|text| hex::encode(Sha256::digest(text.as_bytes()))).unwrap_or_default()
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -674,6 +688,7 @@ pub fn get_chunk_detail(
             };
             ChunkItemView {
                 item: item.clone(),
+                draft_revision: draft_revision(&draft, &item.source),
                 translation,
                 warnings,
             }
@@ -816,8 +831,12 @@ pub fn preview_import_text(
     let draft = load_draft_map(&ws)?;
     preview.missing_indices.retain(|idx| !expected.iter()
         .any(|item| item.index == *idx && draft.contains_key(&item.source)));
-    preview.overwrite_count = preview.entries.iter()
-        .filter(|row| draft.contains_key(&row.source)).count();
+    for row in &mut preview.entries {
+        row.draft_revision = draft_revision(&draft, &row.source);
+        if !row.draft_revision.is_empty() {
+            preview.overwrite_count += 1;
+        }
+    }
     Ok(preview)
 }
 
@@ -827,14 +846,25 @@ pub fn commit_draft_entries(
     game_config: &Map<String, Value>,
     entries: &[DraftEntryInput],
 ) -> CoreResult<CommitDraftResult> {
-    commit_checked_draft(paths, game_root, game_config, entries, None)
+    commit_draft(paths, game_root, game_config, entries.iter().map(|e| (e, None)), None)
 }
 
 pub fn commit_checked_draft(
     paths: &AppPaths,
     game_root: &Path,
     game_config: &Map<String, Value>,
-    entries: &[DraftEntryInput],
+    changes: &[DraftChange],
+    expected_queue_id: &str,
+) -> CoreResult<CommitDraftResult> {
+    let entries = changes.iter().map(|change| (&change.entry, Some(change.draft_revision.as_str())));
+    commit_draft(paths, game_root, game_config, entries, Some(expected_queue_id))
+}
+
+fn commit_draft<'a>(
+    paths: &AppPaths,
+    game_root: &Path,
+    game_config: &Map<String, Value>,
+    entries: impl Iterator<Item = (&'a DraftEntryInput, Option<&'a str>)>,
     expected_queue_id: Option<&str>,
 ) -> CoreResult<CommitDraftResult> {
     let valid_root = validate_game_root(&game_root.to_string_lossy())?;
@@ -855,12 +885,23 @@ pub fn commit_checked_draft(
         .or_else(|| meta.as_ref().map(|m| m.protected_names.clone())).unwrap_or_default();
     let mut saved_count = 0usize;
     let mut skipped_empty_count = 0usize;
-    for entry in entries {
+    for (index, (entry, expected_revision)) in entries.enumerate() {
         if entry.source.trim().is_empty() || entry.translation.trim().is_empty() {
             skipped_empty_count += 1;
             continue;
         }
         parser::ensure_names(&entry.source, &entry.translation, &names)?;
+        // 桌面命令与自动批翻共用写锁。在同一次读取上核对参与提交的行，
+        // 任一冲突都不写盘，其他行的独立修订则照常保留。
+        if let Some(revision) = expected_revision
+            && revision != draft_revision(&draft, &entry.source)
+            && draft.get(&entry.source) != Some(&entry.translation)
+        {
+            return Err(CoreError::user(format!(
+                "第 {} 条待写入的草稿已变更，本次没有覆盖任何译文。请重新解析或刷新分片后核对。",
+                index + 1
+            )));
+        }
         draft.insert(entry.source.clone(), entry.translation.clone());
         saved_count += 1;
     }

@@ -81,7 +81,7 @@ export interface PretranslatePageProps {
   onEditPreviewTranslation: (entryIdx: number, nextTranslation: string) => void;
   onCommitDraft: () => void;
   onClearPreview: () => void;
-  onSaveSingleDraftEdit: (source: string, translation: string) => void;
+  onSaveSingleDraftEdit: (source: string, translation: string, draftRevision: string, queueId: string) => Promise<boolean>;
   onAutoBatch: (onlyCurrentChunk: boolean) => void;
   onCancelAutoBatch: () => void;
   onCopySkill: () => void;
@@ -162,7 +162,10 @@ export function PretranslatePage({
   const [showChunkItems, setShowChunkItems] = React.useState(false);
   const [chunkFilter, setChunkFilter] = React.useState<'all' | 'todo' | 'warning'>('all');
   const [previewFilter, setPreviewFilter] = React.useState<'all' | 'issues'>('all');
-  const [editingDraftSource, setEditingDraftSource] = React.useState<string | null>(null);
+  // 记录打开编辑器时的版本。后台批翻刷新分片后仍须核对原来的版本。
+  const [editingDraft, setEditingDraft] = React.useState<{
+    source: string; revision: string; queueId: string;
+  } | null>(null);
   const [editingDraftValue, setEditingDraftValue] = React.useState('');
 
   // 第 3 步副本导出选项
@@ -177,7 +180,7 @@ export function PretranslatePage({
     setShowChunkItems(false);
     setChunkFilter('all');
     setPreviewFilter('all');
-    setEditingDraftSource(null);
+    setEditingDraft(null);
     setEditingDraftValue('');
     setCustomOutputDir('');
   }, [loadedRoot]);
@@ -786,7 +789,7 @@ export function PretranslatePage({
               </div>
               <div className="max-h-[260px] overflow-y-auto space-y-1.5 pr-1">
                 {chunkDetail.items.map((item) => {
-                  const isEditing = editingDraftSource === item.source;
+                  const isEditing = editingDraft?.source === item.source && editingDraft.queueId === chunkDetail.queue_id;
                   return (
                     <div
                       key={item.index}
@@ -809,7 +812,7 @@ export function PretranslatePage({
                             type="button"
                             disabled={busy}
                             onClick={() => {
-                              setEditingDraftSource(item.source);
+                              setEditingDraft({ source: item.source, revision: item.draft_revision, queueId: chunkDetail.queue_id });
                               setEditingDraftValue(item.translation);
                             }}
                             className="text-[11.5px] text-[var(--accent)] hover:underline shrink-0 cursor-pointer"
@@ -831,9 +834,10 @@ export function PretranslatePage({
                             size="sm"
                             variant="primary"
                             disabled={busy || !editingDraftValue.trim()}
-                            onClick={() => {
-                              onSaveSingleDraftEdit(item.source, editingDraftValue);
-                              setEditingDraftSource(null);
+                            onClick={async () => {
+                              if (await onSaveSingleDraftEdit(item.source, editingDraftValue, editingDraft.revision, editingDraft.queueId)) {
+                                setEditingDraft(null);
+                              }
                             }}
                           >
                             <Save className="h-3 w-3" />
@@ -842,7 +846,7 @@ export function PretranslatePage({
                           <Button
                             size="sm"
                             variant="ghost"
-                            onClick={() => setEditingDraftSource(null)}
+                            onClick={() => setEditingDraft(null)}
                           >
                             取消
                           </Button>

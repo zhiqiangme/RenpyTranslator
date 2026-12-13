@@ -18,6 +18,8 @@ pub struct QualityWarning {
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct ParsedEntry {
+    #[serde(default)]
+    pub draft_revision: String,
     /// 对应队列的 1-based 编号；若通过标准 JSONL 导入了队列外原文则为 0。
     pub index: usize,
     pub source: String,
@@ -1010,6 +1012,7 @@ pub fn parse_and_validate(
                 matched_expected.insert(idx);
                 let warnings = validate_entry(&q.source, &translation, protected_names);
                 entries.push(ParsedEntry {
+                    draft_revision: String::new(),
                     index: q.index,
                     source: q.source.clone(),
                     speaker_name: q.speaker_name.clone(),
@@ -1042,6 +1045,7 @@ pub fn parse_and_validate(
                     }
                     let warnings = validate_entry(&q.source, &tr, protected_names);
                     entries.push(ParsedEntry {
+                        draft_revision: String::new(),
                         index: q.index,
                         source: q.source.clone(),
                         speaker_name: q.speaker_name.clone(),
@@ -1052,6 +1056,7 @@ pub fn parse_and_validate(
                 } else {
                     let warnings = validate_entry(&src, &tr, protected_names);
                     entries.push(ParsedEntry {
+                        draft_revision: String::new(),
                         index: 0,
                         source: src,
                         speaker_name: String::new(),
@@ -1075,6 +1080,7 @@ pub fn parse_and_validate(
                 matched_expected.insert(q.index);
                 let warnings = validate_entry(&q.source, &tr, protected_names);
                 entries.push(ParsedEntry {
+                    draft_revision: String::new(),
                     index: q.index,
                     source: q.source.clone(),
                     speaker_name: q.speaker_name.clone(),
