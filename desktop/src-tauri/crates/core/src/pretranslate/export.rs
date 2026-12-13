@@ -28,7 +28,7 @@ pub struct ExportPackResult {
     pub merged_existing_entries: usize,
 }
 
-fn sanitize_folder_slug(raw: &str) -> String {
+pub(super) fn sanitize_folder_slug(raw: &str) -> String {
     let mut out = String::with_capacity(raw.len());
     for ch in raw.chars() {
         if ch.is_ascii_alphanumeric() || ch == '-' || ch == '_' || ('\u{4E00}'..='\u{9FFF}').contains(&ch) {
@@ -81,8 +81,13 @@ fn resolve_standalone_pack_dir(
             return Err(CoreError::user("输出目录含有 JSONL，请选择独立的副本存放目录。"));
         }
     }
+    create_export_dir(&base, &folder_name)
+}
+
+/// 通过创建目录取得本次导出的独占位置，避免重复或并发导出覆盖已编辑文件。
+pub(super) fn create_export_dir(base: &Path, folder_name: &str) -> CoreResult<PathBuf> {
     for seq in 1..=999 {
-        let target = if seq == 1 { base.join(&folder_name) } else { base.join(format!("{folder_name}-{seq}")) };
+        let target = if seq == 1 { base.join(folder_name) } else { base.join(format!("{folder_name}-{seq}")) };
         match fs::create_dir(&target) {
             Ok(()) => return Ok(target),
             Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => continue,

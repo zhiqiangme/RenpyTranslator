@@ -3,6 +3,7 @@ use std::path::{Path, PathBuf};
 use serde::Serialize;
 
 use crate::fs_guard::{atomic_write, no_links};
+use crate::pretranslate::export::{create_export_dir, sanitize_folder_slug};
 use crate::pretranslate::extractor::QueueItem;
 use crate::{CoreError, CoreResult};
 
@@ -120,6 +121,9 @@ pub fn export_chunks_to_dir(
     }
     no_links(output_dir)?;
 
+    let game = sanitize_folder_slug(game_name);
+    let queue: String = sanitize_folder_slug(queue_id).chars().take(12).collect();
+    let output_dir = create_export_dir(output_dir, &format!("{game}-chunks-{queue}"))?;
     let mut files: Vec<String> = Vec::with_capacity(chunks.len());
     let mut exported_items = 0usize;
 

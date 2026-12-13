@@ -1947,6 +1947,19 @@ label start:
     )
     .unwrap();
     assert_eq!(export_json.exported_chunks, 1);
+    for (fmt, first) in [("txt", &export_txt), ("json", &export_json)] {
+        let base = tmp.path().join(format!("chunk_prompts_{fmt}"));
+        assert_eq!(Path::new(&first.output_dir).parent(), Some(base.as_path()));
+        let original = &first.files[0];
+        let legacy = base.join(Path::new(original).file_name().unwrap());
+        fs::write(&legacy, "旧版导出").unwrap();
+        fs::write(original, "人工修改").unwrap();
+        let next = export_chunks(&paths, &game_root, &cfg, &base, Some(0), fmt).unwrap();
+        assert_ne!(first.output_dir, next.output_dir);
+        assert!(Path::new(&next.files[0]).is_file());
+        assert_eq!(fs::read_to_string(original).unwrap(), "人工修改");
+        assert_eq!(fs::read_to_string(legacy).unwrap(), "旧版导出");
+    }
 
     let mut cleared = cfg.clone();
     cleared.insert("protected_names".into(), json!([]));
