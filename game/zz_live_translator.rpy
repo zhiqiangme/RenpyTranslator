@@ -238,6 +238,82 @@ init 999 python:
         # 精确命中库中某条变体，仍走精确匹配，不受此兜底影响。
         pass
 
+    # say/menu 在 Ren'Py 展开变量前替换整句。对磁盘记录和模型结果执行同一检查，
+    # 不求值游戏表达式，避免不存在的变量或非法标签使当前对话中断。
+    def _live_translator_vars(text):
+        values = []
+        i = 0
+        while True:
+            start = text.find(u"[", i)
+            if start < 0:
+                return sorted(values)
+            if text.startswith(u"[[", start):
+                i = start + 2
+                continue
+            i = start + 1
+            depth = 1
+            quote = None
+            while i < len(text) and depth:
+                c = text[i]
+                i += 1
+                if quote:
+                    if c == u"\\":
+                        i += 1
+                    elif c == quote:
+                        quote = None
+                elif c in (u'"', u"'"):
+                    quote = c
+                elif c == u"[":
+                    depth += 1
+                elif c == u"]":
+                    depth -= 1
+            if depth:
+                return None
+            values.append(text[start:i])
+
+    _live_translator_tag_token = _live_translator_re_module.compile(r"\{\{|\{[^{}]*\}|\{")
+    _live_translator_printf_token = _live_translator_re_module.compile(
+        r"%(?:\([A-Za-z_]\w*\))?[#0\-+]?(?:\d+|\*)?(?:\.(?:\d+|\*))?[diouxXeEfFgGcrs%]"
+    )
+    _live_translator_paired_tags = (
+        "b", "i", "u", "s", "a", "k", "color", "size", "font", "alpha",
+        "outlinecolor", "cps", "rt", "rb", "plain"
+    )
+
+    def _live_translator_format_ok(source, translation):
+        if u"[" in source or u"[" in translation:
+            actual = _live_translator_vars(translation)
+            if actual is None or actual != _live_translator_vars(source):
+                return False
+        if u"%" in source or u"%" in translation:
+            def placeholders(text):
+                return sorted(v for v in _live_translator_printf_token.findall(text) if v != u"%%")
+            if placeholders(source) != placeholders(translation):
+                return False
+        if u"{" in source or u"{" in translation:
+            def tags(text):
+                return [v for v in _live_translator_tag_token.findall(text) if v != u"{{"]
+            original = tags(source)
+            actual = tags(translation)
+            if u"{" in actual or sorted(original) != sorted(actual):
+                return False
+            # 片段可沿用原文省略结束标签的写法。重排标签时检查配对和嵌套。
+            if original != actual:
+                stack = []
+                for tag in actual:
+                    inner = tag[1:-1].strip()
+                    closing = inner.startswith(u"/")
+                    base = (inner[1:] if closing else inner).split(u"=", 1)[0].strip().lower()
+                    if base in _live_translator_paired_tags:
+                        if closing:
+                            if not stack or stack.pop() != base:
+                                return False
+                        else:
+                            stack.append(base)
+                if stack:
+                    return False
+        return True
+
     def _live_translator_load_cache(
         cache_path,
         cache_name,
@@ -266,7 +342,8 @@ init 999 python:
                                 or not isinstance(translation, _live_translator_text_type)
                                 or not source.strip() or not translation.strip()):
                             continue
-                        if _live_translator_missing_names(source, translation):
+                        if (not _live_translator_format_ok(source, translation)
+                                or _live_translator_missing_names(source, translation)):
                             continue
                         if runtime and _live_translator_is_echo(source, translation):
                             continue
@@ -1259,6 +1336,10 @@ init 999 python:
     def _live_translator_finish_batch(sources, translations):
         with _live_translator_lock:
             for source, translation in zip(sources, translations):
+                if not _live_translator_format_ok(source, translation):
+                    _live_translator_isolated.add(source)
+                    _live_translator_fail_batch([source], _LiveTranslatorContentError(u"译文改变了原文的变量、标签或占位符"))
+                    continue
                 if _live_translator_missing_names(source, translation):
                     _live_translator_isolated.add(source)
                     _live_translator_fail_batch([source], _LiveTranslatorContentError(u"译文未保留原文中的角色姓名"))
@@ -1453,7 +1534,8 @@ init 999 python:
                     normalized_key
                 )
             )
-            if normalized_record is not None:
+            # 归一化可合并表达式内部的空格和标点，须用实际显示的原文复核。
+            if normalized_record is not None and _live_translator_format_ok(source, normalized_record[1]):
                 return normalized_record[1]
 
             cached_translation = _live_translator_runtime_cache.get(source)
@@ -1463,7 +1545,7 @@ init 999 python:
             normalized_record = (
                 _live_translator_runtime_normalized_cache.get(normalized_key)
             )
-            if normalized_record is not None:
+            if normalized_record is not None and _live_translator_format_ok(source, normalized_record[1]):
                 return normalized_record[1]
         return None
 
@@ -1482,7 +1564,7 @@ init 999 python:
                     normalized_key
                 )
             )
-            if normalized_record is not None:
+            if normalized_record is not None and _live_translator_format_ok(source, normalized_record[1]):
                 return normalized_record[1]
         return None
 

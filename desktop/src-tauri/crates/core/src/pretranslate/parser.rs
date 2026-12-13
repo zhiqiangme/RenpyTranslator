@@ -540,61 +540,52 @@ fn inspect_renpy_tags(text: &str) -> (Vec<String>, bool, bool) {
             } else {
                 syntax_invalid = true;
             }
-        } else if chars[i] == '}' {
-            if i + 1 < chars.len() && chars[i + 1] == '}' {
-                i += 2;
-            } else {
-                syntax_invalid = true;
-                i += 1;
-            }
         } else {
+            // Ren'Py 只转义左括号，"{{text}" 的右括号是普通文字。
             i += 1;
         }
     }
     if !stack.is_empty() {
         nesting_invalid = true;
     }
-    tags.sort();
     (tags, syntax_invalid, nesting_invalid)
 }
 
-/// 提取 Ren'Py `[...]` 变量插值列表（自动忽略 `[[` / `]]` 转义方括号），并检查未闭合/孤立方括号。
+/// 按完整表达式比较插值。左方括号可以双写转义，表达式内还允许索引和带引号的键。
 fn inspect_renpy_vars(text: &str) -> (Vec<String>, bool) {
-    let chars: Vec<char> = text.chars().collect();
     let mut vars = Vec::new();
-    let mut syntax_invalid = false;
-    let mut i = 0;
-    while i < chars.len() {
-        if chars[i] == '[' {
-            if i + 1 < chars.len() && chars[i + 1] == '[' {
-                i += 2;
-                continue;
+    let mut chars = text.char_indices().peekable();
+    while let Some((start, '[')) = chars.find(|(_, c)| *c == '[') {
+        if chars.next_if(|(_, c)| *c == '[').is_some() {
+            continue;
+        }
+        let mut depth = 1;
+        let mut quote = None;
+        while let Some((pos, c)) = chars.next() {
+            if let Some(delimiter) = quote {
+                if c == '\\' {
+                    chars.next();
+                } else if c == delimiter {
+                    quote = None;
+                }
+            } else if matches!(c, '\'' | '"') {
+                quote = Some(c);
+            } else if c == '[' {
+                depth += 1;
+            } else if c == ']' {
+                depth -= 1;
+                if depth == 0 {
+                    vars.push(text[start..=pos].to_owned());
+                    break;
+                }
             }
-            let start = i;
-            i += 1;
-            while i < chars.len() && chars[i] != ']' && chars[i] != '[' {
-                i += 1;
-            }
-            if i < chars.len() && chars[i] == ']' {
-                let var: String = chars[start..=i].iter().collect();
-                vars.push(var);
-                i += 1;
-            } else {
-                syntax_invalid = true;
-            }
-        } else if chars[i] == ']' {
-            if i + 1 < chars.len() && chars[i + 1] == ']' {
-                i += 2;
-            } else {
-                syntax_invalid = true;
-                i += 1;
-            }
-        } else {
-            i += 1;
+        }
+        if depth != 0 {
+            return (vars, true);
         }
     }
     vars.sort();
-    (vars, syntax_invalid)
+    (vars, false)
 }
 
 /// 剥离 Ren'Py `{...}` 标签与 `[...]` 变量后提取纯文本，供回显检测避免被标签干扰。
@@ -713,41 +704,38 @@ pub fn missing_names(source: &str, translation: &str, protected_names: &[String]
     missing_names
 }
 
-pub fn ensure_names(source: &str, translation: &str, names: &[String]) -> CoreResult<()> {
+pub fn ensure_translation(source: &str, translation: &str, names: &[String]) -> CoreResult<()> {
+    if let Some(error) = format_errors(source, translation).first() {
+        return Err(CoreError::user(format!("{} 原文：{}", error.message, source)));
+    }
     let missing = missing_names(source, translation, names);
     if missing.is_empty() { Ok(()) } else {
         Err(CoreError::user(format!("译文缺少角色原名 {}。原文：{}", missing.join("、"), source)))
     }
 }
 
-pub fn validate_entry(
-    source: &str,
-    translation: &str,
-    protected_names: &[String],
-) -> Vec<QualityWarning> {
+fn format_errors(source: &str, translation: &str) -> Vec<QualityWarning> {
     let mut warnings = Vec::new();
-    let trimmed_tr = translation.trim();
-    if trimmed_tr.is_empty() {
-        warnings.push(QualityWarning {
-            code: "empty".to_string(),
-            severity: "error".to_string(),
-            message: "译文为空，无法写入草稿。".to_string(),
-        });
+    if !source.contains(['[', '{', '%']) && !translation.contains(['[', '{', '%']) {
         return warnings;
     }
 
-    let (src_tags, _, _) = inspect_renpy_tags(source);
-    let (tr_tags, tr_tag_syntax_bad, tr_tag_nesting_bad) = inspect_renpy_tags(translation);
+    let (mut src_tags, _, _) = inspect_renpy_tags(source);
+    let (mut tr_tags, tr_tag_syntax_bad, tr_tag_nesting_bad) = inspect_renpy_tags(translation);
+    // 原文可能是省略结束标签的片段。保留相同标签序列，但禁止译文新引入错误嵌套。
+    let reordered = src_tags != tr_tags;
+    src_tags.sort();
+    tr_tags.sort();
     if tr_tag_syntax_bad {
         warnings.push(QualityWarning {
             code: "tag_mismatch".to_string(),
-            severity: "warning".to_string(),
-            message: "译文存在未闭合的 `{` 或孤立的 `}`，在 Ren'Py 中可能引发渲染报错。".to_string(),
+            severity: "error".to_string(),
+            message: "译文存在未闭合的 Ren'Py 文本标签。".to_string(),
         });
     } else if src_tags != tr_tags {
         warnings.push(QualityWarning {
             code: "tag_mismatch".to_string(),
-            severity: "warning".to_string(),
+            severity: "error".to_string(),
             message: format!(
                 "Ren'Py 文本标签不一致：原文 {} vs 译文 {}",
                 if src_tags.is_empty() {
@@ -762,10 +750,10 @@ pub fn validate_entry(
                 }
             ),
         });
-    } else if tr_tag_nesting_bad {
+    } else if tr_tag_nesting_bad && reordered {
         warnings.push(QualityWarning {
             code: "tag_mismatch".to_string(),
-            severity: "warning".to_string(),
+            severity: "error".to_string(),
             message: "译文中的 Ren'Py 成对标签顺序颠倒或嵌套未闭合（如 {/b}...{b}），可能导致游戏报错。".to_string(),
         });
     }
@@ -775,13 +763,13 @@ pub fn validate_entry(
     if tr_var_syntax_bad {
         warnings.push(QualityWarning {
             code: "var_mismatch".to_string(),
-            severity: "warning".to_string(),
-            message: "译文存在未闭合的 `[` 或孤立的 `]`，在 Ren'Py 中可能引发插值报错。".to_string(),
+            severity: "error".to_string(),
+            message: "译文存在未闭合的 Ren'Py 变量，普通左方括号须写成 [[。".to_string(),
         });
     } else if src_vars != tr_vars {
         warnings.push(QualityWarning {
             code: "var_mismatch".to_string(),
-            severity: "warning".to_string(),
+            severity: "error".to_string(),
             message: format!(
                 "Ren'Py 变量占位符不一致：原文 {} vs 译文 {}",
                 if src_vars.is_empty() {
@@ -803,7 +791,7 @@ pub fn validate_entry(
     if src_printf != tr_printf {
         warnings.push(QualityWarning {
             code: "printf_mismatch".to_string(),
-            severity: "warning".to_string(),
+            severity: "error".to_string(),
             message: format!(
                 "printf 占位符不一致：原文 {} vs 译文 {}",
                 if src_printf.is_empty() {
@@ -820,6 +808,23 @@ pub fn validate_entry(
         });
     }
 
+    warnings
+}
+
+pub fn validate_entry(
+    source: &str,
+    translation: &str,
+    protected_names: &[String],
+) -> Vec<QualityWarning> {
+    let trimmed_tr = translation.trim();
+    if trimmed_tr.is_empty() {
+        return vec![QualityWarning {
+            code: "empty".to_string(),
+            severity: "error".to_string(),
+            message: "译文为空，无法写入草稿。".to_string(),
+        }];
+    }
+    let mut warnings = format_errors(source, translation);
     let missing_names = missing_names(source, translation, protected_names);
     if !missing_names.is_empty() {
         warnings.push(QualityWarning {

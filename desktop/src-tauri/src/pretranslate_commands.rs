@@ -376,7 +376,7 @@ impl Drop for BatchRegistration<'_> {
 
 fn validate_batch_row(src: &str, tr: &str, names: &[String]) -> Result<(), String> {
     if tr.trim().is_empty() { return Err("模型返回了空译文。".into()); }
-    renpy_translator_core::pretranslate::parser::ensure_names(src, tr, names).map_err(to_err)?;
+    renpy_translator_core::pretranslate::parser::ensure_translation(src, tr, names).map_err(to_err)?;
     if renpy_translator_core::pretranslate::extractor::is_echo_with_names(src, tr, names) {
         return Err("模型原样返回英文句子，已保留为待译。".into());
     }
@@ -721,6 +721,9 @@ mod batch_tests {
             assert_eq!(should_stop_batch(&mut failures, 0), attempt == 3);
         }
         assert!(validate_batch_row("Hello Eve!", "你好 Eve！", &names).is_ok());
+        assert!(validate_batch_row("Hello!", "你好 [missing]！", &names).is_err());
+        assert!(validate_batch_row("Hello [player]!", "你好 [name]！", &names).is_err());
+        assert!(validate_batch_row("Hello [player]!", "你好 [player]！", &names).is_ok());
         assert!(!should_stop_batch(&mut failures, 1));
         assert_eq!(failures, 0);
         for text in ["I am", "Please come here.", "{b}Go home!{/b}"] {

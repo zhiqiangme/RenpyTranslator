@@ -890,7 +890,7 @@ fn commit_draft<'a>(
             skipped_empty_count += 1;
             continue;
         }
-        parser::ensure_names(&entry.source, &entry.translation, &names)?;
+        parser::ensure_translation(&entry.source, &entry.translation, &names)?;
         // 桌面命令与自动批翻共用写锁。在同一次读取上核对参与提交的行，
         // 任一冲突都不写盘，其他行的独立修订则照常保留。
         if let Some(revision) = expected_revision

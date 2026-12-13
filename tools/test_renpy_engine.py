@@ -75,12 +75,18 @@ def run(engine, pack, font_probe=None):
             "font_replacements": None, "font_keep_patterns": [None, {}],
             "protected_names": [], "pack_protected_names": ["Max", None],
             "game_compatibility": profile.get("runtime", {})}), encoding="utf-8")
-        (data / "pretranslated.jsonl").write_text('{"source":"OK","translation":"确定"}\n', encoding="utf-8")
+        (data / "pretranslated.jsonl").write_text(
+            '{"source":"OK","translation":"确定"}\n'
+            '{"source":"A normal line.","translation":"测试 [review_missing_name]"}\n', encoding="utf-8")
         # Only a canned loopback HTTP response. No translator or inference process is started.
         probe = """init 999 python hide:
     import os
     assert _live_translator_missing_names(u"Hi Max!", u"Hello") == ["Max"]
     assert _live_translator_replace_text(u"OK") == u"确定"
+    if config.say_menu_text_filter(u"A normal line.") != u"A normal line.":
+        raise RuntimeError("Unsafe interpolation reached the dialogue filter")
+    if not _live_translator_format_ok(u"Score [stats[0]:03d]", u"得分 [stats[0]:03d]"):
+        raise RuntimeError("Valid nested interpolation rejected")
     for field in _live_translator_game_rules.get("persistent_name_lists", []):
         setattr(persistent, field, ["OK"])
         assert _live_translator_replace_text(u"OK") == u"OK"

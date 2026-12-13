@@ -595,7 +595,7 @@ pub(super) fn load_ordered_with_names(
         if src.trim().is_empty() || tr.trim().is_empty() {
             continue;
         }
-        if (filter_echo && is_echo_with_names(src, tr, names)) || !super::parser::missing_names(src, tr, names).is_empty() {
+        if (filter_echo && is_echo_with_names(src, tr, names)) || super::parser::ensure_translation(src, tr, names).is_err() {
             continue;
         }
         if !map.contains_key(src) {

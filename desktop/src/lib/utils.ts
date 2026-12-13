@@ -232,19 +232,11 @@ function inspectRenpyTagsTs(text: string): { tags: string[]; syntaxBad: boolean;
       } else {
         syntaxBad = true;
       }
-    } else if (text[i] === '}') {
-      if (text[i + 1] === '}') {
-        i += 2;
-      } else {
-        syntaxBad = true;
-        i += 1;
-      }
     } else {
       i += 1;
     }
   }
   if (stack.length > 0) nestingBad = true;
-  tags.sort();
   return { tags, syntaxBad, nestingBad };
 }
 
@@ -260,20 +252,20 @@ function inspectRenpyVarsTs(text: string): { vars: string[]; syntaxBad: boolean 
       }
       const start = i;
       i += 1;
-      while (i < text.length && text[i] !== ']' && text[i] !== '[') i += 1;
-      if (i < text.length && text[i] === ']') {
-        vars.push(text.slice(start, i + 1));
-        i += 1;
-      } else {
-        syntaxBad = true;
+      // 与工作台和游戏一致，完整保留索引、字符串键、转换和格式说明。
+      let depth = 1;
+      let quote = '';
+      while (i < text.length && depth > 0) {
+        const c = text[i++];
+        if (quote) {
+          if (c === '\\') i++;
+          else if (c === quote) quote = '';
+        } else if (c === '"' || c === "'") quote = c;
+        else if (c === '[') depth++;
+        else if (c === ']') depth--;
       }
-    } else if (text[i] === ']') {
-      if (text[i + 1] === ']') {
-        i += 2;
-      } else {
-        syntaxBad = true;
-        i += 1;
-      }
+      if (depth) syntaxBad = true;
+      else vars.push(text.slice(start, i));
     } else {
       i += 1;
     }
@@ -339,22 +331,23 @@ export function validatePreviewTranslation(
 
   const srcTags = inspectRenpyTagsTs(source);
   const trTags = inspectRenpyTagsTs(translation);
+  const reordered = srcTags.tags.join('\0') !== trTags.tags.join('\0');
   if (trTags.syntaxBad) {
     warnings.push({
       code: 'tag_mismatch',
-      severity: 'warning',
-      message: '译文存在未闭合的 `{` 或孤立的 `}`，在 Ren\'Py 中可能引发渲染报错。',
+      severity: 'error',
+      message: '译文存在未闭合的 Ren\'Py 文本标签。',
     });
-  } else if (srcTags.tags.join('\0') !== trTags.tags.join('\0')) {
+  } else if (srcTags.tags.sort().join('\0') !== trTags.tags.sort().join('\0')) {
     warnings.push({
       code: 'tag_mismatch',
-      severity: 'warning',
+      severity: 'error',
       message: `Ren'Py 文本标签不一致：原文 ${srcTags.tags.join(' ') || '无'} vs 译文 ${trTags.tags.join(' ') || '无'}`,
     });
-  } else if (trTags.nestingBad) {
+  } else if (trTags.nestingBad && reordered) {
     warnings.push({
       code: 'tag_mismatch',
-      severity: 'warning',
+      severity: 'error',
       message: '译文中的 Ren\'Py 成对标签顺序颠倒或嵌套未闭合（如 {/b}...{b}），可能导致游戏报错。',
     });
   }
@@ -364,13 +357,13 @@ export function validatePreviewTranslation(
   if (trVars.syntaxBad) {
     warnings.push({
       code: 'var_mismatch',
-      severity: 'warning',
-      message: '译文存在未闭合的 `[` 或孤立的 `]`，在 Ren\'Py 中可能引发插值报错。',
+      severity: 'error',
+      message: '译文存在未闭合的 Ren\'Py 变量，普通左方括号须写成 [[。',
     });
   } else if (srcVars.vars.join('\0') !== trVars.vars.join('\0')) {
     warnings.push({
       code: 'var_mismatch',
-      severity: 'warning',
+      severity: 'error',
       message: `Ren'Py 变量占位符不一致：原文 ${srcVars.vars.join(' ') || '无'} vs 译文 ${trVars.vars.join(' ') || '无'}`,
     });
   }
@@ -382,7 +375,7 @@ export function validatePreviewTranslation(
   if (srcPrintf.join('\0') !== trPrintf.join('\0')) {
     warnings.push({
       code: 'printf_mismatch',
-      severity: 'warning',
+      severity: 'error',
       message: `printf 占位符不一致：原文 ${srcPrintf.join(' ') || '无'} vs 译文 ${trPrintf.join(' ') || '无'}`,
     });
   }

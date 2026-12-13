@@ -172,7 +172,7 @@ pub fn generate_standalone_pack(
     let mut jsonl_lines = Vec::<String>::with_capacity(final_order.len());
     for src in &final_order {
         if let Some(tr) = merged.get(src) {
-            super::parser::ensure_names(src, tr, &names)?;
+            super::parser::ensure_translation(src, tr, &names)?;
             let line = serde_json::to_string(&json!({
                 "source": src,
                 "translation": tr,

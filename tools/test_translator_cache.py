@@ -22,6 +22,7 @@ def load_functions():
     tree = ast.parse(textwrap.dedent(block))
     names = {
         "_live_translator_clean_config",
+        "_live_translator_format_ok", "_live_translator_vars",
         "_live_translator_to_text", "_live_translator_normalize_source_key",
         "_live_translator_index_normalized_source", "_live_translator_load_cache",
         "_live_translator_extract_json", "_live_translator_request_batch",
@@ -50,6 +51,7 @@ def load_functions():
         "_live_translator_local_save_slot_translation", "_live_translator_is_save_metadata",
     }
     constants = {
+        "_live_translator_tag_token", "_live_translator_paired_tags", "_live_translator_printf_token",
         "_live_translator_default_config",
         "_live_translator_thinking_hosts", "_live_translator_thinking_host_suffixes",
         "_live_translator_host_pattern", "_live_translator_english_pattern", "_live_translator_chinese_pattern",
@@ -94,6 +96,30 @@ def load_functions():
 
 
 class CacheTests(unittest.TestCase):
+    def test_format_matches_installer_and_preview(self):
+        path = Path(__file__).with_name("translation-format-cases.json")
+        for source, translation, valid in json.loads(path.read_text(encoding="utf-8")):
+            with self.subTest(source=source, translation=translation):
+                self.assertEqual(self.functions["_live_translator_format_ok"](source, translation), valid)
+
+    def test_unsafe_entries_never_enter_either_cache(self):
+        records = [
+            ("A normal line.", "测试 [review_missing_name]"),
+            ("Open [slot]", "读取 [other]"),
+            ("{i}Hello{/i}", "{/i}你好{i}"),
+            ("Score: %d", "得分 %s"),
+            ("Next [player]", "继续 [player]"),
+        ]
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "data.jsonl"
+            path.write_text("".join(json.dumps(dict(source=s, translation=t)) + "\n" for s, t in records), encoding="utf-8")
+            for runtime in (False, True):
+                exact, normalized = {}, {}
+                count = self.functions["_live_translator_load_cache"](str(path), "test", exact, normalized, runtime)
+                self.assertEqual(count, 1)
+                self.assertEqual(exact, dict(records[-1:]))
+                self.assertEqual(list(normalized), ["Next [player]"])
+
     def test_malformed_font_and_name_lists_degrade_independently(self):
         scope = load_functions()
         clean = scope["_live_translator_clean_config"]
@@ -296,6 +322,26 @@ class ReadbackPatchTests(unittest.TestCase):
 
 
 class RuntimeTests(unittest.TestCase):
+    def test_format_failure_isolated_to_one_model_result(self):
+        s = self.scope
+        sources = ["A normal line.", "Hello [name]"]
+        s["_live_translator_pending"].update(sources)
+        s["_live_translator_finish_batch"](sources, ["测试 [review_missing_name]", "你好 [name]"])
+        self.assertEqual(s["_live_translator_runtime_cache"], {"Hello [name]": "你好 [name]"})
+        self.assertIn(sources[0], s["_live_translator_failures"])
+        self.assertFalse(s["_live_translator_pending"])
+        s["_live_translator_append_cache"].assert_called_once_with(sources[1], "你好 [name]")
+
+    def test_normalization_must_not_change_expression(self):
+        s = self.scope
+        key = "Say [names['A B']]"
+        record = (key, "说 [names['A B']]")
+        s["_live_translator_pretranslated_normalized_cache"][key] = record
+        s["_live_translator_runtime_normalized_cache"][key] = record
+        for lookup in ("_live_translator_lookup_pretranslated", "_live_translator_lookup"):
+            self.assertIsNone(s[lookup]("Say [names['A  B']]"))
+            self.assertEqual(s[lookup]("Say  [names['A B']]"), record[1])
+
     def setUp(self):
         self.scope = load_functions()
         self.scope.update({

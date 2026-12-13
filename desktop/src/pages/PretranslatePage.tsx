@@ -1053,7 +1053,7 @@ export function PretranslatePage({
 
               <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[var(--border)]">
                 <Hint>
-                  请先修复空译文和缺少角色原名等阻断错误。其余告警可核对后写入。
+                  请先修复空译文、遗漏的原名或不匹配的变量、标签和占位符。其余告警可核对后写入。
                 </Hint>
                 <Button
                   variant="primary"

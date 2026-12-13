@@ -154,7 +154,7 @@ fn merge_with_names(directory: &Path, recursive: bool, names: &[String]) -> Core
             let translated = read_string(&obj, "translation")
                 .map_err(|_| CoreError::user(format!("译文 JSON 错误：{rel}:{line_no}")))?;
 
-            crate::pretranslate::parser::ensure_names(&source, &translated, names)
+            crate::pretranslate::parser::ensure_translation(&source, &translated, names)
                 .map_err(|err| CoreError::user(format!("{rel}:{line_no} {}", err.explain())))?;
             if source.trim().is_empty() || translated.trim().is_empty() || !seen.insert(source) {
                 return Err(CoreError::user(format!(

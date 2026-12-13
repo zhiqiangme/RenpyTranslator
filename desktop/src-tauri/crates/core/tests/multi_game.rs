@@ -115,6 +115,60 @@ fn missing_installed_config_never_inherits_new_game_routing() {
 }
 
 #[test]
+fn validate_format_like_the_preview_and_game() {
+    let cases: Vec<(String, String, bool)> = serde_json::from_str(include_str!(
+        "../../../../../tools/translation-format-cases.json"
+    )).unwrap();
+    for (source, translation, valid) in cases {
+        let errors = pretranslate::parser::validate_entry(&source, &translation, &[]);
+        assert_eq!(!errors.iter().any(|w| w.severity == "error"), valid, "{source} → {translation}");
+        assert_eq!(pretranslate::parser::ensure_translation(&source, &translation, &[]).is_ok(), valid);
+    }
+}
+
+#[test]
+fn bundled_translations_pass_the_runtime_format_contract() {
+    let paths = AppPaths::detect();
+    for pack in packs::load_bundled_packs(&paths).unwrap() {
+        let (_, count) = install::merge_translations(&paths.bundled_pack_dir(&pack.id), true)
+            .unwrap_or_else(|err| panic!("{}: {}", pack.id, err.explain()));
+        assert!(count > 0);
+    }
+}
+
+#[test]
+fn invalid_placeholders_cannot_reach_the_game_or_hide_untranslated_rows() {
+    let (_tmp, app, game) = fixture();
+    manifest(&app, false);
+    let cfg = config::default_config(&app).unwrap();
+    let pack = app.home.join("custom");
+    fs::create_dir_all(&pack).unwrap();
+    let source = "A normal line.";
+    let translation = "测试 [review_missing_name]";
+    let row = json!({"source":source,"translation":translation}).to_string();
+    fs::write(pack.join("file.jsonl"), &row).unwrap();
+    let result = install::install(&app, &app.backups, &game, cfg.clone(), None, "", Some(pack.to_str().unwrap()));
+    assert!(result.unwrap_err().explain().contains("变量"));
+    assert!(!game.join("game/zz_live_translator.rpy").exists());
+    let data = config::game_data_dir(&game).unwrap();
+    fs::create_dir_all(&data).unwrap();
+    for file in ["cache.jsonl", "pretranslated.jsonl"] {
+        fs::write(data.join(file), &row).unwrap();
+    }
+    fs::write(game.join("game/script.rpy"), format!("label start:\n    \"{source}\"\n")).unwrap();
+    let session = pretranslate::extract_and_save_session(&app, &game, &cfg, false, 50).unwrap();
+    assert_eq!(session.total_items, 1);
+    let preview = pretranslate::preview_import_text(&app, &game, &cfg, 0, &row).unwrap();
+    assert_eq!(preview.error_count, 1);
+    let change = serde_json::from_value(json!({
+        "source":source, "translation":translation, "draft_revision":""
+    })).unwrap();
+    assert!(pretranslate::commit_checked_draft(&app, &game, &cfg, &[change], &session.queue_id).is_err());
+    let ws = pretranslate::workspace_dir_for_game(&app, &game).unwrap();
+    assert!(!ws.join("draft.jsonl").exists());
+}
+
+#[test]
 fn saved_empty_model_is_distinct_from_a_new_game() {
     let (_tmp, app, game) = fixture();
     manifest(&app, true);
