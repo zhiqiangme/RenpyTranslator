@@ -1,0 +1,223 @@
+{"source":"Self-voicing disabled.","translation":"已关闭自动朗读。"}
+{"source":"Clipboard voicing enabled. ","translation":"已开启剪贴板朗读。 "}
+{"source":"Self-voicing enabled. ","translation":"已开启自动朗读。 "}
+{"source":"bar","translation":"滑动条"}
+{"source":"selected","translation":"已选中"}
+{"source":"viewport","translation":"可滚动区域"}
+{"source":"horizontal scroll","translation":"水平滚动"}
+{"source":"vertical scroll","translation":"垂直滚动"}
+{"source":"activate","translation":"启用"}
+{"source":"deactivate","translation":"停用"}
+{"source":"increase","translation":"增大"}
+{"source":"decrease","translation":"减小"}
+{"source":"Accessibility Menu. Use up and down arrows to navigate, and enter to activate buttons and bars.","translation":"辅助功能菜单。按上下方向键移动，按回车键操作按钮和滑动条。"}
+{"source":"Font Override","translation":"替换字体"}
+{"source":"Default","translation":"默认"}
+{"source":"Text Size Scaling","translation":"字号缩放"}
+{"source":"Reset","translation":"重置"}
+{"source":"Line Spacing Scaling","translation":"行距缩放"}
+{"source":"High Contrast Text","translation":"高对比度文字"}
+{"source":"Enable","translation":"启用"}
+{"source":"Disable","translation":"停用"}
+{"source":"Self-Voicing","translation":"自动朗读"}
+{"source":"Self-voicing support is limited when using a touch screen.","translation":"使用触摸屏时，自动朗读功能会受到限制。"}
+{"source":"Off","translation":"关闭"}
+{"source":"Text-to-speech","translation":"文字转语音"}
+{"source":"Clipboard","translation":"剪贴板"}
+{"source":"Debug","translation":"调试"}
+{"source":"Voice Volume","translation":"语音音量"}
+{"source":"Self-Voicing Volume Drop","translation":"自动朗读时降低其他声音的音量"}
+{"source":"The options on this menu are intended to improve accessibility. They may not work with all games, and some combinations of options may render the game unplayable. This is not an issue with the game or engine. For the best results when changing fonts, try to keep the text size the same as it originally was.","translation":"本菜单中的选项旨在改善游戏的无障碍体验。部分游戏可能不支持某些选项，特定组合甚至可能导致游戏无法游玩。这并非游戏或引擎故障。更换字体时，建议尽量保持原来的字号，以获得最佳显示效果。"}
+{"source":"Save slot %s: [text]","translation":"保存到存档位 %s（[text]）"}
+{"source":"Load slot %s: [text]","translation":"读取存档位 %s（[text]）"}
+{"source":"Delete slot [text]","translation":"删除存档位 [text]"}
+{"source":"File page auto","translation":"自动存档页"}
+{"source":"File page quick","translation":"快速存档页"}
+{"source":"File page [text]","translation":"存档页 [text]"}
+{"source":"Page {}","translation":"第 {} 页"}
+{"source":"Automatic saves","translation":"自动存档"}
+{"source":"Quick saves","translation":"快速存档"}
+{"source":"Next file page.","translation":"下一页存档。"}
+{"source":"Previous file page.","translation":"上一页存档。"}
+{"source":"Quick save complete.","translation":"快速保存完成。"}
+{"source":"Quick save.","translation":"快速保存。"}
+{"source":"Quick load.","translation":"快速读取。"}
+{"source":"Language [text]","translation":"语言 [text]"}
+{"source":"Open [text] directory.","translation":"打开 [text] 目录。"}
+{"source":"Are you sure you want to delete this save?","translation":"确定要删除这个存档吗？"}
+{"source":"Are you sure you want to overwrite your save?","translation":"确定要覆盖这个存档吗？"}
+{"source":"Loading will lose unsaved progress.\nAre you sure you want to do this?","translation":"读取存档会丢失尚未保存的进度。\n确定要继续吗？"}
+{"source":"Loading will lose unsaved progress.","translation":"读取存档会丢失尚未保存的进度。"}
+{"source":"Are you sure you want to do this?","translation":"确定要继续吗？"}
+{"source":"Are you sure you want to quit?","translation":"确定要退出游戏吗？"}
+{"source":"Are you sure you want to return to the main menu?\nThis will lose unsaved progress.","translation":"确定要返回主菜单吗？\n尚未保存的进度将会丢失。"}
+{"source":"Are you sure you want to return to the main menu?","translation":"确定要返回主菜单吗？"}
+{"source":"This will lose unsaved progress.","translation":"尚未保存的进度将会丢失。"}
+{"source":"Are you sure you want to continue where you left off?","translation":"确定要从上次离开的地方继续吗？"}
+{"source":"Are you sure you want to end the replay?","translation":"确定要结束回放吗？"}
+{"source":"Are you sure you want to begin skipping?","translation":"确定要开始快进吗？"}
+{"source":"Are you sure you want to skip to the next choice?","translation":"确定要快进到下一个选项吗？"}
+{"source":"Are you sure you want to skip unseen dialogue to the next choice?","translation":"确定要跳过未读对话，快进到下一个选项吗？"}
+{"source":"This save was created on a different device. Maliciously constructed save files can harm your computer. Do you trust this save's creator and everyone who could have changed the file?","translation":"此存档由其他设备创建。恶意构造的存档文件可能会损害你的电脑。你是否信任存档的创建者，以及所有可能修改过该文件的人？"}
+{"source":"Do you trust the device the save was created on? You should only choose yes if you are the device's sole user.","translation":"你是否信任创建此存档的设备？只有在你是该设备唯一使用者的情况下，才应选择“是”。"}
+{"source":"Failed to save screenshot as %s.","translation":"截图保存失败，无法写入 %s。"}
+{"source":"Saved screenshot as %s.","translation":"截图已保存至 %s。"}
+{"source":"Skip Mode","translation":"快进中"}
+{"source":"This program contains free software under a number of licenses, including the MIT License and GNU Lesser General Public License. A complete list of software, including links to full source code, can be found {a=https://www.renpy.org/l/license}here{/a}.","translation":"本程序包含采用多种许可协议的自由软件，其中包括 MIT 许可证和 GNU 宽通用公共许可证。完整的软件清单和源代码链接请见{a=https://www.renpy.org/l/license}此处{/a}。"}
+{"source":"display","translation":"显示"}
+{"source":"transitions","translation":"转场效果"}
+{"source":"skip transitions","translation":"跳过转场"}
+{"source":"video sprites","translation":"视频立绘"}
+{"source":"show empty window","translation":"显示空对话框"}
+{"source":"text speed","translation":"文字速度"}
+{"source":"joystick","translation":"摇杆"}
+{"source":"joystick...","translation":"摇杆设置…"}
+{"source":"skip","translation":"快进"}
+{"source":"skip unseen [text]","translation":"跳过未读的 [text]"}
+{"source":"skip unseen text","translation":"跳过未读文本"}
+{"source":"begin skipping","translation":"开始快进"}
+{"source":"after choices","translation":"选择之后"}
+{"source":"skip after choices","translation":"选择后继续快进"}
+{"source":"auto-forward time","translation":"自动播放间隔"}
+{"source":"auto-forward","translation":"自动播放"}
+{"source":"Auto forward","translation":"自动播放"}
+{"source":"auto-forward after click","translation":"点击后继续自动播放"}
+{"source":"automatic move","translation":"自动移动"}
+{"source":"wait for voice","translation":"等待语音播放完毕"}
+{"source":"voice sustain","translation":"保留上一句语音"}
+{"source":"self voicing","translation":"自动朗读"}
+{"source":"self voicing enable","translation":"开启自动朗读"}
+{"source":"self voicing disable","translation":"关闭自动朗读"}
+{"source":"self voicing volume drop","translation":"自动朗读时降低其他声音的音量"}
+{"source":"clipboard voicing","translation":"剪贴板朗读"}
+{"source":"clipboard voicing enable","translation":"开启剪贴板朗读"}
+{"source":"clipboard voicing disable","translation":"关闭剪贴板朗读"}
+{"source":"debug voicing","translation":"朗读调试"}
+{"source":"debug voicing enable","translation":"开启朗读调试"}
+{"source":"debug voicing disable","translation":"关闭朗读调试"}
+{"source":"emphasize audio","translation":"突出音频"}
+{"source":"rollback side","translation":"回滚触控区域"}
+{"source":"gl powersave","translation":"图形节能模式"}
+{"source":"gl framerate","translation":"渲染帧率"}
+{"source":"gl tearing","translation":"画面撕裂"}
+{"source":"font transform","translation":"字体替换"}
+{"source":"font size","translation":"字号"}
+{"source":"font line spacing","translation":"行距"}
+{"source":"system cursor","translation":"系统光标"}
+{"source":"renderer menu","translation":"渲染设置"}
+{"source":"accessibility menu","translation":"辅助功能菜单"}
+{"source":"high contrast text","translation":"高对比度文字"}
+{"source":"audio when minimized","translation":"最小化时播放声音"}
+{"source":"audio when unfocused","translation":"窗口失去焦点时播放声音"}
+{"source":"web cache preload","translation":"预加载网页缓存"}
+{"source":"voice after game menu","translation":"退出游戏菜单后继续播放语音"}
+{"source":"restore window position","translation":"恢复窗口位置"}
+{"source":"reset","translation":"重置"}
+{"source":"main volume","translation":"主音量"}
+{"source":"music volume","translation":"音乐音量"}
+{"source":"sound volume","translation":"音效音量"}
+{"source":"voice volume","translation":"语音音量"}
+{"source":"mute main","translation":"主音量静音"}
+{"source":"mute music","translation":"音乐静音"}
+{"source":"mute sound","translation":"音效静音"}
+{"source":"mute voice","translation":"语音静音"}
+{"source":"mute all","translation":"全部静音"}
+{"source":"Clipboard voicing enabled. Press 'shift+C' to disable.","translation":"已开启剪贴板朗读。按 Shift+C 关闭。"}
+{"source":"Self-voicing would say \"[renpy.display.tts.last]\". Press 'alt+shift+V' to disable.","translation":"自动朗读的内容为“[renpy.display.tts.last]”。按 Alt+Shift+V 关闭。"}
+{"source":"Self-voicing enabled. Press 'v' to disable.","translation":"已开启自动朗读。按 V 关闭。"}
+{"source":"Sync downloaded.","translation":"同步数据已下载。"}
+{"source":"Could not connect to the Ren'Py Sync server.","translation":"无法连接到 Ren'Py 同步服务器。"}
+{"source":"The Ren'Py Sync server timed out.","translation":"连接 Ren'Py 同步服务器超时。"}
+{"source":"An unknown error occurred while connecting to the Ren'Py Sync server.","translation":"连接 Ren'Py 同步服务器时发生未知错误。"}
+{"source":"The Ren'Py Sync server does not have a copy of this sync. The sync ID may be invalid, or it may have timed out.","translation":"Ren'Py 同步服务器上没有这份同步数据。同步 ID 可能无效或已过期。"}
+{"source":"Please enter the sync ID you generated.\nNever enter a sync ID you didn't create yourself.","translation":"请输入你自己生成的同步 ID。\n切勿输入由他人生成的同步 ID。"}
+{"source":"Please enter the sync ID you generated.","translation":"请输入你自己生成的同步 ID。"}
+{"source":"Never enter a sync ID you didn't create yourself.","translation":"切勿输入由他人生成的同步 ID。"}
+{"source":"The sync ID is not in the correct format.","translation":"同步 ID 格式不正确。"}
+{"source":"The sync could not be decrypted.","translation":"无法解密同步数据。"}
+{"source":"The sync belongs to a different game.","translation":"这份同步数据属于另一款游戏。"}
+{"source":"The sync contains a file with an invalid name.","translation":"同步数据中有文件的名称无效。"}
+{"source":"This will upload your saves to the {a=https://sync.renpy.org}Ren'Py Sync Server{/a}.\nDo you want to continue?","translation":"即将把你的存档上传至 {a=https://sync.renpy.org}Ren'Py 同步服务器{/a}。\n要继续吗？"}
+{"source":"This will upload your saves to the {a=https://sync.renpy.org}Ren'Py Sync Server{/a}.","translation":"即将把你的存档上传至 {a=https://sync.renpy.org}Ren'Py 同步服务器{/a}。"}
+{"source":"Do you want to continue?","translation":"要继续吗？"}
+{"source":"Enter Sync ID","translation":"输入同步 ID"}
+{"source":"This will contact the {a=https://sync.renpy.org}Ren'Py Sync Server{/a}.","translation":"即将连接到 {a=https://sync.renpy.org}Ren'Py 同步服务器{/a}。"}
+{"source":"Sync Success","translation":"同步成功"}
+{"source":"The Sync ID is:","translation":"同步 ID 为"}
+{"source":"You can use this ID to download your save on another device.\nThis sync will expire in an hour.\nRen'Py Sync is supported by {a=https://www.renpy.org/sponsors.html}Ren'Py's Sponsors{/a}.","translation":"你可以使用此 ID 在另一台设备上下载存档。\n本次同步数据将在一小时后失效。\nRen'Py 同步服务由 {a=https://www.renpy.org/sponsors.html}Ren'Py 赞助方{/a}提供支持。"}
+{"source":"You can use this ID to download your save on another device.","translation":"你可以使用此 ID 在另一台设备上下载存档。"}
+{"source":"This sync will expire in an hour.","translation":"本次同步数据将在一小时后失效。"}
+{"source":"Ren'Py Sync is supported by {a=https://www.renpy.org/sponsors.html}Ren'Py's Sponsors{/a}.","translation":"Ren'Py 同步服务由 {a=https://www.renpy.org/sponsors.html}Ren'Py 赞助方{/a}提供支持。"}
+{"source":"Sync Error","translation":"同步出错"}
+{"source":"Contacting App Store\nPlease Wait...","translation":"正在连接 App Store\n请稍候……"}
+{"source":"Contacting App Store","translation":"正在连接 App Store"}
+{"source":"Please Wait...","translation":"请稍候……"}
+{"source":"No update methods found.","translation":"找不到可用的更新方式。"}
+{"source":"Could not download file list: ","translation":"无法下载文件列表。 "}
+{"source":"File list digest does not match.","translation":"文件列表的校验值不匹配。"}
+{"source":"An error is being simulated.","translation":"正在模拟错误。"}
+{"source":"Either this project does not support updating, or the update status file was deleted.","translation":"此项目不支持更新，或更新状态文件已被删除。"}
+{"source":"This account does not have permission to perform an update.","translation":"此账户无权执行更新。"}
+{"source":"This account does not have permission to write the update log.","translation":"此账户无权写入更新日志。"}
+{"source":"Could not verify update signature.","translation":"无法验证更新签名。"}
+{"source":"The update file was not downloaded.","translation":"未能下载更新文件。"}
+{"source":"The update file does not have the correct digest - it may have been corrupted.","translation":"更新文件的校验值不匹配，文件可能已损坏。"}
+{"source":"While unpacking {}, unknown type {}.","translation":"解压 {} 时遇到未知类型 {}。"}
+{"source":"Updater","translation":"更新程序"}
+{"source":"An error has occured:","translation":"发生错误"}
+{"source":"Checking for updates.","translation":"正在检查更新……"}
+{"source":"This program is up to date.","translation":"当前已是最新版本。"}
+{"source":"[u.version] is available. Do you want to install it?","translation":"发现新版本 [u.version]，要安装吗？"}
+{"source":"Preparing to download the updates.","translation":"正在准备下载更新……"}
+{"source":"Downloading the updates.","translation":"正在下载更新……"}
+{"source":"Unpacking the updates.","translation":"正在解压更新……"}
+{"source":"Finishing up.","translation":"即将完成……"}
+{"source":"The updates have been installed. The program will restart.","translation":"更新安装完成，程序将重新启动。"}
+{"source":"The updates have been installed.","translation":"更新安装完成。"}
+{"source":"The updates were cancelled.","translation":"更新已取消。"}
+{"source":"Proceed","translation":"继续"}
+{"source":"Preparing to download the game data.","translation":"正在准备下载游戏数据……"}
+{"source":"Downloading the game data.","translation":"正在下载游戏数据……"}
+{"source":"The game data has been downloaded.","translation":"游戏数据已下载。"}
+{"source":"An error occured when trying to download game data:","translation":"下载游戏数据时出错"}
+{"source":"This game cannot be run until the game data has been downloaded.","translation":"请先下载游戏数据，再启动游戏。"}
+{"source":"Retry","translation":"重试"}
+{"source":"Image [index] of [count] locked.","translation":"第 [index] 张图片尚未解锁，共 [count] 张。"}
+{"source":"prev","translation":"上一张"}
+{"source":"next","translation":"下一张"}
+{"source":"slideshow","translation":"幻灯片播放"}
+{"source":"return","translation":"返回"}
+{"source":"Renderer","translation":"渲染器"}
+{"source":"Automatically Choose","translation":"自动选择"}
+{"source":"Force GL Renderer","translation":"强制使用 GL 渲染器"}
+{"source":"Force ANGLE Renderer","translation":"强制使用 ANGLE 渲染器"}
+{"source":"Force GLES Renderer","translation":"强制使用 GLES 渲染器"}
+{"source":"Force GL2 Renderer","translation":"强制使用 GL2 渲染器"}
+{"source":"Force ANGLE2 Renderer","translation":"强制使用 ANGLE2 渲染器"}
+{"source":"Force GLES2 Renderer","translation":"强制使用 GLES2 渲染器"}
+{"source":"Enable (No Blocklist)","translation":"启用（忽略禁用名单）"}
+{"source":"Powersave","translation":"节能模式"}
+{"source":"Framerate","translation":"帧率"}
+{"source":"Screen","translation":"屏幕"}
+{"source":"Tearing","translation":"画面撕裂"}
+{"source":"Changes will take effect the next time this program is run.","translation":"更改将在下次启动程序时生效。"}
+{"source":"Performance Warning","translation":"性能警告"}
+{"source":"This computer is using software rendering.","translation":"这台电脑正在使用软件渲染。"}
+{"source":"This game requires use of GL2 that can't be initialised.","translation":"本游戏需要 GL2，但无法完成初始化。"}
+{"source":"This computer has a problem displaying graphics: [problem].","translation":"这台电脑在显示图像时遇到问题。[problem]。"}
+{"source":"Its graphics drivers may be out of date or not operating correctly. This can lead to slow or incorrect graphics display.","translation":"显卡驱动程序可能过旧或运行异常，导致画面卡顿或显示错误。"}
+{"source":"The {a=edit:1:log.txt}log.txt{/a} file may contain information to help you determine what is wrong with your computer.","translation":"{a=edit:1:log.txt}log.txt{/a} 文件中的信息或许能帮你找出电脑出现问题的原因。"}
+{"source":"More details on how to fix this can be found in the {a=[url]}documentation{/a}.","translation":"有关解决方法的更多信息，请参阅{a=[url]}说明文档{/a}。"}
+{"source":"Continue, Show this warning again","translation":"继续，下次仍显示此警告"}
+{"source":"Continue, Don't show warning again","translation":"继续，不再显示此警告"}
+{"source":"Change render options","translation":"更改渲染设置"}
+{"source":"Select Gamepad to Calibrate","translation":"选择要校准的手柄"}
+{"source":"No Gamepads Available","translation":"未找到可用的手柄"}
+{"source":"Calibrating [name] ([i]/[total])","translation":"正在校准 [name]（[i]/[total]）"}
+{"source":"Press or move the '[control!s]' [kind].","translation":"请按下或移动“[control!s]”[kind]。"}
+{"source":"Skip (A)","translation":"跳过（A）"}
+{"source":"Back (B)","translation":"返回（B）"}
+{"source":"Mono Audio","translation":"单声道音频"}
+{"source":"Self-Voicing and Audio","translation":"自动朗读与音频"}
+{"source":"Text","translation":"文字"}
+{"source":"Kerning","translation":"字距"}
