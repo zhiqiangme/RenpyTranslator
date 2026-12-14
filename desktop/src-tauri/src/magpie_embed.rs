@@ -12,9 +12,10 @@ use renpy_translator_core::local_model::job_object::{
     is_pid_alive_with_time, process_creation_time,
 };
 use renpy_translator_core::process::{
-    magpie_gateway_shared_with_desktop, snapshot_running_processes, terminate_process_tree,
-    tracked_magpie_cli,
+    RunningProcess, is_magpie_desktop_exe, magpie_gateway_shared_with_desktop,
+    snapshot_running_processes, terminate_process_tree, tracked_magpie_cli,
 };
+use renpy_translator_core::magpie::DESKTOP_WEB_PORT;
 use renpy_translator_core::{magpie, secret};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -27,7 +28,10 @@ use tokio::sync::Mutex as AsyncMutex;
 use uuid::Uuid;
 
 use crate::commands::AppState;
-use crate::magpie_commands::{MagpieStatus, background_command, inspect_magpie_status, magpie_cli};
+use crate::magpie_commands::{
+    MagpieStatus, background_command, inspect_magpie_status, listener_table, magpie_cli,
+    magpie_config_dir, owns_listener,
+};
 use crate::tray;
 
 const LABEL: &str = "magpie-config";
@@ -112,6 +116,71 @@ fn local_url(port: u16, key: Option<&str>) -> Result<Url, String> {
         url.query_pairs_mut().append_pair("k", key);
     }
     Ok(url)
+}
+
+// 网页清单可以被其他服务模仿。只向当前配置目录对应的桌面进程提供浏览器密钥。
+fn desktop_web_key(
+    dir: &Path,
+    app_data: &Path,
+    running: &[RunningProcess],
+    table: &str,
+    port: u16,
+) -> Option<String> {
+    let gateway = read_json_object(&dir.join("gateway.json")).ok()?;
+    let pid = u32::try_from(gateway.get("pid")?.as_u64()?).ok()?;
+    let peer = ([127, 0, 0, 1], port).into();
+    if !running
+        .iter()
+        .any(|p| p.pid == pid && is_magpie_desktop_exe(&p.exe_path, Some(app_data)))
+        || !owns_listener(table, peer, pid)
+    {
+        return None;
+    }
+    let page = read_json_object(&dir.join("web-page.json")).ok()?;
+    let key = page.get("key")?.as_str()?;
+    // Magpie 浏览器密钥沿用 MAGPIE_WEB_KEY 的最短长度和 URL 安全字符集。
+    if page.get("mode")?.as_str()? != "local"
+        || key.len() < 16
+        || !key
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"-._~".contains(&b))
+    {
+        return None;
+    }
+    Some(key.to_owned())
+}
+
+async fn current_desktop_key() -> Option<String> {
+    tokio::task::spawn_blocking(|| {
+        desktop_web_key(
+            &magpie_config_dir()?,
+            &local_app_data()?,
+            &snapshot_running_processes(),
+            &listener_table().ok()?,
+            DESKTOP_WEB_PORT,
+        )
+    })
+    .await
+    .ok()?
+}
+
+async fn external_url(
+    port: u16,
+    read_key: impl AsyncFn() -> Option<String>,
+) -> Result<Url, String> {
+    if let Some(key) = read_key().await {
+        if magpie::web_key_accepted(port, &key).await {
+            return local_url(port, Some(&key));
+        }
+        // 桌面版重启或重置密钥时配置可能刚更新，只重试一次不同的密钥。
+        if let Some(next) = read_key().await
+            && next != key
+            && magpie::web_key_accepted(port, &next).await
+        {
+            return local_url(port, Some(&next));
+        }
+    }
+    local_url(port, None)
 }
 
 fn read_session_url_creds(path: &Path) -> Option<(u16, String)> {
@@ -327,7 +396,7 @@ impl MagpieEmbed {
         }
         // 若桌面版或外部 Magpie 已在默认 3430 端口开放网页，直接复用，不再重复拉起 CLI。
         if magpie::web_is_running().await {
-            return local_url(3430, None);
+            return external_url(DESKTOP_WEB_PORT, current_desktop_key).await;
         }
         let Some(exe) = magpie_cli() else {
             return Err("请先安装 Magpie CLI，或在 Magpie 应用中启用浏览器访问。".into());
@@ -373,7 +442,7 @@ impl MagpieEmbed {
             }
             if child.try_wait().map_err(|err| err.to_string())?.is_some() {
                 if magpie::web_is_running().await {
-                    return local_url(3430, None);
+                    return external_url(DESKTOP_WEB_PORT, current_desktop_key).await;
                 }
                 return Err("Magpie 网页启动失败。可从终端运行 magpie web 查看原因。".into());
             }
@@ -496,12 +565,19 @@ pub async fn magpie_show_embed(
         .map_err(|err| err.to_string())?;
         return view.show().map_err(|err| err.to_string());
     }
-    let initial_url = embed
+    let mut initial_url = embed
         .url
         .lock()
         .await
         .clone()
         .ok_or("Magpie 网页尚未就绪。")?;
+    // prepare 和真正创建 WebView 之间可能隔很久，不能向接管端口的新进程发送缓存的密钥。
+    if initial_url.port() == Some(DESKTOP_WEB_PORT) && initial_url.query().is_some() {
+        let key = current_desktop_key().await;
+        if initial_url != local_url(DESKTOP_WEB_PORT, key.as_deref())? {
+            initial_url = local_url(DESKTOP_WEB_PORT, None)?;
+        }
+    }
     let origin = initial_url.origin();
     let open_from_page = app.clone();
     let open_popup = app.clone();
@@ -521,7 +597,7 @@ pub async fn magpie_show_embed(
     let window = app.get_window("main").ok_or("找不到翻译器窗口。")?;
     window
         .add_child(builder, bounds.position(), bounds.size())
-        .map_err(|err| format!("无法嵌入 Magpie：{err}"))?;
+        .map_err(|_| "无法嵌入 Magpie 网页。".to_owned())?;
     Ok(())
 }
 
@@ -542,6 +618,89 @@ fn open_https(app: &AppHandle, url: &Url) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn desktop_key_requires_the_profile_desktop_process_on_the_web_port() {
+        let dir = env::temp_dir().join(format!("magpie_web_test_{}", Uuid::new_v4().simple()));
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("gateway.json"), r#"{"pid":41}"#).unwrap();
+        let page = dir.join("web-page.json");
+        let desktop = RunningProcess {
+            pid: 41,
+            parent_pid: 0,
+            exe_path: dir.join("Programs/magpie/magpie.exe"),
+        };
+        let listener = "TCP 127.0.0.1:3430 0.0.0.0:0 LISTENING 41";
+        let read = |process, table| {
+            desktop_web_key(
+                &dir,
+                &dir,
+                std::slice::from_ref(process),
+                table,
+                DESKTOP_WEB_PORT,
+            )
+        };
+        assert!(read(&desktop, listener).is_none());
+        fs::write(&page, r#"{"mode":"local","key":"test-browser-key"}"#).unwrap();
+        assert_eq!(
+            read(&desktop, listener).as_deref(),
+            Some("test-browser-key")
+        );
+        assert!(read(&desktop, "TCP 127.0.0.1:3430 0.0.0.0:0 LISTENING 42").is_none());
+        let other = RunningProcess {
+            exe_path: dir.join("Other/magpie.exe"),
+            ..desktop.clone()
+        };
+        assert!(read(&other, listener).is_none());
+        fs::write(&page, r#"{"mode":"off","key":"test-browser-key"}"#).unwrap();
+        assert!(read(&desktop, listener).is_none());
+        fs::write(&page, r#"{"mode":"local","key":"bad"}"#).unwrap();
+        assert!(read(&desktop, listener).is_none());
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn external_page_retries_rotated_key_and_falls_back_without_credentials() {
+        use std::cell::Cell;
+        use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = tokio::spawn(async move {
+            loop {
+                let (mut stream, _) = listener.accept().await.unwrap();
+                let mut lines = BufReader::new(&mut stream).lines();
+                let request = lines.next_line().await.unwrap().unwrap();
+                while lines
+                    .next_line()
+                    .await
+                    .unwrap()
+                    .is_some_and(|s| !s.is_empty())
+                {}
+                let response = match request.as_str() {
+                    "GET /manifest.json HTTP/1.1" => {
+                        "HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n{\"name\":\"magpie\"}"
+                    }
+                    "GET /?k=new-browser-key1 HTTP/1.1" => {
+                        "HTTP/1.1 303 See Other\r\nSet-Cookie: session=test\r\nLocation: /\r\nConnection: close\r\n\r\n"
+                    }
+                    _ => "HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n",
+                };
+                stream.write_all(response.as_bytes()).await.unwrap();
+            }
+        });
+        let key = Cell::new("old-browser-key1");
+        let url = external_url(port, async || Some(key.replace("new-browser-key1").into()))
+            .await
+            .unwrap();
+        assert_eq!(url.query(), Some("k=new-browser-key1"));
+        let denied = external_url(port, async || Some("old-browser-key1".into()))
+            .await
+            .unwrap();
+        assert_eq!(denied, local_url(port, None).unwrap());
+        assert_eq!(external_url(port, async || None).await.unwrap(), denied);
+        server.abort();
+    }
 
     #[cfg(windows)]
     #[test]

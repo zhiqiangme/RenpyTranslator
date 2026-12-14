@@ -9,6 +9,7 @@ use crate::catalog_http::read_bounded_utf8;
 use crate::{CoreError, CoreResult};
 
 pub const DEFAULT_PORT: u16 = 3425;
+pub const DESKTOP_WEB_PORT: u16 = 3430;
 pub const CLIENT_KEY: &str = "magpie-renpytranslator";
 
 pub fn base_url(port: u16) -> String {
@@ -66,7 +67,7 @@ pub async fn probe_endpoint(address: &str) -> CoreResult<(String, std::net::Sock
 }
 
 pub async fn web_is_running() -> bool {
-    web_available(3430).await
+    web_available(DESKTOP_WEB_PORT).await
 }
 
 pub async fn web_available(port: u16) -> bool {
