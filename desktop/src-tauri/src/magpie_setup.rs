@@ -20,7 +20,7 @@ use crate::magpie_commands::{
     install_cli_blocking_with_callback, magpie_cli, read_stream_chunks, strip_ansi_sequences,
     winget_path,
 };
-use crate::magpie_commands::{configured_port, magpie_config_dir};
+use crate::magpie_commands::{configured_port, listener_table, magpie_config_dir, owns_listener};
 use crate::magpie_embed::MagpieEmbed;
 
 pub const OPENCODE_FREE_PLUGIN_SPEC: &str = "@magpie-community/opencode-zen-free-auth";
@@ -778,45 +778,9 @@ struct ProfileGateway {
     pid: u32,
 }
 
-// netstat -ano 使用数字地址；监听行的对端为通配地址、端口为 0，无需解析各语言的状态名。
 fn profile_owns_listener(table: &str, peer: SocketAddr, gateway: &ProfileGateway) -> bool {
-    if gateway.pid == 0
-        || gateway
-            .addr
-            .rsplit_once(':')
-            .and_then(|(_, p)| p.parse::<u16>().ok())
-            != Some(peer.port())
-    {
-        return false;
-    }
-    let mut owners = Vec::new();
-    for line in table.lines() {
-        let mut cols = line.split_whitespace();
-        if cols.next() != Some("TCP") {
-            continue;
-        }
-        let Some(local) = cols.next().and_then(|s| s.parse::<SocketAddr>().ok()) else {
-            continue;
-        };
-        let Some(remote) = cols.next().and_then(|s| s.parse::<SocketAddr>().ok()) else {
-            continue;
-        };
-        if local.port() != peer.port() || remote.port() != 0 || !remote.ip().is_unspecified() {
-            continue;
-        }
-        let matches_peer = local.ip() == peer.ip()
-            || (local.ip().is_unspecified() && (local.is_ipv6() || peer.is_ipv4()));
-        if matches_peer && let Some(pid) = cols.last().and_then(|s| s.parse::<u32>().ok()) {
-            owners.push((local.is_ipv4() == peer.is_ipv4(), pid));
-        }
-    }
-    // Windows 的双栈监听可能只显示为 [::]。优先采用实际连接所用协议族的监听项。
-    let same_family = owners.iter().any(|(same, _)| *same);
-    !owners.is_empty()
-        && owners
-            .iter()
-            .filter(|(same, _)| *same == same_family)
-            .all(|(_, pid)| *pid == gateway.pid)
+    let port = gateway.addr.rsplit_once(':').and_then(|(_, p)| p.parse::<u16>().ok());
+    port == Some(peer.port()) && owns_listener(table, peer, gateway.pid)
 }
 
 async fn verify_setup_gateway(address: &str) -> Result<(), String> {
@@ -828,10 +792,7 @@ async fn verify_setup_gateway(address: &str) -> Result<(), String> {
         let marker = dir.join("gateway.json");
         let bytes = std::fs::read(&marker).map_err(|e| format!("无法确认网关归属：{}：{e}", marker.display()))?;
         let gateway: ProfileGateway = serde_json::from_slice(&bytes).map_err(|e| format!("无法读取网关实例记录：{e}"))?;
-        let system_dir = std::env::var_os("SystemRoot").ok_or("无法定位 Windows 系统目录。")?;
-        let table = background_command(PathBuf::from(system_dir).join("System32/netstat.exe"))
-            .arg("-ano").output().map_err(|e| format!("无法检查网关监听进程：{e}"))?;
-        if !table.status.success() || !profile_owns_listener(&String::from_utf8_lossy(&table.stdout), peer, &gateway) {
+        if !profile_owns_listener(&listener_table()?, peer, &gateway) {
             return Err(format!("所选网关 {peer} 与 Magpie CLI 配置目录 {} 的运行实例不一致。请核对网关地址和 XDG_CONFIG_HOME。", dir.display()));
         }
         Ok(())

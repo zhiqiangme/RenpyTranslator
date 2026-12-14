@@ -1,6 +1,7 @@
 use std::env;
 use std::fs;
 use std::io::Read;
+use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex};
@@ -164,6 +165,55 @@ pub(crate) fn magpie_cli() -> Option<PathBuf> {
         }
     }
     None
+}
+
+pub(crate) fn listener_table() -> Result<String, String> {
+    let system_dir = env::var_os("SystemRoot").ok_or("无法定位 Windows 系统目录。")?;
+    let table = background_command(PathBuf::from(system_dir).join("System32/netstat.exe"))
+        .arg("-ano")
+        // background_command 默认丢弃标准输出，必须显式开启管道才能读取监听表。
+        .stdout(Stdio::piped())
+        .output()
+        .map_err(|e| format!("无法检查网关监听进程：{e}"))?;
+    if !table.status.success() {
+        return Err("无法检查网关监听进程。".into());
+    }
+    Ok(String::from_utf8_lossy(&table.stdout).into_owned())
+}
+
+// netstat -ano 使用数字地址；监听行的对端为通配地址、端口为 0，无需解析各语言的状态名。
+pub(crate) fn owns_listener(table: &str, peer: SocketAddr, owner: u32) -> bool {
+    if owner == 0 {
+        return false;
+    }
+    let mut owners = Vec::new();
+    for line in table.lines() {
+        let mut cols = line.split_whitespace();
+        if cols.next() != Some("TCP") {
+            continue;
+        }
+        let Some(local) = cols.next().and_then(|s| s.parse::<SocketAddr>().ok()) else {
+            continue;
+        };
+        let Some(remote) = cols.next().and_then(|s| s.parse::<SocketAddr>().ok()) else {
+            continue;
+        };
+        if local.port() != peer.port() || remote.port() != 0 || !remote.ip().is_unspecified() {
+            continue;
+        }
+        let matches_peer = local.ip() == peer.ip()
+            || (local.ip().is_unspecified() && (local.is_ipv6() || peer.is_ipv4()));
+        if matches_peer && let Some(pid) = cols.last().and_then(|s| s.parse::<u32>().ok()) {
+            owners.push((local.is_ipv4() == peer.is_ipv4(), pid));
+        }
+    }
+    // Windows 的双栈监听可能只显示为 [::]。优先采用实际连接所用协议族的监听项。
+    let same_family = owners.iter().any(|(same, _)| *same);
+    !owners.is_empty()
+        && owners
+            .iter()
+            .filter(|(same, _)| *same == same_family)
+            .all(|(_, pid)| *pid == owner)
 }
 
 pub(crate) fn background_command(executable: PathBuf) -> Command {
@@ -602,6 +652,16 @@ pub async fn magpie_install_cli(app: AppHandle) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(windows)]
+    #[test]
+    fn background_listener_table_includes_our_loopback_socket() {
+        let socket = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let peer = socket.local_addr().unwrap();
+        let table = listener_table().unwrap();
+        assert!(owns_listener(&table, peer, std::process::id()));
+        assert!(!owns_listener(&table, peer, 1));
+    }
 
     #[test]
     fn parses_winget_download_size_and_ansi_bar() {
