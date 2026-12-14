@@ -6,7 +6,7 @@ Windows x64 桌面程序：用图形界面安装、升级和卸载汉化，配�
 
 两种方式，任选其一。桌面程序基于 **Tauri 2（Rust + Edge WebView2）** 构建，体积小巧，无需安装 Python、PowerShell 7 或 .NET 运行时（Windows 10/11 通常已自带系统级 WebView2）。
 
-- **安装包（推荐）**：下载 `RenpyTranslator-Setup-win-x64.exe` 双击安装。安装到 `%LOCALAPPDATA%\Programs\RenpyTranslator`，无需管理员权限，创建开始菜单快捷方式并可选创建桌面快捷方式；覆盖或升级已有安装时会自动执行并在完成后启动主程序，不改动现有桌面快捷方式。卸载不会删除 `%LOCALAPPDATA%\RenpyTranslator` 中的配置、缓存、译文与备份。
+- **安装包（推荐）**：下载 `RenpyTranslator-Setup-win-x64.exe` 双击安装。安装到 `%LOCALAPPDATA%\Programs\RenpyTranslator`，无需管理员权限，创建开始菜单快捷方式并可选创建桌面快捷方式；覆盖或升级已有安装时会自动执行并在完成后启动主程序，不改动现有桌面快捷方式。卸载时默认保留 `%LOCALAPPDATA%\RenpyTranslator`（配置、备份、预译文草稿、默认目录中的本地模型与日志）和 `%LOCALAPPDATA%\io.github.zhiqiangme.renpytranslator`（界面缓存），交互卸载完成后会弹窗询问是否一并删除（默认选“否”；静默卸载默认保留，附带 `/DELETEUSERDATA` 参数可一并清理）。
 - **绿色版**：下载 `RenpyTranslator-win-x64.zip`，完整解压到当前用户可写的目录，双击 `RenpyTranslator.exe`。保留同目录的 `Resources` 和 `RenpyTranslator.Updater.exe`。
 
 安装包在覆盖旧版之前检查 WebView2。便携版及从旧 WPF 版应用内更新的用户会在启动时得到同样的检查。缺少运行时时可按提示打开微软官方下载页，安装 Evergreen 运行时后重试。

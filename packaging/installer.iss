@@ -57,8 +57,13 @@ InstallingLabel=安装程序在计算机上安装 [name] 时，请稍候。
 FinishedHeadingLabel=结束 [name] 安装向导
 FinishedLabelNoIcons=安装程序在计算机上已完成 [name] 的安装。
 ExitSetupMessage=安装未完成。如果现在退出，则不会安装该程序。%n%n你可以在其他时间再次运行安装程序以完成安装。%n%n退出安装程序？
+UninstallAppTitle=卸载
+UninstallAppFullTitle=%1 卸载
 ConfirmUninstall=是否确实要完全删除 %1 及其所有组件？
 UninstallStatusLabel=请稍候，直到从计算机中删除 %1。
+UninstalledAll=已成功地从你的计算机移除 %1。
+UninstalledMost=%1 卸载已完成。%n%n某些元素无法删除。它们可以手动删除。
+UninstalledAndNeedsRestart=要完成 %1 的卸载，必须重新启动你的计算机。%n%n是否立即重新启动？
 
 [Tasks]
 ; 桌面快捷方式默认勾选，其余快捷方式（开始菜单）始终创建。
@@ -86,6 +91,10 @@ Filename: "{app}\RenpyTranslator.exe"; Description: "启动 {#AppName}"; Flags: 
 const
   // 与 [Setup] 的 AppId 保持一致，用于判断本机是否已安装过旧版本。
   UninstallRegKey = 'Software\Microsoft\Windows\CurrentVersion\Uninstall\{8F7A6B5C-4D3E-4F2A-9B1C-2D3E4F5A6B7C}_is1';
+  // 与 desktop/src-tauri/crates/core/src/config.rs 的 default_home_dir 保持一致。
+  UserDataDirName = 'RenpyTranslator';
+  // 与 desktop/src-tauri/tauri.conf.json 的 identifier 保持一致（Tauri WebView2 界面缓存目录）。
+  WebViewDataDirName = 'io.github.zhiqiangme.renpytranslator';
   BN_CLICKED = 0;
   WM_COMMAND = $0111;
   CN_BASE = $BC00;
@@ -203,4 +212,129 @@ begin
     Result := '无法启动资源备份程序：' + SysErrorMessage(ExitCode)
   else if ExitCode <> 0 then
     Result := '无法安全备份原有资源，请检查安装目录的写入权限、文件占用和目录联接。';
+end;
+
+function HasCommandLineSwitch(const SwitchName: String): Boolean;
+var
+  I: Integer;
+begin
+  Result := False;
+  for I := 1 to ParamCount do
+  begin
+    if CompareText(ParamStr(I), SwitchName) = 0 then
+    begin
+      Result := True;
+      Exit;
+    end;
+  end;
+end;
+
+function DeleteDirectoryWithRetry(const Dir: String): Boolean;
+var
+  Attempt: Integer;
+begin
+  Result := True;
+  if not DirExists(Dir) then
+    Exit;
+
+  // Inno Setup 的 DelTree 遇到 NTFS 目录联接/符号链接时只移除链接本身，不递归删除目标目录内容。
+  for Attempt := 1 to 3 do
+  begin
+    DelTree(Dir, True, True, True);
+    if not DirExists(Dir) then
+    begin
+      Result := True;
+      Exit;
+    end;
+    if Attempt < 3 then
+      Sleep(250);
+  end;
+
+  Result := not DirExists(Dir);
+end;
+
+procedure CleanupUserDataOnUninstall;
+var
+  LocalAppData: String;
+  AppDataDir: String;
+  WebViewDataDir: String;
+  ExistingDirs: String;
+  FailedDirs: String;
+  PromptText: String;
+  ShouldDelete: Boolean;
+begin
+  LocalAppData := Trim(ExpandConstant('{localappdata}'));
+  if LocalAppData = '' then
+    Exit;
+  LocalAppData := RemoveBackslashUnlessRoot(LocalAppData);
+
+  AppDataDir := AddBackslash(LocalAppData) + UserDataDirName;
+  WebViewDataDir := AddBackslash(LocalAppData) + WebViewDataDirName;
+
+  ExistingDirs := '';
+  if DirExists(AppDataDir) then
+    ExistingDirs := AppDataDir;
+  if DirExists(WebViewDataDir) then
+  begin
+    if ExistingDirs <> '' then
+      ExistingDirs := ExistingDirs + #13#10;
+    ExistingDirs := ExistingDirs + WebViewDataDir;
+  end;
+
+  // 若用户从未运行过管理器或已自行删除数据目录，则不弹出多余确认框。
+  if ExistingDirs = '' then
+    Exit;
+
+  // 静默卸载默认保留用户数据；仅在显式附带 /DELETEUSERDATA 时自动清理。
+  ShouldDelete := HasCommandLineSwitch('/DELETEUSERDATA');
+  if (not ShouldDelete) and (not UninstallSilent) then
+  begin
+    PromptText :=
+      '是否同时删除 Ren''Py 汉化管理器 的用户数据？' + #13#10#13#10 +
+      '这会清除配置、历史目录、游戏备份、预译文草稿与导出包、默认目录中的本地模型与推理引擎，以及界面缓存（不会影响已安装到各游戏目录中的汉化文件）：' + #13#10#13#10 +
+      ExistingDirs + #13#10#13#10 +
+      '选择“否”将保留这些数据，重装软件时可直接沿用。';
+    // 默认焦点落在“否”（MB_DEFBUTTON2），避免误按回车删除备份、草稿或大体积本地模型。
+    ShouldDelete :=
+      SuppressibleMsgBox(PromptText, mbConfirmation, MB_YESNO or MB_DEFBUTTON2, IDNO) = IDYES;
+  end;
+
+  if not ShouldDelete then
+  begin
+    Log('Keeping user data directories on uninstall.');
+    Exit;
+  end;
+
+  if (not UninstallSilent) and (UninstallProgressForm <> nil) then
+  begin
+    UninstallProgressForm.StatusLabel.Caption := '正在删除用户数据...';
+    UninstallProgressForm.Update;
+  end;
+
+  FailedDirs := '';
+  if DirExists(AppDataDir) and (not DeleteDirectoryWithRetry(AppDataDir)) then
+  begin
+    Log('Failed to fully delete user data directory: ' + AppDataDir);
+    FailedDirs := AppDataDir;
+  end;
+  if DirExists(WebViewDataDir) and (not DeleteDirectoryWithRetry(WebViewDataDir)) then
+  begin
+    Log('Failed to fully delete WebView2 data directory: ' + WebViewDataDir);
+    if FailedDirs <> '' then
+      FailedDirs := FailedDirs + #13#10;
+    FailedDirs := FailedDirs + WebViewDataDir;
+  end;
+
+  if (FailedDirs <> '') and (not UninstallSilent) then
+  begin
+    SuppressibleMsgBox(
+      '以下用户数据目录未能完全删除（可能仍有文件被占用），请稍后手动清理：' + #13#10#13#10 + FailedDirs,
+      mbError, MB_OK, IDOK);
+  end;
+end;
+
+procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+begin
+  if CurUninstallStep = usPostUninstall then
+    CleanupUserDataOnUninstall;
 end;
