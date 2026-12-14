@@ -4,7 +4,7 @@ resolver = "2"
 
 [package]
 name = "renpy-translator-app"
-version = "26.11.26"
+version = "26.12.14"
 description = "Ren'Py 汉化管理器"
 authors = ["zhiqiangme"]
 edition = "2024"

@@ -1,6 +1,6 @@
 [package]
 name = "renpy-translator-core"
-version = "26.11.26"
+version = "26.12.14"
 edition = "2024"
 
 [dependencies]
