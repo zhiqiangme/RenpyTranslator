@@ -59,6 +59,13 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          # checkout 可能把本地附注标签解析成提交，导致发布说明丢失标签正文。只刷新运行器的当前标签。
+          git fetch --no-tags origin "+${env:GITHUB_REF}:${env:GITHUB_REF}"
+          if ($LASTEXITCODE -ne 0) { throw '读取发行标签失败' }
+          $tagCommit = git rev-parse --verify "${env:GITHUB_REF}^{commit}"
+          if ($LASTEXITCODE -ne 0 -or $tagCommit -ne (git rev-parse HEAD)) {
+            throw '发行标签与本次构建的提交不一致，已停止发布'
+          }
           $publishedTags = @(gh api --paginate "repos/$env:GITHUB_REPOSITORY/releases?per_page=100" --jq '.[] | select(.draft == false and .prerelease == false) | .tag_name')
           if ($LASTEXITCODE -ne 0) { throw '读取已发布版本失败' }
           $notesPath = Join-Path $env:RUNNER_TEMP 'renpytranslator-release-notes.md'
