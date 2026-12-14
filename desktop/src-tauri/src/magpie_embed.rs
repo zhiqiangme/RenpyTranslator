@@ -11,7 +11,10 @@ use renpy_translator_core::fs_guard::{read_json_object, write_json_object};
 use renpy_translator_core::local_model::job_object::{
     is_pid_alive_with_time, process_creation_time,
 };
-use renpy_translator_core::process::{tracked_magpie_cli, terminate_process_tree};
+use renpy_translator_core::process::{
+    magpie_gateway_shared_with_desktop, snapshot_running_processes, terminate_process_tree,
+    tracked_magpie_cli,
+};
 use renpy_translator_core::{magpie, secret};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -49,9 +52,19 @@ struct OwnedMagpieProcess {
     creation_time: Option<u64>,
 }
 
+impl OwnedMagpieProcess {
+    fn shared_with_desktop(&self) -> bool {
+        magpie_gateway_shared_with_desktop(
+            &snapshot_running_processes(),
+            self.pid,
+            local_app_data().as_deref(),
+        )
+    }
+}
+
 #[derive(Default)]
 struct MagpieLifecycle {
-    /// 本次运行由翻译器拉起的 Magpie CLI 进程；正常退出时自动关闭。
+    /// 本次运行由翻译器拉起的 Magpie CLI 进程，停止前需检查桌面客户端是否也在使用。
     owned: Option<OwnedMagpieProcess>,
     /// 上次非正常退出（强杀/崩溃）且本次启动时检测到无界面版 Magpie CLI 在线；
     /// 无法确定是否为上次遗漏，退出时弹窗询问用户。
@@ -122,6 +135,11 @@ fn write_clean_exit_marker(home: &Path, clean_exit: bool, clear_session: bool) {
     } else {
         read_json_object(&path).unwrap_or_default()
     };
+    if clean_exit {
+        // 保留可复用的加密网页凭据，但后续即使翻译器崩溃也不能重新认领已交给客户端的网关。
+        state.remove("pid");
+        state.remove("creation_time");
+    }
     state.insert("app_clean_exit".into(), Value::Bool(clean_exit));
     let _ = write_json_object(&path, &state);
 }
@@ -196,7 +214,7 @@ impl MagpieEmbed {
     }
 
     /// 退出翻译器时按归属策略清理 Magpie CLI 并写入正常退出标记：
-    /// - 本次由翻译器自行拉起的 CLI 自动终止；
+    /// - 本次由翻译器自行拉起的 CLI 自动终止，已与桌面客户端共用的网关除外；
     /// - 强制关闭遗留的 CLI 仅在用户选择“是”（`stop_orphan_cli == Some(true)`）时终止；
     /// - 启动前已运行的 Magpie Desktop 或用户自启 CLI 永不终止。
     pub fn shutdown_on_exit(&self, home: &Path, stop_orphan_cli: Option<bool>) {
@@ -209,10 +227,12 @@ impl MagpieEmbed {
         };
 
         if let Some(proc_info) = owned {
-            if stop_orphan_cli != Some(false) {
+            // 用户可能在退出预检或确认弹窗之后才打开客户端，必须在实际停止前重新检查。
+            let stop = stop_orphan_cli != Some(false) && !proc_info.shared_with_desktop();
+            if stop {
                 terminate_process_tree(proc_info.pid, proc_info.creation_time);
             }
-            write_clean_exit_marker(home, true, true);
+            write_clean_exit_marker(home, true, stop);
             return;
         }
 
@@ -220,9 +240,9 @@ impl MagpieEmbed {
             let lad = local_app_data();
             if let Some((pid, created)) = tracked_magpie_cli(lad.as_deref(), prev_tracked) {
                 terminate_process_tree(pid, Some(created));
+                write_clean_exit_marker(home, true, true);
+                return;
             }
-            write_clean_exit_marker(home, true, true);
-            return;
         }
 
         write_clean_exit_marker(home, true, false);
@@ -392,6 +412,9 @@ impl MagpieEmbed {
         let pid = proc_info.pid;
         let creation_time = proc_info.creation_time;
         tokio::task::spawn_blocking(move || {
+            if proc_info.shared_with_desktop() {
+                return Err("Magpie 桌面客户端正在运行，已保留共用网关。请先退出客户端。".into());
+            }
             terminate_process_tree(pid, creation_time);
             if is_pid_alive_with_time(pid, creation_time) {
                 Err("停止 Magpie CLI 失败，进程仍在运行，请稍后重试。".to_string())
@@ -519,6 +542,70 @@ fn open_https(app: &AppHandle, url: &Url) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(windows)]
+    #[test]
+    fn desktop_opened_after_gateway_survives_translator_exit() {
+        // 用等待管道输入的本机程序模拟两个独立进程，不触碰用户正在使用的 Magpie。
+        let dir = env::temp_dir().join(format!("magpie_embed_test_{}", Uuid::new_v4().simple()));
+        fs::create_dir_all(&dir).unwrap();
+        let start = |name: &str| {
+            let exe = dir.join(name);
+            let more = PathBuf::from(env::var_os("SystemRoot").unwrap()).join("System32/more.com");
+            fs::copy(more, &exe).unwrap();
+            background_command(exe)
+                .stdin(std::process::Stdio::piped())
+                .spawn()
+                .unwrap()
+        };
+        let embed = MagpieEmbed::default();
+        let mut gateway = start("magpie.com");
+        let pid = gateway.id();
+        let creation_time = process_creation_time(pid).unwrap();
+        embed.lifecycle.lock().unwrap().owned = Some(OwnedMagpieProcess {
+            pid,
+            creation_time: Some(creation_time),
+        });
+        let session = Map::from_iter([
+            ("pid".into(), Value::from(pid)),
+            ("creation_time".into(), Value::from(creation_time)),
+            ("port".into(), Value::from(12345)),
+            ("key".into(), Value::from("encrypted-test-key")),
+        ]);
+        write_json_object(&session_file_path(&dir), &session).unwrap();
+        assert_eq!(embed.exit_action(), MagpieExitAction::AutoStop);
+
+        let mut desktop = start("magpie.exe");
+        embed.shutdown_on_exit(&dir, None);
+        // 托盘退出后还会收到 Tauri 的 Exit 事件。
+        embed.shutdown_on_exit(&dir, None);
+        assert!(gateway.try_wait().unwrap().is_none());
+        assert!(desktop.try_wait().unwrap().is_none());
+        assert!(!embed.is_hosting_cli());
+        let saved = read_json_object(&session_file_path(&dir)).unwrap();
+        assert_eq!(saved["app_clean_exit"], true);
+        assert!(!saved.contains_key("pid") && !saved.contains_key("creation_time"));
+        assert_eq!(saved["port"], session["port"]);
+        assert_eq!(saved["key"], session["key"]);
+
+        // 后续启动翻译器时仅复用网页，不能重新接管网关。另行托管的独立 CLI 仍应退出。
+        let next = MagpieEmbed::default();
+        next.init_on_startup(&dir);
+        assert!(next.lifecycle.lock().unwrap().previous_tracked_pid.is_none());
+        let mut cli = start("magpie-cli-windows-amd64.exe");
+        next.lifecycle.lock().unwrap().owned = Some(OwnedMagpieProcess {
+            pid: cli.id(),
+            creation_time: process_creation_time(cli.id()),
+        });
+        next.shutdown_on_exit(&dir, None);
+        assert!(cli.try_wait().unwrap().is_some());
+        assert!(gateway.try_wait().unwrap().is_none());
+        assert!(desktop.try_wait().unwrap().is_none());
+
+        desktop.wait().unwrap();
+        gateway.wait().unwrap();
+        fs::remove_dir_all(dir).unwrap();
+    }
 
     #[test]
     fn clean_exit_does_not_flag_ambiguous_orphan() {

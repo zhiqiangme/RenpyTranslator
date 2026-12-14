@@ -34,6 +34,46 @@ pub fn is_magpie_desktop_exe(path: &Path, local_app_data: Option<&Path>) -> bool
     norm == format!("{desktop_dir}\\magpie.exe") || norm == format!("{desktop_dir}\\magpie-bun.exe")
 }
 
+/// 桌面版的 magpie.com 会转调同目录的 magpie.exe。只有另行启动的客户端
+/// 才需要保留这棵网关进程树，不能把 web 子进程或插件运行时当成客户端。
+pub fn magpie_gateway_shared_with_desktop(
+    running: &[RunningProcess],
+    pid: u32,
+    local_app_data: Option<&Path>,
+) -> bool {
+    let Some(gateway) = running.iter().find(|p| p.pid == pid) else {
+        return false;
+    };
+    let path = normalize_windows_path(&gateway.exe_path);
+    let desktop = if let Some(dir) = path.strip_suffix("\\magpie.com") {
+        format!("{dir}\\magpie.exe")
+    } else if path.ends_with("\\magpie.exe")
+        && is_magpie_desktop_exe(&gateway.exe_path, local_app_data)
+    {
+        path
+    } else {
+        // WinGet 和独立便携 CLI 仍按原有托管策略清理。
+        return false;
+    };
+    running.iter().any(|candidate| {
+        if candidate.pid == pid || normalize_windows_path(&candidate.exe_path) != desktop {
+            return false;
+        }
+        let mut parent = candidate.parent_pid;
+        // 父 PID 可能已复用，限制回溯次数以防进程快照出现环。
+        for _ in 0..running.len() {
+            if parent == pid {
+                return false;
+            }
+            let Some(proc) = running.iter().find(|p| p.pid == parent) else {
+                break;
+            };
+            parent = proc.parent_pid;
+        }
+        true
+    })
+}
+
 /// 判断可执行文件路径是否属于 Magpie CLI（无界面版），同时避开同名窗口缩放软件与 Magpie 桌面版。
 pub fn is_magpie_cli_exe(
     path: &Path,
@@ -143,7 +183,7 @@ pub fn tracked_magpie_cli(
 ) -> Option<(u32, u64)> {
     let (pid, Some(created)) = tracked_pid? else { return None };
     let procs = snapshot_running_processes();
-    let desktop_running = procs.iter().any(|p| is_magpie_desktop_exe(&p.exe_path, local_app_data));
+    let desktop_running = magpie_gateway_shared_with_desktop(&procs, pid, local_app_data);
     let candidate = procs.iter().find(|p| p.pid == pid)?;
     if is_magpie_cli_exe(&candidate.exe_path, local_app_data, desktop_running)
         && process_creation_time(pid) == Some(created)
@@ -325,6 +365,28 @@ mod tests {
         assert_eq!(tracked_magpie_cli(None, None), None);
         assert_eq!(tracked_magpie_cli(None, Some((123, None))), None);
         assert_eq!(tracked_magpie_cli(None, Some((std::process::id(), Some(1)))), None);
+    }
+
+    #[test]
+    fn only_an_independent_client_from_the_same_install_shares_the_gateway() {
+        let lad = Path::new("C:/Users/Test/AppData/Local");
+        let install = lad.join("Programs/Magpie");
+        let process = |pid, parent_pid, exe_path| RunningProcess {
+            pid,
+            parent_pid,
+            exe_path,
+        };
+        let mut running = vec![
+            process(10, 1, install.join("magpie.com")),
+            process(11, 10, install.join("magpie.exe")),
+            process(12, 11, install.join("magpie-bun.exe")),
+            process(13, 1, PathBuf::from("C:/Tools/Magpie/Magpie.exe")),
+            process(14, 1, PathBuf::from("C:/Tools/magpie-cli-windows-amd64.exe")),
+        ];
+        assert!(!magpie_gateway_shared_with_desktop(&running, 10, Some(lad)));
+        running.push(process(15, 1, install.join("Magpie.EXE")));
+        assert!(magpie_gateway_shared_with_desktop(&running, 10, Some(lad)));
+        assert!(!magpie_gateway_shared_with_desktop(&running, 14, Some(lad)));
     }
 
     #[test]

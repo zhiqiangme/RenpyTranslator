@@ -1038,7 +1038,7 @@ export function App() {
             res.tray_reason === 'both'
               ? '本地模型与 Magpie 网关正在后台托管运行，管理器已隐藏至系统托盘（右键托盘图标可完全退出）。'
               : res.tray_reason === 'magpie'
-                ? 'Magpie 网关正在后台托管运行，管理器已隐藏至系统托盘（右键托盘图标可完全退出并停止 Magpie）。'
+                ? 'Magpie 网关正在后台运行，管理器已隐藏至系统托盘。右键托盘图标可完全退出管理器，退出时会保留与 Magpie 桌面客户端共用的网关。'
                 : '本地模型已开启，管理器已隐藏至系统托盘（右键托盘图标可完全退出）。';
           appendLog(hint);
         }
