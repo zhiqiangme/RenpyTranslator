@@ -37,14 +37,50 @@ $groups = [ordered]@{
     '问题修复' = [System.Collections.Generic.List[string]]::new()
     '其他变更' = [System.Collections.Generic.List[string]]::new()
 }
-$commits = git -C $repoRoot log --no-color --encoding=UTF-8 --format='%H%x09%s' $range --
+$commits = @(git -C $repoRoot log --no-color --encoding=UTF-8 --format='%H%x09%s' $range --)
+# 同一游戏的分批翻译只展示一次。用标签中的包名及变更路径识别，避免提交标题省略游戏名或误匹配。
+$packByCommit = @{}
+$translationGroups = @{}
+$translationPattern = '^(翻译|校订|新增|功能)[(（]translations[)）][：:]'
+if (git -C $repoRoot ls-tree --name-only $tagRef -- translations/packs.json) {
+    $manifest = git -C $repoRoot show "${tagRef}:translations/packs.json" | Out-String | ConvertFrom-Json
+    foreach ($pack in $manifest.packs) {
+        foreach ($sha in (git -C $repoRoot log --format='%H' $range -- "translations/$($pack.id)/")) {
+            # 跨包提交保留原说明。
+            $packByCommit[$sha] = if ($packByCommit.ContainsKey($sha)) { $null } else { $pack.name }
+        }
+    }
+    foreach ($commit in $commits) {
+        $sha, $subject = $commit -split "`t", 2
+        $name = $packByCommit[$sha]
+        if ($name -and $subject -match $translationPattern) {
+            if (!$translationGroups.ContainsKey($name)) {
+                $translationGroups[$name] = @{ Latest = $sha; Total = 0; New = $false }
+            }
+            $translationGroups[$name].Total++
+            if ($Matches[1] -in '新增', '功能') { $translationGroups[$name].New = $true }
+        }
+    }
+}
 foreach ($commit in $commits) {
     $sha, $subject = $commit -split "`t", 2
     $group = '其他变更'
     if ($subject -match '^(?<type>\p{L}+)(?:[(（][^()（）]+[)）])?[：:]\s*(?<description>\S.*)$') {
-        $subject = $Matches.description
-        switch ($Matches.type) {
+        $type = $Matches.type
+        $name = $packByCommit[$sha]
+        $description = $Matches.description
+        if ($name -and $subject -match $translationPattern) {
+            $batch = $translationGroups[$name]
+            if ($batch.Latest -ne $sha) { continue }
+            if ($batch.Total -gt 1) {
+                $type = if ($batch.New) { '新增' } else { '更新' }
+                $description = "$type $name 专属译文（合并 $($batch.Total) 次提交）"
+            }
+        }
+        $subject = $description
+        switch ($type) {
             '功能' { $group = '新增功能' }
+            '新增' { $group = '新增功能' }
             '修复' { $group = '问题修复' }
         }
     }
