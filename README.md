@@ -6,9 +6,17 @@
 
 便携版请完整解压后运行 `RenpyTranslator.exe`。若提示缺少 WebView2，按提示安装后重试。
 
-| 游戏管理 | 翻译方式 | 数据管理 |
-| :---: | :---: | :---: |
-| [![自动识别 Seven Nexus 专属译文](docs/screenshots/games.png)](docs/screenshots/games.png) | [![配置 Magpie 网关和模型](docs/screenshots/translation.png)](docs/screenshots/translation.png) | [![查看译文缓存和恢复备份](docs/screenshots/data.png)](docs/screenshots/data.png) |
+**游戏管理**
+
+![自动识别 Seven Nexus 专属译文](docs/screenshots/games.png)
+
+**翻译方式**
+
+![配置 Magpie 网关和模型](docs/screenshots/translation.png)
+
+**数据管理**
+
+![查看译文缓存和恢复备份](docs/screenshots/data.png)
 
 ## 安装汉化
 
